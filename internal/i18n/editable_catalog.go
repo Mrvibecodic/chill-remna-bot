@@ -192,6 +192,21 @@ var editableList = []Editable{
 		Vars: []EditVar{
 			{Name: "gb", Ru: "гб", Desc: [2]string{"лимит трафика в гигабайтах (число, 1 и больше)", "traffic limit in gigabytes (number, 1 or more)"}, Example: [2]string{"50", "50"}},
 		}},
+	{Key: "buy.tr_sum", Section: "buy", Kind: KindButton,
+		Where: [2]string{"Карточка тарифа — трафик за весь срок «N ГБ» (сброс раз в месяц)", "Plan card — traffic for the whole term «N GB» (monthly reset)"},
+		Vars: []EditVar{
+			{Name: "gb", Ru: "гб", Desc: [2]string{"трафик за весь срок в гигабайтах: лимит на период × число периодов", "traffic for the whole term in gigabytes: limit per period × number of periods"}, Example: [2]string{"300", "300"}},
+		}},
+	{Key: "buy.tr_sum_approx", Section: "buy", Kind: KindButton,
+		Where: [2]string{"Карточка тарифа — примерный трафик за весь срок «≈N ГБ» (сброс раз в неделю или день)", "Plan card — approximate traffic for the whole term «≈N GB» (weekly or daily reset)"},
+		Vars: []EditVar{
+			{Name: "gb", Ru: "гб", Desc: [2]string{"примерный трафик за весь срок в гигабайтах: месяц считается за 4 недели или 30 дней", "approximate traffic for the whole term in gigabytes: a month counts as 4 weeks or 30 days"}, Example: [2]string{"1300", "1300"}},
+		}},
+	{Key: "buy.traffic_terms", Section: "buy", Kind: KindHTML, Hideable: true,
+		Where: [2]string{"Карточка тарифа — строка «За весь срок» (и строка итога в мини-аппе и ЛК); только если в срок укладывается больше одного периода сброса", "Plan card — «For the whole term» line (and the total row in the mini-app and cabinet); only when a term holds more than one reset period"},
+		Vars: []EditVar{
+			{Name: "traffic", Ru: "трафик", Desc: [2]string{"трафик за весь срок по срокам, например «1 мес — 100 ГБ · 3 мес — 300 ГБ»", "traffic for the whole term by term, e.g. «1 mo — 100 GB · 3 mo — 300 GB»"}, Example: [2]string{"1 мес — 100 ГБ · 3 мес — 300 ГБ", "1 mo — 100 GB · 3 mo — 300 GB"}},
+		}},
 	{Key: "buy.reset", Section: "buy", Kind: KindHTML, Hideable: true,
 		Where: [2]string{"Карточка тарифа — строка «Сброс трафика» (только у тарифа с лимитом трафика)", "Plan card — «Traffic reset» line (only for plans with a traffic limit)"},
 		Vars: []EditVar{

@@ -70,7 +70,7 @@ func (a *App) showPlanAddSub(ctx context.Context, chatID int64, code string) {
 	b.WriteString(i18n.T(lang, "plans.addsub_terms",
 		a.planAddSubTrafficLabel(lang, p), html.EscapeString(a.planAddSubSquadsLabel(ctx, lang, p))))
 	if p.IsTraffic() {
-		b.WriteString(i18n.T(lang, "plans.addsub_reset_line", addSubResetName(lang, p.AddSubStrategyOrDefault())))
+		b.WriteString(i18n.T(lang, "plans.addsub_reset_line", resetName(lang, p.AddSubStrategyOrDefault())))
 	}
 	if !infraOn {
 		b.WriteString("\n\n")

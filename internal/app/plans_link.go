@@ -287,11 +287,7 @@ func planTermsText(lang string, p *model.Plan, dev func(d *model.PlanDuration) d
 		devices         devShown
 	}
 	var conds []cond
-	for i := range p.Durations {
-		d := &p.Durations[i]
-		if d.Months <= 0 || d.Base == "" {
-			continue
-		}
+	for _, d := range soldDurations(p) {
 		conds = append(conds, cond{d.Months, p.TrafficGBFor(d), dev(d)})
 	}
 	if len(conds) == 0 {
@@ -318,6 +314,25 @@ func planTermsText(lang string, p *model.Plan, dev func(d *model.PlanDuration) d
 			parts = append(parts, i18n.T(lang, "buy.per_months", c.months, trafficValue(lang, p.Strategy, c.traffic)))
 		}
 		b.WriteString(i18n.T(lang, "buy.traffic", strings.Join(parts, " · ")))
+	}
+	// Итог за срок — только там, где в срок укладывается больше одного
+	// периода: иначе он повторял бы строку трафика.
+	if p.Strategy != "NO_RESET" {
+		sums := make([]string, 0, len(conds))
+		multi := false
+		for _, c := range conds {
+			total := termTotal(lang, p.Strategy, c.months, c.traffic)
+			if total == "" {
+				total = i18n.T(lang, "trial.unlimited")
+			} else if n, _ := model.TrafficPeriods(p.Strategy, c.months); n > 1 {
+				multi = true
+			}
+			sums = append(sums, i18n.T(lang, "buy.per_months", c.months, total))
+		}
+		if line := i18n.T(lang, "buy.traffic_terms", strings.Join(sums, " · ")); multi && line != "" {
+			b.WriteString("\n")
+			b.WriteString(line)
+		}
 	}
 	// Когда обнуляется счётчик — только если трафик где-то ограничен: у
 	// безлимита сбрасывать нечего, а «на весь срок» уже сказано в строке.
@@ -363,6 +378,50 @@ func trafficValue(lang, strategy string, gb int) string {
 		key = "buy.tr_week"
 	}
 	return i18n.T(lang, key, gb)
+}
+
+// soldDurations — сроки тарифа в месяцах, которые продаются (есть базовая цена).
+func soldDurations(p *model.Plan) []*model.PlanDuration {
+	var out []*model.PlanDuration
+	for i := range p.Durations {
+		if d := &p.Durations[i]; d.Months > 0 && d.Base != "" {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// termTotal — трафик за весь срок: лимит на период × число периодов в сроке;
+// "" — безлимит.
+func termTotal(lang, strategy string, months, gb int) string {
+	n, approx := model.TrafficPeriods(strategy, months)
+	if gb <= 0 || n <= 0 {
+		return ""
+	}
+	if approx {
+		return i18n.T(lang, "buy.tr_sum_approx", gb*n)
+	}
+	return i18n.T(lang, "buy.tr_sum", gb*n)
+}
+
+// planTrafficShown — трафик срочного тарифа для админки: лимит на период,
+// а если у сроков он разный — по срокам.
+func planTrafficShown(lang string, p *model.Plan) string {
+	sold := soldDurations(p)
+	if len(sold) == 0 {
+		return trafficValue(lang, p.Strategy, p.TrafficGB)
+	}
+	parts := make([]string, 0, len(sold))
+	same := true
+	for _, d := range sold {
+		gb := p.TrafficGBFor(d)
+		same = same && gb == p.TrafficGBFor(sold[0])
+		parts = append(parts, i18n.T(lang, "buy.per_months", d.Months, trafficValue(lang, p.Strategy, gb)))
+	}
+	if same {
+		return trafficValue(lang, p.Strategy, p.TrafficGBFor(sold[0]))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // resetWhen — когда панель обнуляет трафик по стратегии тарифа; "" — не

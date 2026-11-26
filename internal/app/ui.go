@@ -432,7 +432,7 @@ func (a *App) showPayPlans(ctx context.Context, chatID int64) {
 	a.mu.Unlock()
 	internalCSV, externalName := a.squadDisplay(ctx)
 	title := i18n.T(lang, "sales.plans_title",
-		a.formatTrafficLimits(), a.formatDeviceLimits(ctx, lang), strat, internalCSV, externalName)
+		a.formatTrafficLimits(), a.formatDeviceLimits(ctx, lang), resetName(lang, strat), internalCSV, externalName)
 	if addsubOn {
 		traffic := i18n.T(lang, "addsub.unlimited")
 		if addsubGB > 0 {

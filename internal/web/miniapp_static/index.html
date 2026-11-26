@@ -777,7 +777,8 @@ function planInfoDesk(p){
   for(var i=0;i<ds.length;i++)if(ds[i].preferred){d=ds[i];break;}
   d=d||ds[0];if(!d)return '';
   var h='<div class="sec-title">'+IC.check+'Что входит</div><div class="feat">';
-  h+='<div class="frow"><span class="l">'+IC.bolt+'Трафик</span><b>'+esc(planTraffic(d))+'</b></div>';
+  h+='<div class="frow"><span class="l">'+IC.bolt+'Трафик</span><b>'+esc(d.traffic_text||planTraffic(d))+'</b></div>';
+  if(d.traffic_term)h+='<div class="frow"><span class="l">'+IC.bolt+'За весь срок</span><b>'+esc(d.traffic_term)+'</b></div>';
   if(d.traffic_gb>0&&p.strategy&&STRAT_LABELS[p.strategy])h+='<div class="frow"><span class="l">'+IC.reset+'Сброс трафика</span><b>'+esc(STRAT_LABELS[p.strategy])+'</b></div>';
   if(d.devices>0||d.devices_unlim)h+='<div class="frow"><span class="l">'+IC.device+'Устройства (HWID)</span><b>'+(d.devices>0?d.devices:'без ограничений')+'</b></div>';
   if(d.servers>0)h+='<div class="frow"><span class="l">'+IC.layers+'Серверов</span><b>'+d.servers+'</b></div>';
@@ -914,7 +915,7 @@ function addsubChips(p,mb){
 }
 function planTraffic(d){return (d&&d.traffic_gb>0)?(d.traffic_gb+' ГБ'):'Безлимит';}
 function planDevices(d){return !d?'':d.devices>0?(d.devices+' устр.'):d.devices_unlim?'без лимита устройств':'';}
-function planSub(d){var x=planDevices(d);return planTraffic(d)+' трафик'+(x?(' · '+x):'');}
+function planSub(d){var x=planDevices(d);return (d&&d.traffic_text?d.traffic_text:planTraffic(d)+' трафик')+(x?(' · '+x):'');}
 function planByCode(c){return (STATE.plans||[]).filter(function(p){return p.code===c;})[0]||null;}
 function durByMonths(p,m){return ((p&&p.durations)||[]).filter(function(d){return d.months==m;})[0]||null;}
 // Подпись карточки тарифа в списке: описание админа, иначе условия первого срока.
@@ -1025,7 +1026,8 @@ function buyPlan(code,months){
   var h='<div class="stagger"><div class="card hero glow"><div class="top"><span class="status"><span class="dot"></span>Оформление</span>'+IC.bolt+'</div>'+
     '<div class="payhead"><div class="title">'+esc(planTitle(p))+' · '+termWord(months)+'</div><div class="bigprice">'+esc(label.trim())+'</div></div></div>';
   h+='<div class="sec-title">'+IC.check+'Что входит</div><div class="feat">';
-  h+='<div class="frow"><span class="l">'+IC.bolt+'Трафик</span><b>'+esc(planTraffic(d))+'</b></div>';
+  h+='<div class="frow"><span class="l">'+IC.bolt+'Трафик</span><b>'+esc(d.traffic_text||planTraffic(d))+'</b></div>';
+  if(d.traffic_term)h+='<div class="frow"><span class="l">'+IC.bolt+'За весь срок</span><b>'+esc(d.traffic_term)+'</b></div>';
   if(d.traffic_gb>0&&p.strategy&&STRAT_LABELS[p.strategy])h+='<div class="frow"><span class="l">'+IC.reset+'Сброс трафика</span><b>'+esc(STRAT_LABELS[p.strategy])+'</b></div>';
   if(isTraffic(p))h+='<div class="frow"><span class="l">'+IC.check+'Срок</span><b>бессрочно</b></div>';
   if(d.devices>0||d.devices_unlim)h+='<div class="frow"><span class="l">'+IC.device+'Устройства (HWID)</span><b>'+(d.devices>0?d.devices:'без ограничений')+'</b></div>';

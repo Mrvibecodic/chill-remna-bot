@@ -72,7 +72,7 @@ func (a *App) showPlanPricing(ctx context.Context, chatID int64, code string) {
 	rows = append(rows,
 		[]models.InlineKeyboardButton{
 			btn(i18n.T(lang, "plans.btn_currency"), "pln:cur:"+p.Code),
-			btn(i18n.T(lang, "pricing.btn_strategy"), "pln:str:"+p.Code),
+			btn(i18n.T(lang, "plans.btn_traffic_reset"), "pln:str:"+p.Code),
 		},
 		[]models.InlineKeyboardButton{
 			btn(i18n.T(lang, "plans.btn_devlimit"), "pln:dvl:"+p.Code),
@@ -113,7 +113,7 @@ func (a *App) showPlanPricing(ctx context.Context, chatID int64, code string) {
 		return
 	}
 	a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.pr_title",
-		planTitleHTML(lang, p), html.EscapeString(cur), p.Strategy, devlim, squads), rows)
+		planTitleHTML(lang, p), html.EscapeString(cur), html.EscapeString(planTrafficShown(lang, p)), devlim, squads), rows)
 }
 
 // showPlanMonth — экран одной длительности: цены по способам, трафик,
@@ -140,16 +140,13 @@ func (a *App) showPlanMonth(ctx context.Context, chatID int64, code string, mo i
 	}
 	base, p2p, yk := "", "", ""
 	stars := 0
-	traffic := i18n.T(lang, "plans.inherit")
+	traffic := i18n.T(lang, "plans.inherit_val", trafficValue(lang, p.Strategy, p.TrafficGB))
 	devices := i18n.T(lang, "plans.inherit")
 	squads := i18n.T(lang, "plans.inherit")
 	if d != nil {
 		base, p2p, yk, stars = d.Base, d.P2P, d.YooKassa, d.Stars
 		if d.TrafficGB != nil {
-			traffic = strconv.Itoa(*d.TrafficGB) + " GB"
-			if *d.TrafficGB == 0 {
-				traffic = i18n.T(lang, "trial.unlimited")
-			}
+			traffic = trafficValue(lang, p.Strategy, *d.TrafficGB)
 		}
 		if d.DeviceLimit != nil && *d.DeviceLimit > 0 {
 			devices = strconv.Itoa(*d.DeviceLimit)
@@ -221,7 +218,11 @@ func (a *App) showPlanMonth(ctx context.Context, chatID int64, code string, mo i
 	}
 	rows = append(rows,
 		[]models.InlineKeyboardButton{btn(i18n.T(lang, "plans.btn_traffic"), in("t")),
-			btn(i18n.T(lang, "plans.btn_devices"), in("d"))},
+			btn(i18n.T(lang, "plans.btn_devices"), in("d"))})
+	if d != nil && d.TrafficGB != nil {
+		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "plans.btn_traffic_inherit"), "pln:tcl:"+moStr+":"+p.Code)})
+	}
+	rows = append(rows,
 		[]models.InlineKeyboardButton{btn(i18n.T(lang, "plans.btn_month_squads"), "pln:sqm:"+moStr+":"+p.Code)},
 		navBack(lang, "pln:pr:"+p.Code),
 	)
@@ -338,6 +339,11 @@ func (a *App) askPlanPriceInput(ctx context.Context, chatID int64, kind string, 
 
 // askPlanValue взводит ввод значения уровня тарифа (валюта, лимит устройств).
 func (a *App) askPlanValue(ctx context.Context, chatID int64, code, input, key string) {
+	a.askPlanValueTo(ctx, chatID, code, input, key, "pln:pr:"+code)
+}
+
+// askPlanValueTo — askPlanValue с возвратом на экран back.
+func (a *App) askPlanValueTo(ctx context.Context, chatID int64, code, input, key, back string) {
 	if code == "" {
 		a.showPlansAdmin(ctx, chatID, a.plansPage(chatID))
 		return
@@ -350,7 +356,7 @@ func (a *App) askPlanValue(ctx context.Context, chatID int64, code, input, key s
 	ui.adminInput = input
 	ui.priceMonths = 0
 	ui.planCode = code
-	a.askInput(ctx, chatID, i18n.T(a.lang(chatID), key), "pln:pr:"+code)
+	a.askInput(ctx, chatID, i18n.T(a.lang(chatID), key), back)
 }
 
 // errPlanPriceInvalid — цена не разобрана как число.
@@ -515,7 +521,8 @@ func (a *App) onPlanSquadToggle(ctx context.Context, chatID int64, val string) {
 
 // html_ — короткий алиас экранирования для экранов тарифов: значения вводит
 // человек, а экраны уходят с разметкой.
-// showPlanStrategy — выбор стратегии сброса трафика для тарифа.
+// showPlanStrategy — трафик и сброс срочного тарифа: период сброса, трафик
+// тарифа на период и что из этого выходит за каждый срок.
 func (a *App) showPlanStrategy(ctx context.Context, chatID int64, code string) {
 	lang := a.lang(chatID)
 	p := a.planForEdit(ctx, chatID, code)
@@ -527,10 +534,36 @@ func (a *App) showPlanStrategy(ctx context.Context, chatID int64, code string) {
 		return
 	}
 	a.getUI(chatID).planEdit = p.Code
-	a.sendPayKB(ctx, chatID, i18n.T(lang, "pricing.ask_strategy"), [][]models.InlineKeyboardButton{
-		{btn("📅 MONTH", "pln:sts:MONTH:"+p.Code), btn("🗓 WEEK", "pln:sts:WEEK:"+p.Code)},
-		{btn("🔁 MONTH_ROLLING", "pln:sts:MONTH_ROLLING:"+p.Code)},
-		{btn("📆 DAY", "pln:sts:DAY:"+p.Code), btn("♾ NO_RESET", "pln:sts:NO_RESET:"+p.Code)},
-		navBack(lang, "pln:pr:"+p.Code),
-	})
+	var terms []string
+	for _, d := range soldDurations(p) {
+		gb := p.TrafficGBFor(d)
+		line := i18n.T(lang, "buy.per_months", d.Months, trafficValue(lang, p.Strategy, gb))
+		// Итог — только если в срок входит больше одного периода, как на витрине.
+		if n, _ := model.TrafficPeriods(p.Strategy, d.Months); n > 1 {
+			if total := termTotal(lang, p.Strategy, d.Months, gb); total != "" {
+				line += i18n.T(lang, "plans.trs_total", total)
+			}
+		}
+		if d.TrafficGB != nil {
+			line += i18n.T(lang, "plans.trs_own")
+		}
+		terms = append(terms, "• "+html.EscapeString(line))
+	}
+	block := ""
+	if len(terms) > 0 {
+		block = i18n.T(lang, "plans.trs_terms", strings.Join(terms, "\n"))
+	}
+	var rows [][]models.InlineKeyboardButton
+	for _, st := range []string{"MONTH", "MONTH_ROLLING", "WEEK", "DAY", "NO_RESET"} {
+		label := resetName(lang, st)
+		if st == p.Strategy {
+			label = "✅ " + label
+		}
+		rows = append(rows, []models.InlineKeyboardButton{btn(label, "pln:sts:"+st+":"+p.Code)})
+	}
+	rows = append(rows,
+		[]models.InlineKeyboardButton{btn(i18n.T(lang, "plans.btn_plan_gb"), "pln:tgb:"+p.Code)},
+		navBack(lang, "pln:pr:"+p.Code))
+	a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.trs_title", planTitleHTML(lang, p),
+		html.EscapeString(resetName(lang, p.Strategy)), html.EscapeString(trafficValue(lang, p.Strategy, p.TrafficGB)), block), rows)
 }

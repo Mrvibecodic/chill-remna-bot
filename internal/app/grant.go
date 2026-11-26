@@ -836,9 +836,12 @@ func (a *App) snapTermsLines(ctx context.Context, lang string, s *model.PlanSnap
 		return nil
 	}
 	var out []string
-	if s.TrafficGB > 0 {
+	switch {
+	case s.TrafficGB > 0 && !s.IsTraffic() && model.ValidStrategy(s.Strategy):
+		out = append(out, i18n.T(lang, "upay.traffic", trafficValue(lang, s.Strategy, s.TrafficGB)))
+	case s.TrafficGB > 0:
 		out = append(out, i18n.T(lang, "upay.traffic", i18n.T(lang, "upay.gb", s.TrafficGB)))
-	} else {
+	default:
 		out = append(out, i18n.T(lang, "upay.traffic", i18n.T(lang, "upay.unlimited")))
 	}
 	if s.DeviceLimit > 0 {

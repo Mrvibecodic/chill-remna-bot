@@ -2060,12 +2060,34 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 		ui.adminInput = ""
 		ui.priceMonths = 0
 		ui.planCode = ""
-		gb, _ := strconv.Atoi(strings.TrimSpace(text))
-		if err := a.setPlanTraffic(ctx, code, mo, gb); err != nil {
+		var err error
+		if v := strings.TrimSpace(text); v == "-" {
+			err = a.inheritPlanTraffic(ctx, code, mo)
+		} else {
+			gb, _ := strconv.Atoi(v)
+			err = a.setPlanTraffic(ctx, code, mo, gb)
+		}
+		if err != nil {
 			a.planInputFailed(ctx, chatID, err)
 			return
 		}
 		a.afterPlanPriceEdit(ctx, chatID, code, mo)
+	case "plan_traffic_gb":
+		code := ui.planCode
+		ui.adminInput = ""
+		ui.planCode = ""
+		gb, ok := parseGBOrZero(text)
+		if !ok {
+			lang := a.lang(chatID)
+			a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.plan_gb_invalid"),
+				[][]models.InlineKeyboardButton{navBack(lang, "pln:str:"+code)})
+			return
+		}
+		if err := a.setPlanTrafficGB(ctx, code, gb); err != nil {
+			a.planInputFailed(ctx, chatID, err)
+			return
+		}
+		a.showPlanStrategy(ctx, chatID, code)
 	case "device_limit":
 		code := ui.planCode
 		ui.adminInput = ""

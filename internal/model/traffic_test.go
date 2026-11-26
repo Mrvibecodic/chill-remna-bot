@@ -70,3 +70,33 @@ func TestPlanTrafficHelpers(t *testing.T) {
 		}
 	}
 }
+
+func TestTrafficPeriods(t *testing.T) {
+	cases := []struct {
+		strategy string
+		months   int
+		n        int
+		approx   bool
+	}{
+		{"MONTH", 3, 3, false},
+		{"MONTH_ROLLING", 6, 6, false},
+		{"", 3, 3, false},
+		{"bogus", 12, 12, false},
+		{"NO_RESET", 6, 1, false},
+		{"WEEK", 1, 4, true},
+		{"WEEK", 3, 13, true},
+		{"WEEK", 6, 26, true},
+		{"WEEK", 12, 52, true},
+		{"DAY", 1, 30, true},
+		{"DAY", 3, 91, true},
+		{"DAY", 6, 182, true},
+		{"DAY", 12, 365, true},
+		{"MONTH", 0, 0, false},
+	}
+	for _, c := range cases {
+		n, approx := TrafficPeriods(c.strategy, c.months)
+		if n != c.n || approx != c.approx {
+			t.Errorf("TrafficPeriods(%q, %d) = %d, %v; ждали %d, %v", c.strategy, c.months, n, approx, c.n, c.approx)
+		}
+	}
+}
