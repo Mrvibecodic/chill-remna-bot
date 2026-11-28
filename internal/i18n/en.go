@@ -436,6 +436,8 @@ var en = map[string]string{
 	"user.sub_unknown":        "⚠️ The panel did not respond — the subscription term is unknown right now. Check it in the panel or open the card later.",
 	"user.plan":               "🏷 Last plan: <b>%s</b>",
 	"user.plan_gone":          "🏷 Last plan: <b>%s</b> (plan deleted)",
+	"user.balance":            "💰 Balance: <b>%s ₽</b>",
+	"user.ref_earned":         "🤝 Earned from referrals to balance: %s ₽",
 	"btn.link_panel":          "🔗 Link",
 	"btn.user_plans":          "🎟 Allow-list plans",
 	"user.plans_title":        "🎟 <b>Allow-list plan access</b>\nUser: %s\n\nTap to grant or revoke access.",

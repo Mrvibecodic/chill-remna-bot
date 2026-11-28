@@ -455,6 +455,9 @@ func (a *App) showUser(ctx context.Context, chatID, uid int64) {
 	if line := a.userPlanLine(ctx, lang, u); line != "" {
 		subBlock = line + "\n" + subBlock
 	}
+	if line := a.userBalanceLines(lang, u); line != "" {
+		subBlock += "\n" + line
+	}
 	// Нарушения показываем только тем, у кого они есть: пустая строка «0»
 	// в каждой карточке — это шум.
 	torLine, torCount := "", 0
@@ -571,6 +574,18 @@ func (a *App) userPlanLine(ctx context.Context, lang string, u *model.User) stri
 		return i18n.T(lang, "user.plan", html.EscapeString(name))
 	}
 	return i18n.T(lang, "user.plan_gone", html.EscapeString(name))
+}
+
+// userBalanceLines — баланс и реферальный заработок для карточки пользователя.
+func (a *App) userBalanceLines(lang string, u *model.User) string {
+	var lines []string
+	if u.Balance != 0 || a.topUpOpen(false) || a.topUpOpen(true) {
+		lines = append(lines, i18n.T(lang, "user.balance", kopecksToRub(u.Balance)))
+	}
+	if u.RefEarned > 0 {
+		lines = append(lines, i18n.T(lang, "user.ref_earned", kopecksToRub(u.RefEarned)))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (a *App) userBlockState(ctx context.Context, uid int64) (botBlocked, subExists, subBlocked bool) {
