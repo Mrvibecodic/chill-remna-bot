@@ -356,6 +356,10 @@ func (a *App) handleCallback(ctx context.Context, cq *models.CallbackQuery) {
 		if isAdmin {
 			a.onContacts(ctx, chatID, val)
 		}
+	case cbMenuButtons:
+		if isAdmin {
+			a.onMenuButtons(ctx, chatID, val)
+		}
 	case cbTrial:
 
 		if isAdmin {

@@ -2046,6 +2046,8 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 		a.setContact(ctx, chatID, "group", text)
 	case "ctc_support":
 		a.setContact(ctx, chatID, "support", text)
+	case "mbt_new_text", "mbt_new_url", "mbt_text", "mbt_url":
+		a.applyMenuButtonInput(ctx, chatID, ui.adminInput, text)
 	case "leg_terms_text":
 		a.setLegalDoc(ctx, chatID, model.LegalTerms, "text", text)
 	case "leg_terms_url":

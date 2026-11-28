@@ -172,6 +172,10 @@ type BotConfig struct {
 
 	Contact ContactConfig `json:"contact"`
 
+	// MenuButtons — свои кнопки админа в главном меню пользователя: внешние
+	// ссылки и мини-аппы.
+	MenuButtons MenuButtonsConfig `json:"menu_buttons"`
+
 	Legal LegalConfig `json:"legal"`
 
 	Plan SubscriptionPlan `json:"plan"`

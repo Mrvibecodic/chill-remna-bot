@@ -88,6 +88,9 @@ type fakeMsg struct {
 	failBanner     string
 	failBannerErr  string
 	failAllBanners bool
+	// failIcons — Telegram отвергает любое сообщение, где у кнопки есть
+	// премиум-иконка (у владельца бота нет Premium).
+	failIcons bool
 	// btnText — подписи тех же кнопок. Подписи Telegram принимает обычным
 	// текстом, поэтому экранирование в них — ошибка, и проверять их надо
 	// отдельно от текста сообщения.
@@ -205,6 +208,9 @@ func (f *fakeMsg) SendErr(_ context.Context, chatID int64, text string) (int, er
 	return id, nil
 }
 func (f *fakeMsg) SendKB(ctx context.Context, _ int64, text string, rows [][]models.InlineKeyboardButton) int {
+	if f.failIcons && rowsHaveIcon(rows) {
+		return 0
+	}
 	f.recordKB(rows)
 	id := f.add(text)
 	if f.kbFail {
@@ -283,6 +289,9 @@ func (f *fakeMsg) SendBanner(ctx context.Context, _ int64, photo models.InputFil
 	if f.failAllBanners {
 		return 0, errors.New("bad request, Bad Request: failed to send message")
 	}
+	if kb, ok := rm.(models.InlineKeyboardMarkup); ok && f.failIcons && rowsHaveIcon(kb.InlineKeyboard) {
+		return 0, fmt.Errorf("%w, Bad Request: DOCUMENT_INVALID", bot.ErrorBadRequest)
+	}
 	if ref, ok := photo.(*models.InputFileString); ok && f.failBanner != "" && ref.Data == f.failBanner {
 		msg := f.failBannerErr
 		if msg == "" {
@@ -295,6 +304,17 @@ func (f *fakeMsg) SendBanner(ctx context.Context, _ int64, photo models.InputFil
 	}
 	return f.noteProt(ctx, f.add(caption)), nil
 }
+func rowsHaveIcon(rows [][]models.InlineKeyboardButton) bool {
+	for _, r := range rows {
+		for _, b := range r {
+			if b.IconCustomEmojiID != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (f *fakeMsg) Delete(_ context.Context, _ int64, id int) {
 	f.mu.Lock()
 	delete(f.live, id)
