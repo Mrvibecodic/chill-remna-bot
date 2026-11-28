@@ -99,7 +99,7 @@ description: "Что такое Chill Remna bot, как он устроен и �
 <div class="docs-cards not-content">
   <a class="docs-card" data-icon="cart" href="/admin/sales/"><b>💸 Продажи</b><span>Тарифы, триал, способы оплаты, кошелёк, история платежей, чеки, доп-подписка.</span></a>
   <a class="docs-card" data-icon="megaphone" href="/admin/marketing/"><b>📣 Маркетинг</b><span>Промокоды, рефералка, рассылка, напоминания.</span></a>
-  <a class="docs-card" data-icon="layout" href="/admin/interface/"><b>🎨 Интерфейс</b><span>Баннеры, эмодзи, контакты и документы, тексты, дизайн, язык.</span></a>
+  <a class="docs-card" data-icon="layout" href="/admin/interface/"><b>🎨 Интерфейс</b><span>Баннеры, эмодзи, контакты и документы, свои кнопки меню, тексты, дизайн, язык.</span></a>
   <a class="docs-card" data-icon="users" href="/admin/users/"><b>👥 Пользователи</b><span>Список и поиск, карточка, блокировка, доступ в бота, торрент-блокер.</span></a>
   <a class="docs-card" data-icon="cog" href="/admin/system/"><b>🛠 Система</b><span>Обновление, панель, вебхуки, мини-апп, кабинет, почта, бэкап.</span></a>
 </div>

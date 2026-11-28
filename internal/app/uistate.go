@@ -74,6 +74,11 @@ type uiState struct {
 
 	inputBack string
 
+	// Свои кнопки меню (menubuttons.go): mbtID — кнопка, чей текст или адрес
+	// админ сейчас вводит; mbtDraft — новая кнопка между шагами мастера.
+	mbtID    string
+	mbtDraft *model.MenuButton
+
 	broadcastText string
 	// bcastSegs — кому уйдёт рассылка; пусто — всем.
 	bcastSegs bcastSegs

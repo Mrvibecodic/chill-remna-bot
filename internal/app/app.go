@@ -231,6 +231,10 @@ type App struct {
 	// Раньше остановить её было нельзя вообще — только погасив контейнер.
 	bcastRunning atomic.Bool
 	bcastStop    atomic.Bool
+	// iconsOff — Telegram отверг меню с премиум-иконками на своих кнопках
+	// (у владельца кончился Premium): до перезапуска или новой проверенной
+	// иконки кнопки уходят без них (см. menubuttons.go).
+	iconsOff atomic.Bool
 	// preview — админ смотрит бот глазами клиента. Админ один, флаг читают и
 	// запросы мини-аппа.
 	preview atomic.Bool
@@ -473,6 +477,7 @@ func (a *App) loadConfigIfStore(ctx context.Context) error {
 		cfg.NormalizeAccess()
 		cfg.NormalizeYooKassa()
 		cfg.NormalizeLegal()
+		cfg.NormalizeMenuButtons()
 		healWebhookConfig(cfg)
 		a.botCfg = cfg
 		a.applyTexts(cfg)
@@ -1137,6 +1142,11 @@ func (a *App) handleMessage(ctx context.Context, m *models.Message) {
 	}
 	if ui.awaitEmojiFor != "" {
 		a.setEmojiFor(ctx, chatID, m)
+		return
+	}
+	if ui.adminInput == "mbt_icon" {
+		// Иконка — это id премиум-эмодзи из entities, а не текст.
+		a.setMenuButtonIcon(ctx, chatID, m)
 		return
 	}
 	a.mu.Lock()
@@ -1821,6 +1831,19 @@ func (a *App) sendBanner(ctx context.Context, chatID int64, photo models.InputFi
 			a.noteScreen(ctx, chatID, prot)
 			return id
 		}
+		// Премиум-иконки своих кнопок Telegram принимает, только пока у
+		// владельца бота есть Premium. Кончился — отвергается всё меню, у всех
+		// сразу. Пробуем то же без иконок: прошло — дело было в них.
+		// Только на отказ по содержимому (400): сбой сети иконки не снимает.
+		if bare, had := stripButtonIcons(rm); had && isBadRequest(err) {
+			rm = bare
+			if id, _ := a.msg.SendBanner(pctx, chatID, photo, caption, ents, rm); id != 0 {
+				a.noteIconsRejected(ctx, err)
+				a.noteBannerOK(photo)
+				a.noteScreen(ctx, chatID, prot)
+				return id
+			}
+		}
 		// Настройку снимаем ТОЛЬКО когда Telegram отверг саму картинку:
 		// сетевой сбой или заблокировавший бота пользователь не повод стирать
 		// баннер у всех.
@@ -2149,6 +2172,8 @@ func (a *App) cancelInput(ctx context.Context, chatID int64, isAdmin bool, fname
 	ui.awaitLogo = ""
 	ui.userQuery = ""
 	ui.userPage = 0
+	ui.mbtID = ""
+	ui.mbtDraft = nil
 	if back == "" {
 		a.enterHome(ctx, chatID, isAdmin, fname, uname)
 		return
@@ -2169,6 +2194,10 @@ func (a *App) cancelInput(ctx context.Context, chatID int64, isAdmin bool, fname
 		a.onAdmin(ctx, chatID, val, 0)
 	case "ctc":
 		a.onContacts(ctx, chatID, val)
+	case cbMenuButtons:
+		if isAdmin {
+			a.onMenuButtons(ctx, chatID, val)
+		}
 	case "subd":
 		a.onSubdomain(ctx, chatID, val)
 	case "trial":

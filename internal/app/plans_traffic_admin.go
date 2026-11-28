@@ -467,7 +467,7 @@ func (a *App) deletePack(ctx context.Context, chatID int64, code, id string) {
 	a.showPlanPacks(ctx, chatID, code)
 }
 
-func addSubResetName(lang, strategy string) string {
+func resetName(lang, strategy string) string {
 	if strategy == "NO_RESET" {
 		return i18n.T(lang, "plans.reset_none")
 	}
@@ -487,7 +487,7 @@ func (a *App) showAddSubReset(ctx context.Context, chatID int64, code string) {
 	cur := p.AddSubStrategyOrDefault()
 	var rows [][]models.InlineKeyboardButton
 	for _, s := range []string{"DAY", "WEEK", "MONTH_ROLLING", "MONTH", "NO_RESET"} {
-		label := addSubResetName(lang, s)
+		label := resetName(lang, s)
 		if s == cur {
 			label = "✅ " + label
 		}

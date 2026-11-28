@@ -239,6 +239,11 @@ func (a *App) clearPanelInput(chatID int64) {
 	ui.awaitLogo = ""
 	// Непроверенный адрес или токен живёт только до ухода с экрана.
 	ui.panelPending = nil
+	// Ожидание иконки своей кнопки стоит впереди обработки текста и съело бы
+	// следующий ответ админа в другом разделе.
+	if strings.HasPrefix(ui.adminInput, "mbt_") {
+		ui.adminInput, ui.mbtID, ui.mbtDraft = "", "", nil
+	}
 	switch ui.adminInput {
 	case "panel_apikey", "panel_cookie", "panel_url", "panel_token":
 		ui.adminInput = ""

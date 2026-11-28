@@ -445,6 +445,12 @@ type MiniDurationDTO struct {
 	Stars    int    `json:"stars,omitempty"`
 	// TrafficGB is the duration's traffic allowance in GB; 0 means unlimited.
 	TrafficGB int `json:"traffic_gb"`
+	// TrafficText — тот же лимит с периодом сброса («100 ГБ в месяц»), как в
+	// чате; пусто — безлимит.
+	TrafficText string `json:"traffic_text,omitempty"`
+	// TrafficTerm — трафик за весь срок («300 ГБ», «≈1300 ГБ»); пусто — в срок
+	// укладывается один период или строка убрана в «Текстах бота».
+	TrafficTerm string `json:"traffic_term,omitempty"`
 	// Devices — лимит устройств срока: свой у тарифа, а без него — по
 	// умолчанию панели; 0 — показать нечего. DevicesUnlim — панель устройства
 	// не ограничивает (контроль устройств выключен).

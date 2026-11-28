@@ -58,10 +58,14 @@ func parseRubInput(s string) (int64, bool) {
 }
 
 func kopecksToRub(k int64) string {
-	if k%100 == 0 {
-		return strconv.FormatInt(k/100, 10)
+	sign, n := "", uint64(k)
+	if k < 0 {
+		sign, n = "-", -n
 	}
-	return fmt.Sprintf("%d.%02d", k/100, k%100)
+	if n%100 == 0 {
+		return sign + strconv.FormatUint(n/100, 10)
+	}
+	return fmt.Sprintf("%s%d.%02d", sign, n/100, n%100)
 }
 
 func (a *App) userBalance(ctx context.Context, chatID int64) int64 {

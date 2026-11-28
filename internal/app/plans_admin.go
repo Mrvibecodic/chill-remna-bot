@@ -239,7 +239,7 @@ func planListLabel(lang string, p *model.Plan) string {
 	if p.IsTraffic() {
 		return mark + " " + name + " · " + i18n.T(lang, "plans.traffic_short", len(trafficTerms(p).Packs))
 	}
-	return mark + " " + name + " · " + i18n.T(lang, "plans.durations_short", len(p.Durations))
+	return mark + " " + name + " · " + i18n.T(lang, "plans.durations_short", planDurationsOnSale(p))
 }
 
 // planTitle — имя тарифа со значком, как есть. Годится для подписи кнопки:
@@ -342,9 +342,12 @@ func (a *App) showPlanCard(ctx context.Context, chatID int64, code string) {
 
 // planLimitsLine — лимиты тарифа одной строкой.
 func (a *App) planLimitsLine(ctx context.Context, lang string, p *model.Plan) string {
-	traffic := i18n.T(lang, "trial.unlimited")
-	if p.TrafficGB > 0 {
-		traffic = strconv.Itoa(p.TrafficGB) + " GB"
+	traffic := planTrafficShown(lang, p)
+	if p.IsTraffic() {
+		traffic = i18n.T(lang, "trial.unlimited")
+		if p.TrafficGB > 0 {
+			traffic = strconv.Itoa(p.TrafficGB) + " GB"
+		}
 	}
 	var devices string
 	if p.DeviceLimit > 0 {
@@ -356,10 +359,7 @@ func (a *App) planLimitsLine(ctx context.Context, lang string, p *model.Plan) st
 	if p.ExtSquad != "" {
 		squads += " + 1"
 	}
-	strategy := p.Strategy
-	if p.IsTraffic() {
-		strategy = i18n.T(lang, "plans.reset_none")
-	}
+	strategy := resetName(lang, p.Strategy)
 	return i18n.T(lang, "plans.limits", traffic, devices, strategy, squads)
 }
 
@@ -491,7 +491,17 @@ func (a *App) onPlansAdmin(ctx context.Context, chatID int64, val string) {
 			a.planInputFailed(ctx, chatID, err)
 			return
 		}
-		a.showPlanPricing(ctx, chatID, code)
+		a.showPlanStrategy(ctx, chatID, code)
+	case "tgb":
+		a.askPlanValueTo(ctx, chatID, arg, "plan_traffic_gb", "plans.ask_plan_gb", "pln:str:"+arg)
+	case "tcl":
+		moStr, code, _ := strings.Cut(arg, ":")
+		mo, _ := strconv.Atoi(moStr)
+		if err := a.inheritPlanTraffic(ctx, code, mo); err != nil {
+			a.planInputFailed(ctx, chatID, err)
+			return
+		}
+		a.showPlanMonth(ctx, chatID, code, mo)
 	case "sqm":
 		moStr, code, _ := strings.Cut(arg, ":")
 		mo, _ := strconv.Atoi(moStr)
@@ -607,7 +617,7 @@ func (a *App) forgetPlanInput(chatID int64) {
 		"plan_t_price", "plan_t_stars", "plan_t_gb", "plan_t_refgb",
 		"plan_pk_add", "plan_pk_gb", "plan_pk_price", "plan_pk_stars",
 		"baseprice", "price", "ykprice", "starprice",
-		"traffic_gb", "device_per", "device_limit", "currency",
+		"traffic_gb", "plan_traffic_gb", "device_per", "device_limit", "currency",
 		"trb_plid", "trb_plurl":
 		ui.adminInput = ""
 		ui.inputBack = ""
@@ -751,14 +761,15 @@ func (a *App) applyPlanText(ctx context.Context, chatID int64, field, text strin
 
 func (a *App) togglePlan(ctx context.Context, chatID int64, code string) {
 	lang := a.lang(chatID)
-	// Тариф без длительностей включать нельзя: в витрине он либо пустой, либо
-	// продаётся по пустой цене. Ровно поэтому новый тариф и создаётся
+	// Тариф без продаваемого срока включать нельзя: витрина его не покажет, а
+	// в списке он стоял бы с ✅, как продающийся. Срок без базовой цены не в
+	// счёт — он снят с продажи. Ровно поэтому новый тариф и создаётся
 	// выключенным — здесь тот же запрет с другой стороны.
 	_, err := a.editPlan(ctx, code, func(p *model.Plan) error {
 		if !p.Enabled && p.IsTraffic() && !trafficPlanSells(p) {
 			return errPlanNoTraffic
 		}
-		if !p.Enabled && !p.IsTraffic() && len(p.Durations) == 0 {
+		if !p.Enabled && !p.IsTraffic() && planDurationsOnSale(p) == 0 {
 			// Отказ возвращается ошибкой, а не флагом: тогда строка тарифа не
 			// перезаписывается вообще — незачем трогать базу, чтобы ничего не
 			// изменить.
@@ -929,7 +940,7 @@ var errPlanCodeTaken = errors.New("код тарифа занят")
 
 var errPlanNoTraffic = errors.New("у трафик-тарифа нет трафика или цены")
 
-// errPlanNoDurations — у тарифа не заданы сроки, включать нечего.
+// errPlanNoDurations — у тарифа нет срока с ценой, включать нечего.
 var errPlanNoDurations = errors.New("у тарифа нет длительностей")
 
 // clampRunes подрезает строку по числу символов, а не байтов: в имени тарифа

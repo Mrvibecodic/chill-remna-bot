@@ -301,6 +301,7 @@ func (a *App) miniPlanDTO(ctx context.Context, tgID int64, p *model.Plan, pc min
 	bestIdx, bestRate := -1, int64(0)
 	// Строку серверов админ может убрать в «Текстах бота» — тогда её нет и здесь.
 	showServers := i18n.T(lang, "buy.servers", "1") != ""
+	showTerm := i18n.T(lang, "buy.traffic_terms", "1") != ""
 	for j := range p.Durations {
 		d := &p.Durations[j]
 		if d.Months <= 0 || d.Base == "" {
@@ -309,6 +310,7 @@ func (a *App) miniPlanDTO(ctx context.Context, tgID int64, p *model.Plan, pc min
 		// squadGeo ходит в панель (кэш) и сам берёт a.mu.
 		g := a.squadGeo(ctx, p.IntSquadsFor(d))
 		dv := planDevShown(p, d, pc.hwid, pc.hwidOK)
+		gb := p.TrafficGBFor(d)
 		var countries []web.MiniCountryDTO
 		for _, c := range g.countries {
 			countries = append(countries, web.MiniCountryDTO{Flag: c.Flag, Code: c.Code, Name: c.label(pc.geoLang)})
@@ -317,7 +319,7 @@ func (a *App) miniPlanDTO(ctx context.Context, tgID int64, p *model.Plan, pc min
 			Months:       d.Months,
 			Price:        d.Base,
 			Currency:     cur,
-			TrafficGB:    p.TrafficGBFor(d),
+			TrafficGB:    gb,
 			Devices:      dv.n,
 			DevicesUnlim: dv.unlim,
 			Countries:    countries,
@@ -326,8 +328,15 @@ func (a *App) miniPlanDTO(ctx context.Context, tgID int64, p *model.Plan, pc min
 			// применит финализация (см. plans_switch.go).
 			SwitchDays: switchCredit(pc.oldSnap, pc.oldExpire, a.planSnapshotOf(p, d, d.Months)),
 		})
+		last := &pd.Durations[len(pd.Durations)-1]
 		if showServers {
-			pd.Durations[len(pd.Durations)-1].Servers = g.hosts
+			last.Servers = g.hosts
+		}
+		if gb > 0 {
+			last.TrafficText = trafficValue(lang, p.Strategy, gb)
+			if n, _ := model.TrafficPeriods(p.Strategy, d.Months); showTerm && n > 1 && p.Strategy != "NO_RESET" {
+				last.TrafficTerm = termTotal(lang, p.Strategy, d.Months, gb)
+			}
 		}
 		if k, ok := rubToKopecks(d.Base); ok && k > 0 {
 			rate := k / int64(d.Months)

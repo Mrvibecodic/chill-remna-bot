@@ -347,23 +347,47 @@ func (a *App) setPlanStars(ctx context.Context, code string, months, stars int) 
 	})
 }
 
-// setPlanTraffic ставит лимит трафика длительности. 0 = безлимит — в модели
-// тарифа это снятое переопределение (у «Базового» трафик уровня тарифа ноль).
+// setPlanTraffic ставит лимит трафика длительности на период сброса; 0 —
+// безлимит и у существующего срока записывается явно: иначе трафик, заданный
+// тарифу позже, молча лёг бы на срок, которому админ поставил безлимит.
+// Пустой срок ради безлимита при безлимитном тарифе не заводится.
 func (a *App) setPlanTraffic(ctx context.Context, code string, months, gb int) error {
 	if months <= 0 {
 		return nil
 	}
+	gb = max(gb, 0)
 	return a.editPlanPricing(ctx, code, func(p *model.Plan) error {
-		d := durationFor(p, months, gb > 0)
+		d := durationFor(p, months, gb > 0 || p.TrafficGB > 0)
 		if d == nil {
 			return nil
 		}
-		if gb > 0 {
-			v := gb
-			d.TrafficGB = &v
-		} else {
+		v := gb
+		d.TrafficGB = &v
+		return nil
+	})
+}
+
+// inheritPlanTraffic снимает лимит трафика длительности: срок берёт трафик тарифа.
+func (a *App) inheritPlanTraffic(ctx context.Context, code string, months int) error {
+	if months <= 0 {
+		return nil
+	}
+	return a.editPlanPricing(ctx, code, func(p *model.Plan) error {
+		if d := durationFor(p, months, false); d != nil {
 			d.TrafficGB = nil
 		}
+		return nil
+	})
+}
+
+// setPlanTrafficGB ставит трафик тарифа на период сброса; его берут сроки без
+// своего лимита.
+func (a *App) setPlanTrafficGB(ctx context.Context, code string, gb int) error {
+	return a.editPlanPricing(ctx, code, func(p *model.Plan) error {
+		if p.IsTraffic() {
+			return errPlanKind
+		}
+		p.TrafficGB = gb
 		return nil
 	})
 }

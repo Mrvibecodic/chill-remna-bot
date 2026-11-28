@@ -430,6 +430,23 @@ func (p *Plan) TrafficGBFor(d *PlanDuration) int {
 	return p.TrafficGB
 }
 
+// TrafficPeriods — сколько периодов сброса укладывается в срок из months
+// месяцев. approx — число условное: недели и дни в месяц ровно не делятся.
+func TrafficPeriods(strategy string, months int) (n int, approx bool) {
+	if months <= 0 {
+		return 0, false
+	}
+	switch normalizeStrategy(strategy) {
+	case "NO_RESET":
+		return 1, false
+	case "WEEK":
+		return months * 52 / 12, true
+	case "DAY":
+		return months * 365 / 12, true
+	}
+	return months, false
+}
+
 // DeviceLimitFor — лимит устройств для длительности.
 func (p *Plan) DeviceLimitFor(d *PlanDuration) int {
 	if d != nil && d.DeviceLimit != nil {

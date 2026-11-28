@@ -246,12 +246,22 @@ func planSellsAnything(p *model.Plan) bool {
 	if !p.KnownKind() {
 		return false
 	}
+	return planDurationsOnSale(p) > 0
+}
+
+// planDurationsOnSale — сколько сроков тариф продаёт: срок с непустой базовой
+// ценой, тот же признак, по которому срок рисуют витрина и мини-апп. Срок со
+// стёртой базовой ценой в тарифе остаётся — снятый с продажи, со своими
+// переопределениями цен и лимитов, которые вернутся вместе с ценой, — но
+// проданным не считается.
+func planDurationsOnSale(p *model.Plan) int {
+	n := 0
 	for i := range p.Durations {
 		if p.Durations[i].Months > 0 && p.Durations[i].Base != "" {
-			return true
+			n++
 		}
 	}
-	return false
+	return n
 }
 
 // planMinPrice — минимальная базовая цена тарифа для подписи «от …».
@@ -2036,6 +2046,8 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 		a.setContact(ctx, chatID, "group", text)
 	case "ctc_support":
 		a.setContact(ctx, chatID, "support", text)
+	case "mbt_new_text", "mbt_new_url", "mbt_text", "mbt_url":
+		a.applyMenuButtonInput(ctx, chatID, ui.adminInput, text)
 	case "leg_terms_text":
 		a.setLegalDoc(ctx, chatID, model.LegalTerms, "text", text)
 	case "leg_terms_url":
@@ -2050,12 +2062,34 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 		ui.adminInput = ""
 		ui.priceMonths = 0
 		ui.planCode = ""
-		gb, _ := strconv.Atoi(strings.TrimSpace(text))
-		if err := a.setPlanTraffic(ctx, code, mo, gb); err != nil {
+		var err error
+		if v := strings.TrimSpace(text); v == "-" {
+			err = a.inheritPlanTraffic(ctx, code, mo)
+		} else {
+			gb, _ := strconv.Atoi(v)
+			err = a.setPlanTraffic(ctx, code, mo, gb)
+		}
+		if err != nil {
 			a.planInputFailed(ctx, chatID, err)
 			return
 		}
 		a.afterPlanPriceEdit(ctx, chatID, code, mo)
+	case "plan_traffic_gb":
+		code := ui.planCode
+		ui.adminInput = ""
+		ui.planCode = ""
+		gb, ok := parseGBOrZero(text)
+		if !ok {
+			lang := a.lang(chatID)
+			a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.plan_gb_invalid"),
+				[][]models.InlineKeyboardButton{navBack(lang, "pln:str:"+code)})
+			return
+		}
+		if err := a.setPlanTrafficGB(ctx, code, gb); err != nil {
+			a.planInputFailed(ctx, chatID, err)
+			return
+		}
+		a.showPlanStrategy(ctx, chatID, code)
 	case "device_limit":
 		code := ui.planCode
 		ui.adminInput = ""

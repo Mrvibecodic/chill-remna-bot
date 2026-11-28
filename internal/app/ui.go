@@ -356,6 +356,7 @@ func (a *App) showIface(ctx context.Context, chatID int64) {
 		{btn(i18n.T(lang, "btn.texts"), "tx:home"), btn(i18n.T(lang, "btn.devices_admin"), "menu:devices")},
 		{btn(i18n.T(lang, "btn.pay_names"), "tx:pm")},
 		{btn(i18n.T(lang, "btn.contacts"), "menu:contacts")},
+		{btn(i18n.T(lang, "btn.menu_buttons"), cbMenuButtons+":open")},
 		{btn(i18n.T(lang, "btn.webui"), "menu:webui")},
 		{btn(i18n.T(lang, "btn.bot_lang")+": "+i18n.T(lang, "lang.name_"+lang), "menu:botlang")},
 		homeRow(lang),
@@ -432,7 +433,7 @@ func (a *App) showPayPlans(ctx context.Context, chatID int64) {
 	a.mu.Unlock()
 	internalCSV, externalName := a.squadDisplay(ctx)
 	title := i18n.T(lang, "sales.plans_title",
-		a.formatTrafficLimits(), a.formatDeviceLimits(ctx, lang), strat, internalCSV, externalName)
+		a.formatTrafficLimits(), a.formatDeviceLimits(ctx, lang), resetName(lang, strat), internalCSV, externalName)
 	if addsubOn {
 		traffic := i18n.T(lang, "addsub.unlimited")
 		if addsubGB > 0 {
@@ -750,6 +751,11 @@ func (a *App) showMenuNote(ctx context.Context, chatID int64, isAdmin bool, name
 		photo = bannerInputFor(assets.SectionAdminStats)
 		ctx = withAdminClosed(ctx)
 	} else {
+		custom := a.menuButtonRows(ctx, chatID)
+		top := a.menuButtonsCfg().Top
+		if top {
+			rows = append(rows, custom...)
+		}
 		rows = append(rows, a.navRow(ctx, chatID))
 		if row := a.buyTrafficRow(ctx, chatID); row != nil {
 			rows = append(rows, row)
@@ -762,6 +768,9 @@ func (a *App) showMenuNote(ctx context.Context, chatID int64, isAdmin bool, name
 		}
 		if row := a.legalMenuRow(lang); row != nil {
 			rows = append(rows, row)
+		}
+		if !top {
+			rows = append(rows, custom...)
 		}
 		rows = append(rows, a.contactRows()...)
 		if a.inPreview(chatID) {
