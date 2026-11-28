@@ -405,6 +405,9 @@ func (a *App) applyPlanImport(ctx context.Context, chatID int64) {
 		if existing != nil {
 			p.Enabled = existing.Enabled
 			p.Order = existing.Order
+			// Ключ ссылки в файл не пишется (это секрет, а не условия тарифа):
+			// импорт поверх тарифа разосланную ссылку не ломает.
+			p.LinkKey = existing.LinkKey
 			p.CreatedAt = existing.CreatedAt
 		} else {
 			p.Enabled = false

@@ -46,16 +46,32 @@ func (a *App) denyAccess(ctx context.Context, chatID int64, isAdmin bool) bool {
 	switch a.accessMode() {
 	case model.AccessInvite:
 		if a.store != nil && !a.accessGranted(ctx, chatID) {
-			a.send(ctx, chatID, i18n.T(a.lang(chatID), "user.need_invite"))
+			a.sendDenied(ctx, chatID, "user.need_invite")
 			return true
 		}
 	case model.AccessWhitelist:
 		if a.store != nil && !a.accessGranted(ctx, chatID) {
-			a.send(ctx, chatID, i18n.T(a.lang(chatID), "user.not_whitelisted"))
+			a.sendDenied(ctx, chatID, "user.not_whitelisted")
 			return true
 		}
 	}
 	return false
+}
+
+// sendDenied — отказ во входе в закрытый бот. Меню человеку недоступно,
+// поэтому кнопка поддержки (если она задана в контактах) — единственный
+// способ найти, у кого просить доступ.
+func (a *App) sendDenied(ctx context.Context, chatID int64, key string) {
+	lang := a.lang(chatID)
+	text := i18n.T(lang, key)
+	sup := a.supportURL()
+	if sup == "" {
+		a.send(ctx, chatID, text)
+		return
+	}
+	a.sendKB(ctx, chatID, text, [][]models.InlineKeyboardButton{
+		{{Text: i18n.T(lang, "btn.support"), URL: sup}},
+	})
 }
 
 func (a *App) showUsers(ctx context.Context, chatID int64, page int) {

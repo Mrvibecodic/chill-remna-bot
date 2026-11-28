@@ -74,16 +74,30 @@ func (a *App) bindReferrer(ctx context.Context, chatID int64, payload string, on
 	if a.store == nil || !a.referralCfg().Enabled {
 		return
 	}
+	if u, _ := a.store.GetUser(ctx, chatID); u != nil {
+		return
+	}
+	ref, rr := a.payloadReferrer(ctx, chatID, payload)
+	if rr == nil {
+		return
+	}
+	a.attachReferrer(ctx, chatID, ref, onPay)
+}
+
+// payloadReferrer — пригласивший из параметра ref_<id>: его id и строка.
+// nil — параметр не реферальный, ссылка на самого себя или пригласившего
+// бот не знает.
+func (a *App) payloadReferrer(ctx context.Context, chatID int64, payload string) (int64, *model.User) {
+	if a.store == nil {
+		return 0, nil
+	}
 	rest, ok := strings.CutPrefix(payload, "ref_")
 	if !ok {
-		return
+		return 0, nil
 	}
 	ref, err := strconv.ParseInt(strings.TrimSpace(rest), 10, 64)
 	if err != nil || ref == 0 || ref == chatID {
-		return
-	}
-	if u, _ := a.store.GetUser(ctx, chatID); u != nil {
-		return
+		return 0, nil
 	}
 	rr, _ := a.store.GetUser(ctx, ref)
 	if rr == nil && ref < 0 {
@@ -95,8 +109,14 @@ func (a *App) bindReferrer(ctx context.Context, chatID int64, payload string, on
 		}
 	}
 	if rr == nil {
-		return
+		return 0, nil
 	}
+	return ref, rr
+}
+
+// attachReferrer записывает новичку пригласившего и платит бонусы по
+// правилам рефералки. Проверки «новичок ли это» — на вызывающем.
+func (a *App) attachReferrer(ctx context.Context, chatID, ref int64, onPay bool) {
 	_ = a.store.UpsertUser(ctx, chatID)
 	if err := a.store.SetReferredBy(ctx, chatID, ref); err != nil {
 		return

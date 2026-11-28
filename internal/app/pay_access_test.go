@@ -185,6 +185,7 @@ func TestPayAccess_IssuedInvoiceStillPaid(t *testing.T) {
 	p := vipPlan(t, fs, model.PlanAvailLink)
 	const uid int64 = 720
 
+	a.linkPlanOpen(uid, p.Code)
 	a.handleCallback(ctx, cb(uid, "plb:"+p.Code+":1"))
 	a.handleCallback(ctx, cb(uid, "method:stars"))
 	if len(fm.invoices) != 1 {

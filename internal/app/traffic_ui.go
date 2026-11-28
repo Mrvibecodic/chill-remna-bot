@@ -125,6 +125,12 @@ func (a *App) onTrafficBuy(ctx context.Context, chatID int64, code string) {
 		a.sendHome(ctx, chatID, i18n.T(lang, "plans.offer_gone"))
 		return
 	}
+	if !a.linkPlanGate(ctx, p, chatID) {
+		// См. onPlanBuy: код тарифа «по ссылке» — не допуск.
+		a.planLinkFail(chatID)
+		a.sendHome(ctx, chatID, i18n.T(lang, "plans.offer_gone"))
+		return
+	}
 	if !p.IsTraffic() || !p.Enabled || !trafficPlanSells(p) || !a.planAccessibleFor(ctx, p, chatID) {
 		a.sendHome(ctx, chatID, i18n.T(lang, "plans.offer_gone"))
 		return

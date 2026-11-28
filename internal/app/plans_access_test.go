@@ -248,6 +248,7 @@ func TestPlanSale_Stars(t *testing.T) {
 	p := vipPlan(t, fs, model.PlanAvailLink)
 
 	uid := int64(720)
+	a.linkPlanOpen(uid, p.Code) // тариф «по ссылке» покупают, открыв ссылку
 	a.handleCallback(ctx, cb(uid, "plb:"+p.Code+":1"))
 	a.handleCallback(ctx, cb(uid, "method:stars"))
 
@@ -296,6 +297,7 @@ func TestPlanSale_StarsAmountPicksMatchingTerms(t *testing.T) {
 	// Счёт «Базового» (снимок = базовый), затем счёт тарифа (снимок перезаписан).
 	_ = fs.SetPurchaseIntent(ctx, &model.PurchaseIntent{TelegramID: uid, PlanCode: model.PlanCodeBase, Months: 1})
 	a.handleCallback(ctx, cb(uid, "method:stars"))
+	a.linkPlanOpen(uid, p.Code)
 	a.handleCallback(ctx, cb(uid, "plb:"+p.Code+":1"))
 	a.handleCallback(ctx, cb(uid, "method:stars"))
 
@@ -538,6 +540,7 @@ func TestPlanSale_Balance(t *testing.T) {
 	uid := int64(730)
 	_ = fs.UpsertUser(ctx, uid)
 	_ = fs.AddBalance(ctx, uid, 200000) // 2000 ₽
+	a.linkPlanOpen(uid, p.Code)
 	a.handleCallback(ctx, cb(uid, "plb:"+p.Code+":1"))
 	a.handleCallback(ctx, cb(uid, "method:bal"))
 

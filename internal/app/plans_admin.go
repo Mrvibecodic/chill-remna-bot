@@ -520,6 +520,10 @@ func (a *App) onPlansAdmin(ctx context.Context, chatID int64, val string) {
 		a.onPlanAvailMode(ctx, chatID, arg, false)
 	case "avmc":
 		a.onPlanAvailMode(ctx, chatID, arg, true)
+	case "avrk":
+		a.askPlanLinkRegen(ctx, chatID, arg)
+	case "avrkc":
+		a.regenPlanLink(ctx, chatID, arg)
 	case "avls":
 		a.showPlanAccessList(ctx, chatID, arg)
 	case "avla":
@@ -871,6 +875,9 @@ func (a *App) createPlan(ctx context.Context, chatID int64, src *model.Plan, kin
 		cp := *src
 		p = &cp
 		p.Code = code
+		// Ключ ссылки у копии свой (по умолчанию — её код): иначе копия
+		// открывалась бы ссылкой источника.
+		p.LinkKey = ""
 		p.CreatedAt = ""
 		p.UpdatedAt = ""
 		// Имя копии складывается из имени источника, и подрезать надо именно

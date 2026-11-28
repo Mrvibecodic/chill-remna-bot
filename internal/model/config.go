@@ -162,9 +162,13 @@ type BotConfig struct {
 	// хранится в AccessMode, NormalizeAccess синхронизирует их в обе стороны.
 	WhitelistMode bool `json:"whitelist_mode"`
 	// AccessMode — режим публичности бота: public / invite / whitelist.
-	AccessMode string        `json:"access_mode"`
-	Pricing    Pricing       `json:"pricing"`
-	Welcome    WelcomeConfig `json:"welcome"`
+	AccessMode string `json:"access_mode"`
+	// RefAccess — в режиме «по приглашениям» реферальная ссылка ref_<id>
+	// работает как приглашение: новичок, пришедший по ссылке человека с
+	// доступом, получает доступ сам, а пригласивший записывается как обычно.
+	RefAccess bool          `json:"ref_access,omitempty"`
+	Pricing   Pricing       `json:"pricing"`
+	Welcome   WelcomeConfig `json:"welcome"`
 
 	PremiumEmoji map[string]string `json:"premium_emoji"`
 

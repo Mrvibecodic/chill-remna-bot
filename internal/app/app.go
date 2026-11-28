@@ -954,6 +954,11 @@ func (a *App) handleMessage(ctx context.Context, m *models.Message) {
 				}
 			}
 		}
+		// Реферальная ссылка в закрытом боте — приглашение, если админ так
+		// настроил (см. redeemRefAccess).
+		if msg, _ := a.redeemRefAccess(ctx, chatID, strings.TrimSpace(strings.TrimPrefix(text, "/start "))); msg != "" {
+			a.send(ctx, chatID, msg)
+		}
 	}
 	if a.denyAccess(ctx, chatID, isAdmin) {
 		return

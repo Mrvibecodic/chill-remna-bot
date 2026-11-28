@@ -1348,3 +1348,29 @@ func TestP2PTopUpRequestFields(t *testing.T) {
 		}
 	})
 }
+
+// Ключ ссылки тарифа хранится и переживает обновление строки.
+func TestPlanLinkKeyRoundTrip(t *testing.T) {
+	eachStore(t, func(t *testing.T, st Storage) {
+		ctx := context.Background()
+		p := &model.Plan{Code: "lnkplan", Name: "По ссылке", Availability: model.PlanAvailLink}
+		if err := st.SavePlan(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := st.GetPlan(ctx, "lnkplan"); got == nil || got.LinkKey != "" {
+			t.Fatalf("новый тариф без ключа: %+v", got)
+		}
+		p.LinkKey = "k2k2k2k2k2k2"
+		if err := st.SavePlan(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := st.GetPlan(ctx, "lnkplan")
+		if got == nil || got.LinkKey != "k2k2k2k2k2k2" {
+			t.Fatalf("ключ ссылки не сохранился: %+v", got)
+		}
+		list, _ := st.ListPlans(ctx)
+		if len(list) != 1 || list[0].LinkKey != "k2k2k2k2k2k2" {
+			t.Fatalf("ключ ссылки потерян в списке: %+v", list)
+		}
+	})
+}

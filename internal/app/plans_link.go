@@ -14,7 +14,8 @@ import (
 	"remnabot/internal/model"
 )
 
-// Тариф по прямой ссылке: t.me/<бот>?start=plan_<код>.
+// Тариф по прямой ссылке: t.me/<бот>?start=plan_<ключ>. Ключ — код тарифа,
+// пока ссылку не перевыпускали (см. model.Plan.LinkKey).
 //
 // Ссылка — единственная дверь к тарифу в режиме «по ссылке» и удобная дверь к
 // любому другому доступному тарифу. Код неперебираем (12 знаков из 27-буквенного
@@ -88,12 +89,46 @@ func (a *App) planLinkFail(chatID int64) {
 }
 
 // planLink — прямая ссылка на тариф ("" — имя бота неизвестно).
-func (a *App) planLink(ctx context.Context, code string) string {
+func (a *App) planLink(ctx context.Context, p *model.Plan) string {
 	u := a.botUsername(ctx)
-	if u == "" {
+	if u == "" || p == nil {
 		return ""
 	}
-	return "https://t.me/" + u + "?start=plan_" + code
+	return "https://t.me/" + u + "?start=plan_" + p.PlanLinkKey()
+}
+
+// planByLinkKey — тариф по ключу из ссылки; nil, nil — ключ ничего не
+// открывает. Код подходит только тарифу, ссылку которого не перевыпускали:
+// перевыпуск и нужен, чтобы утёкшая ссылка с кодом перестала работать.
+func (a *App) planByLinkKey(ctx context.Context, key string) (*model.Plan, error) {
+	p, err := a.planOrBase(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if p != nil && p.MatchesLinkKey(key) {
+		return p, nil
+	}
+	plans, err := a.planList(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range plans {
+		if plans[i].LinkKey != "" && plans[i].LinkKey == key {
+			cp := plans[i]
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
+
+// linkPlanGate — тариф «по ссылке» продаётся только тому, кто открыл его
+// ссылку или продлевает свой. Код тарифа живёт в callback-кнопках и в ссылке,
+// разосланной до перевыпуска, поэтому знание кода — не допуск.
+func (a *App) linkPlanGate(ctx context.Context, p *model.Plan, chatID int64) bool {
+	if p == nil || model.NormalizeAvailability(p.Availability) != model.PlanAvailLink {
+		return true
+	}
+	return a.linkSaleAllowed(ctx, chatID, p.Code)
 }
 
 // openPlanLink обрабатывает /start plan_<код>.
@@ -114,7 +149,7 @@ func (a *App) openPlanLink(ctx context.Context, chatID int64, code string) {
 		a.sendHome(ctx, chatID, i18n.T(lang, "plans.link_unknown"))
 		return
 	}
-	p, err := a.planByCode(ctx, code)
+	p, err := a.planByLinkKey(ctx, code)
 	if err != nil {
 		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
 		return
@@ -555,6 +590,14 @@ func (a *App) onPlanBuy(ctx context.Context, chatID int64, val string) {
 	p, perr := a.planOrBase(ctx, code)
 	if perr != nil {
 		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
+		return
+	}
+	// Тариф «по ссылке» — только открывшему ссылку или своему: подделанный
+	// plb с кодом из старой (перевыпущенной) ссылки допуском не служит.
+	// Существующий код считается в лимит, как в onPlanView.
+	if !a.linkPlanGate(ctx, p, chatID) {
+		a.planLinkFail(chatID)
+		a.sendHome(ctx, chatID, i18n.T(lang, "plans.offer_gone"))
 		return
 	}
 	// Вторая точка гейта: создание намерения. Кнопка могла пролежать в
