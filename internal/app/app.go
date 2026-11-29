@@ -942,6 +942,7 @@ func (a *App) handleMessage(ctx context.Context, m *models.Message) {
 	text := strings.TrimSpace(m.Text)
 	isAdmin := userID == a.cfg.AdminID
 	a.rememberUser(ctx, chatID, username, firstName)
+	ctx = withTGName(ctx, username, firstName)
 	// Ссылка-приглашение обрабатывается ДО проверки режима публичности: иначе
 	// приглашённый упрётся в «нужно приглашение» и ссылка никогда не сработает.
 	if !isAdmin && strings.HasPrefix(text, "/start ") {

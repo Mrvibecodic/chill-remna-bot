@@ -160,7 +160,10 @@ func (a *App) linkPlanOpened(tgID int64, code string) bool {
 }
 
 // linkSaleAllowed — можно ли продать тариф режима «по ссылке»: это свой тариф
-// человека или он открыл его ссылку.
+// человека или он открыл его ссылку. Мини-апп и кабинет требуют отметку и для
+// тарифа без перевыпуска (в отличие от кнопок чата, linkPlanGate): их API
+// продажи (miniSale) не считает попытки, и «код = допуск» сделал бы его
+// неограниченным перебором коротких кодов.
 func (a *App) linkSaleAllowed(ctx context.Context, tgID int64, code string) bool {
 	return a.userPlanCode(ctx, tgID) == code || a.linkPlanOpened(tgID, code)
 }

@@ -24,6 +24,29 @@ func (a *App) rememberUser(ctx context.Context, chatID int64, username, firstNam
 	_ = a.store.SetUserInfo(ctx, chatID, username, firstName)
 }
 
+// tgNameKey — имя из Telegram для строки новичка, которую заводит гашение
+// приглашения или реф-ссылки (см. newUserRow).
+type tgNameKey struct{}
+
+type tgName struct{ username, firstName string }
+
+func withTGName(ctx context.Context, username, firstName string) context.Context {
+	return context.WithValue(ctx, tgNameKey{}, tgName{username, firstName})
+}
+
+// newUserRow заводит строку новичка и сразу пишет его имя, если оно известно
+// (вход из чата). rememberUser в начале обработки строку не создаёт, и без
+// этого уведомление админу о входе показывало бы голый ID.
+func (a *App) newUserRow(ctx context.Context, chatID int64) error {
+	if err := a.store.UpsertUser(ctx, chatID); err != nil {
+		return err
+	}
+	if n, ok := ctx.Value(tgNameKey{}).(tgName); ok {
+		a.rememberUser(ctx, chatID, n.username, n.firstName)
+	}
+	return nil
+}
+
 func (a *App) userBlocked(ctx context.Context, chatID int64) bool {
 	if chatID == a.cfg.AdminID || a.store == nil {
 		return false

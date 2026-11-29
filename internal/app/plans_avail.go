@@ -61,6 +61,10 @@ func (a *App) showPlanAvail(ctx context.Context, chatID int64, code string) {
 		b.WriteString("\n\n")
 		b.WriteString(i18n.T(lang, "plans.avail_count", n))
 	case model.PlanAvailLink:
+		if planLinkGuessable(p) {
+			b.WriteString("\n\n")
+			b.WriteString(i18n.T(lang, "plans.avail_link_weak"))
+		}
 		if link := a.planLink(ctx, p); link != "" {
 			b.WriteString("\n\n")
 			b.WriteString(i18n.T(lang, "plans.avail_link_line", link))
@@ -88,6 +92,12 @@ func (a *App) showPlanAvail(ctx context.Context, chatID int64, code string) {
 	}
 	rows = append(rows, navBack(lang, "pln:open:"+code))
 	a.sendPayKB(ctx, chatID, b.String(), rows)
+}
+
+// planLinkGuessable — ссылку можно угадать: её ключ — код тарифа, а код
+// известен всем («base») или короче сгенерированного (задан вручную).
+func planLinkGuessable(p *model.Plan) bool {
+	return p != nil && p.LinkKey == "" && (p.Code == model.PlanCodeBase || len(p.Code) < planCodeLen)
 }
 
 // askPlanLinkRegen — подтверждение перевыпуска ссылки: pln:avrk:<код>.
