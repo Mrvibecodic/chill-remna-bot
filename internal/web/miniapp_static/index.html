@@ -568,9 +568,7 @@ function copy(t){
   }
   copyDone(fallbackCopy(t));
 }
-function openL(u){if(tg&&tg.openLink)tg.openLink(u);else window.open(u,'_blank');}
-function openDeep(u){try{window.location.href=u;}catch(e){}}
-function openAny(u){if(/^https?:\/\//i.test(u))openL(u);else openDeep(u);}
+function openL(u){if(!safeURL(u))return;if(tg&&tg.openLink)tg.openLink(u);else window.open(u,'_blank');}
 function openPay(u){if(isTgLink(u)&&tg&&tg.openTelegramLink){try{tg.openTelegramLink(u);return true;}catch(e){}}openL(u);return false;}
 // Ссылку в бота делим через Telegram; ссылку на сайт — системным «Поделиться»,
 // а где его нет — копированием.
@@ -1396,7 +1394,7 @@ async function topupPay(kopecks,method,el){
 }
 
 /* ---- connect (apps + deeplinks + QR) ---- */
-var CONNECT=null,CONNECT_KEY='';
+var CONNECT=null,CONNECT_KEY='',CONNECT_AT=0;
 function detectOS(){
   try{var p=(tg&&tg.platform)||'';if(p==='ios')return 'ios';if(p==='android')return 'android';if(p==='windows')return 'windows';if(p==='linux')return 'linux';if(p==='macos')return WEB?'macos':'ios';}catch(e){}
   var ua=(navigator.userAgent||'').toLowerCase();
@@ -1425,13 +1423,19 @@ async function openConnect(){
   PAGE='connect';
   haptic('tap');skSimple();setBack(boot);
   try{
-    var d=await api('/api/miniapp/connect');CONNECT=d;
+    var d=await api('/api/miniapp/connect');CONNECT=d;CONNECT_AT=Date.now();
     var ps=cnPlatforms();var want=detectOS();
     CONNECT_KEY=(ps.some(function(p){return p.key===want;})?want:((ps[0]&&ps[0].key)||''));
     renderConnect();
   }catch(e){haptic('err');toast('Ошибка: '+e.message,'err');boot();}
 }
 function setPlat(key){haptic('tap');CONNECT_KEY=key;renderConnect();}
+// Устаревший экран «Подключить» тихо перезапрашивается при возврате в мини-апп.
+onAppReturn(function(){
+  if(PAGE!=='connect'||!connectStale(CONNECT_AT))return;
+  CONNECT_AT=Date.now();
+  api('/api/miniapp/connect').then(function(d){if(PAGE==='connect'){CONNECT=d;CONNECT_AT=Date.now();renderConnect();}},function(){});
+});
 function drawQR(text){
   if(!text)return;
   var el=document.getElementById('qrbox');if(!el)return;
@@ -1469,9 +1473,9 @@ function renderConnect(){
   list.forEach(function(ap){
     h+='<div class="appc'+(ap.featured?' feat':'')+'"><div class="apphead"><span class="appname">'+esc(ap.name)+(ap.featured?'<span class="fbadge">Рекомендуем</span>':'')+'</span></div>';
     if(ap.add_desc)h+='<div class="appdesc">'+esc(ap.add_desc)+'</div>';
-    if(ap.deeplink)h+='<button class="btn" onclick="openDeep(\''+jsq(ap.deeplink)+'\')">'+IC.plus+'Добавить подписку</button>';
+    if(ap.deeplink)h+='<button class="btn" onclick="openApp(\''+jsq(ap.deeplink)+'\',\''+jsq(ap.open_url||'')+'\')">'+IC.plus+'Добавить подписку</button>';
     (ap.installs||[]).forEach(function(b){
-      h+='<button class="btn sec" onclick="openL(\''+jsq(b.url)+'\')">'+IC.download+esc(b.text||'Установить')+'</button>';
+      h+='<button class="btn sec" onclick="openApp(\''+jsq(b.url)+'\',\''+jsq(b.open_url||'')+'\')">'+IC.download+esc(b.text||'Установить')+'</button>';
     });
     (ap.copies||[]).forEach(function(b){
       h+='<button class="btn sec" onclick="copy(\''+jsq(b.url)+'\')">'+IC.copy+esc(b.text||'Скопировать ссылку')+'</button>';
@@ -1479,7 +1483,7 @@ function renderConnect(){
     (ap.more||[]).forEach(function(b){
       h+='<details class="xblk"><summary>'+esc(b.title)+'</summary>'+(b.text?'<div class="xtext">'+esc(b.text)+'</div>':'');
       (b.buttons||[]).forEach(function(x){
-        h+='<button class="btn sec" onclick="'+(x.copy?'copy':'openAny')+'(\''+jsq(x.url)+'\')">'+(x.copy?IC.copy:'')+esc(x.text||(x.copy?'Скопировать ссылку':'Открыть'))+'</button>';
+        h+='<button class="btn sec" onclick="'+(x.copy?'copy(\''+jsq(x.url)+'\')':'openApp(\''+jsq(x.url)+'\',\''+jsq(x.open_url||'')+'\')')+'">'+(x.copy?IC.copy:'')+esc(x.text||(x.copy?'Скопировать ссылку':'Открыть'))+'</button>';
       });
       h+='</details>';
     });

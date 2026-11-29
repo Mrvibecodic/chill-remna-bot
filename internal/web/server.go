@@ -111,6 +111,7 @@ func (s *Server) mux() *http.ServeMux {
 	mux.HandleFunc("GET /api/miniapp/wallet", s.handleMiniWallet)
 	mux.HandleFunc("POST /api/miniapp/paycheck", s.handleMiniPayCheck)
 	mux.HandleFunc("GET /miniapp/", s.handleMiniStatic)
+	mux.HandleFunc("GET "+openLinkPath+"{token}", s.handleMiniOpen)
 	mux.HandleFunc("GET /brand/logo", s.handleBrandLogo)
 	mux.HandleFunc("GET /brand/logo-dark", s.handleBrandLogo)
 	mux.HandleFunc("GET /api/cabinet/config", s.handleCabinetConfig)

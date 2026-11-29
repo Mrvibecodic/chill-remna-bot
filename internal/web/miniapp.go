@@ -515,6 +515,8 @@ type MiniConnectButtonDTO struct {
 	URL  string `json:"url"`
 	// Copy — кнопка копирует URL, а не открывает его.
 	Copy bool `json:"copy,omitempty"`
+	// OpenURL — переходник для ссылки со своей схемой (только мини-апп).
+	OpenURL string `json:"open_url,omitempty"`
 }
 
 // MiniConnectBlockDTO — раздел инструкции приложения после добавления
@@ -538,6 +540,8 @@ type MiniConnectAppDTO struct {
 	Copies []MiniConnectButtonDTO `json:"copies,omitempty"`
 	// More — остальные разделы инструкции, фронт показывает их свёрнутыми.
 	More []MiniConnectBlockDTO `json:"more,omitempty"`
+	// OpenURL — переходник для Deeplink (только мини-апп).
+	OpenURL string `json:"open_url,omitempty"`
 }
 
 // MiniConnectDTO carries the subscription URL plus the iOS/Android app lists.
@@ -1008,13 +1012,17 @@ func (v *jsonID) UnmarshalJSON(b []byte) error {
 }
 
 func (s *Server) handleMiniConnect(w http.ResponseWriter, r *http.Request) {
-	id, _, ok := s.miniGuard(w, r)
+	id, web, ok := s.miniGuard(w, r)
 	if !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	writeJSON(w, http.StatusOK, s.mini.MiniConnect(ctx, id))
+	d := s.mini.MiniConnect(ctx, id)
+	if !web {
+		d = withOpenLinks(d, openLinkKey(s.mini.MiniBotToken()), time.Now())
+	}
+	writeJSON(w, http.StatusOK, d)
 }
 
 func (s *Server) handleMiniResetDevices(w http.ResponseWriter, r *http.Request) {
