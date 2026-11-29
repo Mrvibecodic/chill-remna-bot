@@ -1430,12 +1430,14 @@ async function openConnect(){
   }catch(e){haptic('err');toast('Ошибка: '+e.message,'err');boot();}
 }
 function setPlat(key){haptic('tap');CONNECT_KEY=key;renderConnect();}
-// Устаревший экран «Подключить» тихо перезапрашивается при возврате в мини-апп.
-onAppReturn(function(){
-  if(PAGE!=='connect'||!connectStale(CONNECT_AT))return;
-  CONNECT_AT=Date.now();
-  api('/api/miniapp/connect').then(function(d){if(PAGE==='connect'){CONNECT=d;CONNECT_AT=Date.now();renderConnect();}},function(){});
-});
+// Свежие ссылки экрана «Подключить» в фоне. Метка ставится сразу (второй
+// запрос не уходит); ответ и откат при ошибке применяются, только если экран
+// за это время не загрузился заново.
+function refreshConnect(){
+  var was=CONNECT_AT,mark=Date.now();CONNECT_AT=mark;
+  api('/api/miniapp/connect').then(function(d){if(PAGE==='connect'&&CONNECT_AT===mark){CONNECT=d;CONNECT_AT=Date.now();renderConnect();}},function(){if(CONNECT_AT===mark)CONNECT_AT=was;});
+}
+onAppReturn(function(){if(PAGE==='connect'&&connectStale(CONNECT_AT))refreshConnect();});
 function drawQR(text){
   if(!text)return;
   var el=document.getElementById('qrbox');if(!el)return;

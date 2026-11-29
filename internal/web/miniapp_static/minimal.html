@@ -1206,7 +1206,8 @@ SCREENS.connect=async function(a){
   if(!a.c){view(backBtn()+'<div class="sk" style="height:240px"></div><div class="sk" style="height:160px"></div>');
     try{a.c=await api('/api/miniapp/connect');a.at=Date.now();}catch(e){toast(e.message||T('error'),'err');a.c={};}
     var ps=cnPlatforms(a.c),want=detectOS();a.key=ps.some(function(p){return p.key===want;})?want:((ps[0]&&ps[0].key)||'');
-    if(!CUR||CUR.arg!==a)return;}
+    if(!CUR||CUR.arg!==a)return;
+  }else if(connectStale(a.at))refreshConnect(a);
   var c=a.c,ps=cnPlatforms(c),cur=null;ps.forEach(function(p){if(p.key===a.key)cur=p;});if(!cur)cur=ps[0]||null;
   var sub=c.sub_url||(STATE.sub&&STATE.sub.sub_url)||'';
   var h=backBtn()+'<div class="h1" style="margin-top:8px">'+esc(T('conn_title'))+'</div><div class="hint">'+esc(T('conn_text'))+'</div>';
@@ -1238,12 +1239,15 @@ SCREENS.connect=async function(a){
   if(sub)drawQR(sub);
 };
 function cnPlat(k){haptic();CUR.arg.key=k;rerender();}
-// Устаревший экран «Подключить» тихо перезапрашивается при возврате в мини-апп.
-onAppReturn(function(){
-  var a=CUR&&CUR.name==='connect'&&CUR.arg;if(!a||!connectStale(a.at))return;
-  a.at=Date.now();
-  api('/api/miniapp/connect').then(function(c){if(CUR&&CUR.arg===a){a.c=c;a.at=Date.now();rerender();}},function(){});
-});
+// Свежие ссылки экрана «Подключить» в фоне: экран рисуется сразу со старыми,
+// выбранная платформа сохраняется, при ошибке остаётся прежний список. Метка
+// ставится сразу (второй запрос не уходит); ответ и откат применяются, только
+// если данные за это время не обновились другим путём.
+function refreshConnect(a){
+  var was=a.at,mark=Date.now();a.at=mark;
+  api('/api/miniapp/connect').then(function(c){if(a.at!==mark)return;a.c=c;a.at=Date.now();if(CUR&&CUR.arg===a)rerender();},function(){if(a.at===mark)a.at=was;});
+}
+onAppReturn(function(){var a=CUR&&CUR.name==='connect'&&CUR.arg;if(a&&connectStale(a.at))refreshConnect(a);});
 function drawQR(text){
   var el=document.getElementById('qr');if(!el)return;
   try{if(typeof qrcode==='undefined')throw 0;var q=qrcode(0,'M');q.addData(text);q.make();el.innerHTML=q.createSvgTag({cellSize:4,margin:1,scalable:true});
