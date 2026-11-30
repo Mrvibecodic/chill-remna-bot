@@ -45,11 +45,13 @@ COPY public.promocodes (id, code, is_active, reward_type, reward, plan_snapshot,
 1	WELCOME	t	DURATION	7	\N	2026-12-01 00:00:00+00	100	t	2026-01-01 00:00:00+00
 2	TRAFFIC50	t	TRAFFIC	50	\N	\N	\N	t	2026-01-01 00:00:00+00
 3	PLAN30	t	SUBSCRIPTION	\N	{"duration": 30, "name": "Base"}	\N	\N	t	2026-01-01 00:00:00+00
+4	OLDCODE	f	DURATION	3	\N	\N	\N	t	2026-01-01 00:00:00+00
 \.
 
 COPY public.promocode_activations (id, promocode_id, user_id, activated_at) FROM stdin;
 1	1	1	2026-02-02 00:00:00+00
 2	1	3	2026-02-03 00:00:00+00
+3	4	1	2026-01-15 09:30:00+00
 \.
 
 COPY public.transactions (id, payment_id, user_id, status, is_test, purchase_type, gateway_type, pricing, currency, plan_snapshot, created_at) FROM stdin;
@@ -202,8 +204,8 @@ func TestBuildUsers(t *testing.T) {
 func TestBuildPromos(t *testing.T) {
 	d := loadSample(t)
 
-	if len(d.Promos) != 2 {
-		t.Fatalf("ожидались 2 переносимых промокода, got %d: %+v", len(d.Promos), d.Promos)
+	if len(d.Promos) != 3 {
+		t.Fatalf("ожидались 3 переносимых промокода, got %d: %+v", len(d.Promos), d.Promos)
 	}
 	byCode := map[string]Promo{}
 	for _, p := range d.Promos {
@@ -218,9 +220,24 @@ func TestBuildPromos(t *testing.T) {
 	if len(d.Warnings) == 0 {
 		t.Fatal("про пропущенный TRAFFIC-промокод должно быть предупреждение")
 	}
-	// Активация веб-пользователя (без telegram_id) не переносится.
-	if len(d.PromoUses) != 1 || d.PromoUses[0].TelegramID != 111 {
+	// Выключенный в remnashop код переносится отключённым, включённые — нет.
+	if p := byCode["OLDCODE"]; !p.Disabled || p.Kind != "days" || p.Value != 3 {
+		t.Fatalf("выключенный код: %+v", p)
+	}
+	if byCode["WELCOME"].Disabled || byCode["PLAN30"].Disabled {
+		t.Fatalf("включённые коды пришли отключёнными: %+v", d.Promos)
+	}
+	// Активация веб-пользователя (без telegram_id) не переносится; активация
+	// выключенного кода — переносится, со своим временем.
+	uses := map[string]PromoUse{}
+	for _, u := range d.PromoUses {
+		uses[u.Code] = u
+	}
+	if len(d.PromoUses) != 2 || uses["WELCOME"].TelegramID != 111 {
 		t.Fatalf("активации промокодов: %+v", d.PromoUses)
+	}
+	if u := uses["OLDCODE"]; u.TelegramID != 111 || u.CreatedAt != "2026-01-15T09:30:00Z" {
+		t.Fatalf("активация выключенного кода: %+v", u)
 	}
 }
 

@@ -110,7 +110,8 @@ func (a *App) onTrafficBuy(ctx context.Context, chatID int64, code string) {
 		a.sendHome(ctx, chatID, i18n.T(lang, "plans.offer_gone"))
 		return
 	}
-	if !model.ValidPlanCode(code) {
+	code, key, hasKey := strings.Cut(code, ":")
+	if !model.ValidPlanCode(code) || hasKey && !model.ValidPlanCode(key) {
 		a.planLinkFail(chatID)
 		a.sendHome(ctx, chatID, i18n.T(lang, "plans.offer_gone"))
 		return
@@ -125,6 +126,12 @@ func (a *App) onTrafficBuy(ctx context.Context, chatID int64, code string) {
 		a.sendHome(ctx, chatID, i18n.T(lang, "plans.offer_gone"))
 		return
 	}
+	if !a.linkPlanGate(ctx, p, chatID, key) {
+		// См. onPlanBuy: код тарифа «по ссылке» — не допуск.
+		a.planLinkFail(chatID)
+		a.sendHome(ctx, chatID, i18n.T(lang, "plans.offer_gone"))
+		return
+	}
 	if !p.IsTraffic() || !p.Enabled || !trafficPlanSells(p) || !a.planAccessibleFor(ctx, p, chatID) {
 		a.sendHome(ctx, chatID, i18n.T(lang, "plans.offer_gone"))
 		return
@@ -133,7 +140,7 @@ func (a *App) onTrafficBuy(ctx context.Context, chatID int64, code string) {
 		return
 	}
 	if a.legalRequired(ctx, chatID) {
-		a.getUI(chatID).pendingPlanOffer = p.Code
+		a.getUI(chatID).pendingPlanOffer = &offerMemo{code: p.Code, view: offerView{linkKey: key}}
 		a.askLegal(ctx, chatID)
 		return
 	}
@@ -154,7 +161,7 @@ func (a *App) showTrafficOffer(ctx context.Context, chatID int64, p *model.Plan,
 		a.sendKB(ctx, chatID, i18n.T(lang, "buy.no_plans"), [][]models.InlineKeyboardButton{homeRow(lang)})
 		return
 	}
-	rows := [][]models.InlineKeyboardButton{{btn(i18n.T(lang, "buy.btn_traffic", price), cbTraffic+":buy:"+p.Code)}}
+	rows := [][]models.InlineKeyboardButton{{btn(i18n.T(lang, "buy.btn_traffic", price), cbTraffic+":buy:"+p.Code+linkKeySuffix(p, view.linkKey))}}
 	if view.switchPlan {
 		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "buy.btn_switch_plan"), "menu:buy")})
 	}

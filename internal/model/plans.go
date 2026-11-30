@@ -72,6 +72,13 @@ type Plan struct {
 	// после отката не затрёт правки редактора своей копией.
 	FromConfig bool
 
+	// LinkKey — ключ прямой ссылки на тариф (start=plan_<ключ>). Пустой —
+	// ключом служит сам код: так работают ссылки, разосланные до появления
+	// поля. Перевыпуск ссылки задаёт новый ключ, и старая ссылка (с кодом или
+	// прежним ключом) перестаёт открывать тариф. Код при этом не меняется:
+	// к нему привязаны подписки, платежи и списки допущенных.
+	LinkKey string
+
 	CreatedAt string
 	UpdatedAt string
 
@@ -116,6 +123,23 @@ const (
 	PlanPackIDLen    = 6
 	PlanPacksMax     = 20
 )
+
+// PlanLinkKey — ключ, по которому тариф открывается прямой ссылкой.
+func (p *Plan) PlanLinkKey() string {
+	if p == nil {
+		return ""
+	}
+	if p.LinkKey != "" {
+		return p.LinkKey
+	}
+	return p.Code
+}
+
+// MatchesLinkKey — открывает ли этот ключ тариф. Код подходит, только пока
+// ссылку не перевыпускали.
+func (p *Plan) MatchesLinkKey(key string) bool {
+	return p != nil && key != "" && key == p.PlanLinkKey()
+}
 
 func (p *Plan) IsTraffic() bool { return p != nil && p.Kind == PlanKindTraffic }
 
@@ -304,6 +328,10 @@ func (p *Plan) Normalize() {
 	}
 	p.Code = strings.TrimSpace(p.Code)
 	p.Name = strings.TrimSpace(p.Name)
+	p.LinkKey = strings.TrimSpace(p.LinkKey)
+	if p.LinkKey == p.Code {
+		p.LinkKey = ""
+	}
 	p.Availability = NormalizeAvailability(p.Availability)
 	p.AddSub = NormalizeAddSubMode(p.AddSub)
 	if p.TrafficGB < 0 {

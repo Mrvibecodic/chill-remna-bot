@@ -942,6 +942,7 @@ func (a *App) handleMessage(ctx context.Context, m *models.Message) {
 	text := strings.TrimSpace(m.Text)
 	isAdmin := userID == a.cfg.AdminID
 	a.rememberUser(ctx, chatID, username, firstName)
+	ctx = withTGName(ctx, username, firstName)
 	// Ссылка-приглашение обрабатывается ДО проверки режима публичности: иначе
 	// приглашённый упрётся в «нужно приглашение» и ссылка никогда не сработает.
 	if !isAdmin && strings.HasPrefix(text, "/start ") {
@@ -953,6 +954,11 @@ func (a *App) handleMessage(ctx context.Context, m *models.Message) {
 					return
 				}
 			}
+		}
+		// Реферальная ссылка в закрытом боте — приглашение, если админ так
+		// настроил (см. redeemRefAccess).
+		if msg, _ := a.redeemRefAccess(ctx, chatID, strings.TrimSpace(strings.TrimPrefix(text, "/start "))); msg != "" {
+			a.send(ctx, chatID, msg)
 		}
 	}
 	if a.denyAccess(ctx, chatID, isAdmin) {
@@ -1032,7 +1038,7 @@ func (a *App) handleMessage(ctx context.Context, m *models.Message) {
 				if a.store != nil {
 					_ = a.store.UpsertUser(ctx, chatID)
 				}
-				if msg, _ := a.redeemPromo(ctx, chatID, code); msg != "" {
+				if msg, _ := a.redeemPromo(ctx, chatID, code, model.PromoSourceBot); msg != "" {
 					a.send(ctx, chatID, msg)
 				}
 			}

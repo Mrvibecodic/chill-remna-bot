@@ -21,7 +21,7 @@ func TestPromoTraffic_RaisesLimitAndKeepsExpiry(t *testing.T) {
 	_ = fs.UpsertUser(ctx, 555)
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
 
-	msg, ok := a.redeemPromo(ctx, 555, "giga")
+	msg, ok := a.redeemPromo(ctx, 555, "giga", model.PromoSourceBot)
 	if !ok {
 		t.Fatalf("код на трафик не начислился: %s", msg)
 	}
@@ -53,7 +53,7 @@ func TestPromoTraffic_UnlimitedRefusedCodeKept(t *testing.T) {
 	_ = fs.UpsertUser(ctx, 555)
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
 
-	if _, ok := a.redeemPromo(ctx, 555, "GIGA"); ok {
+	if _, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot); ok {
 		t.Fatal("при безлимите код не должен срабатывать")
 	}
 	if len(*patches) != 0 {
@@ -83,7 +83,7 @@ func TestPromoTraffic_NoAccountAsksForSub(t *testing.T) {
 	_ = fs.UpsertUser(ctx, 555)
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
 
-	msg, ok := a.redeemPromo(ctx, 555, "GIGA")
+	msg, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot)
 	if ok {
 		t.Fatal("без учётки в панели начислять некуда")
 	}
@@ -121,7 +121,7 @@ func TestPromoTraffic_PanelErrorKeepsCode(t *testing.T) {
 	_ = fs.UpsertUser(ctx, 555)
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
 
-	if _, ok := a.redeemPromo(ctx, 555, "GIGA"); ok {
+	if _, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot); ok {
 		t.Fatal("отказ панели выдан за успех")
 	}
 	if patched == 0 {
@@ -162,7 +162,7 @@ func TestPromoTraffic_LostAnswerCountsAsGranted(t *testing.T) {
 	_ = fs.UpsertUser(ctx, 555)
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
 
-	if _, ok := a.redeemPromo(ctx, 555, "GIGA"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot); !ok {
 		t.Fatal("применённый патч не засчитан")
 	}
 	if pr, _ := fs.GetPromo(ctx, "GIGA"); pr.Used != 1 {
@@ -194,7 +194,7 @@ func TestPromoTraffic_ExpiredSubRefused(t *testing.T) {
 	a.panel = testPanel(srv.URL)
 	_ = patches
 
-	if _, ok := a.redeemPromo(ctx, 555, "GIGA"); ok {
+	if _, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot); ok {
 		t.Fatal("истёкшей подписке начислили трафик")
 	}
 	if past != 0 {
@@ -212,7 +212,7 @@ func TestPromoTraffic_PatchCarriesUserRef(t *testing.T) {
 	ctx := context.Background()
 	_ = fs.UpsertUser(ctx, 555)
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
-	if _, ok := a.redeemPromo(ctx, 555, "GIGA"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot); !ok {
 		t.Fatal("не начислилось")
 	}
 	p := (*patches)[0]
@@ -258,7 +258,7 @@ func TestPromoTraffic_DeadContextStillReleasesCode(t *testing.T) {
 
 	dead, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, ok := a.redeemPromo(dead, 555, "GIGA"); ok {
+	if _, ok := a.redeemPromo(dead, 555, "GIGA", model.PromoSourceBot); ok {
 		t.Fatal("на мёртвом контексте бонус не мог начислиться")
 	}
 	if pr, _ := fs.GetPromo(ctx, "GIGA"); pr.Used != 0 {

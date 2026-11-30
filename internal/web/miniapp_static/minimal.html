@@ -479,11 +479,7 @@ function busy(el,on){if(el&&el.tagName)el.disabled=!!on;}
 var toastT=null;
 function toast(msg,kind){var t=document.getElementById('toast');t.innerHTML=(kind==='ok'?IC.check:kind==='err'?IC.help:'')+'<span>'+esc(msg)+'</span>';t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(function(){t.classList.remove('show');},2800);if(kind)haptic(kind);}
 function copy(t){var done=function(ok){toast(ok?T('copied'):T('copy_fail'),ok?'ok':'err');};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){done(true);},function(){done(fallbackCopy(t));});return;}done(fallbackCopy(t));}
-/* Ссылки приходят с сервера, но часть — из конфига страницы подписки: исполняемые схемы не открываем. */
-function safeURL(u){return !/^\s*(javascript|data|vbscript|file):/i.test(String(u||''));}
 function openL(u){if(!safeURL(u))return;if(tg&&tg.openLink)tg.openLink(u);else window.open(u,'_blank','noopener');}
-function openDeep(u){if(!safeURL(u))return;try{window.location.href=u;}catch(e){}}
-function openAny(u){if(/^https?:\/\//i.test(u))openL(u);else openDeep(u);}
 function guardOn(){try{if(tg&&tg.enableClosingConfirmation)tg.enableClosingConfirmation();}catch(e){}}
 function guardOff(){try{if(tg&&tg.disableClosingConfirmation)tg.disableClosingConfirmation();}catch(e){}}
 function store(k,v){try{if(v==null)localStorage.removeItem(k);else localStorage.setItem(k,v);}catch(e){}}
@@ -1208,9 +1204,10 @@ function cnPlatforms(c){
 SCREENS.connect=async function(a){
   a=a||{};CUR.arg=a;
   if(!a.c){view(backBtn()+'<div class="sk" style="height:240px"></div><div class="sk" style="height:160px"></div>');
-    try{a.c=await api('/api/miniapp/connect');}catch(e){toast(e.message||T('error'),'err');a.c={};}
+    try{a.c=await api('/api/miniapp/connect');a.at=Date.now();}catch(e){toast(e.message||T('error'),'err');a.c={};}
     var ps=cnPlatforms(a.c),want=detectOS();a.key=ps.some(function(p){return p.key===want;})?want:((ps[0]&&ps[0].key)||'');
-    if(!CUR||CUR.arg!==a)return;}
+    if(!CUR||CUR.arg!==a)return;
+  }else if(connectStale(a.at))refreshConnect(a);
   var c=a.c,ps=cnPlatforms(c),cur=null;ps.forEach(function(p){if(p.key===a.key)cur=p;});if(!cur)cur=ps[0]||null;
   var sub=c.sub_url||(STATE.sub&&STATE.sub.sub_url)||'';
   var h=backBtn()+'<div class="h1" style="margin-top:8px">'+esc(T('conn_title'))+'</div><div class="hint">'+esc(T('conn_text'))+'</div>';
@@ -1223,13 +1220,13 @@ SCREENS.connect=async function(a){
     h+='<div class="card"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="h2" style="font-size:17px;min-width:0">'+esc(x.name)+'</span>'+(x.featured?'<span class="badge acc">'+esc(T('recommended'))+'</span>':'')+'</div>';
     if(x.add_desc)h+='<div class="hint">'+esc(x.add_desc)+'</div>';
     h+='<div class="stack" style="margin-top:12px">';
-    if(x.deeplink)h+='<button class="btn" onclick="openDeep(\''+jsq(x.deeplink)+'\')">'+IC.plus+esc(T('add_sub'))+'</button>';
-    (x.installs||[]).forEach(function(b){h+='<button class="btn sec" onclick="openL(\''+jsq(b.url)+'\')">'+IC.download+esc(b.text||T('install'))+'</button>';});
+    if(x.deeplink)h+='<button class="btn" onclick="openApp(\''+jsq(x.deeplink)+'\',\''+jsq(x.open_url||'')+'\')">'+IC.plus+esc(T('add_sub'))+'</button>';
+    (x.installs||[]).forEach(function(b){h+='<button class="btn sec" onclick="openApp(\''+jsq(b.url)+'\',\''+jsq(b.open_url||'')+'\')">'+IC.download+esc(b.text||T('install'))+'</button>';});
     (x.copies||[]).forEach(function(b){h+='<button class="btn sec" onclick="copy(\''+jsq(b.url)+'\')">'+IC.copy+esc(b.text||T('copy_link'))+'</button>';});
     h+='</div>';
     (x.more||[]).forEach(function(b){
       h+='<details class="xblk"><summary>'+esc(b.title)+'</summary>'+(b.text?'<div class="xtext">'+esc(b.text)+'</div>':'');
-      (b.buttons||[]).forEach(function(y){h+='<button class="btn sec" onclick="'+(y.copy?'copy':'openAny')+'(\''+jsq(y.url)+'\')">'+(y.copy?IC.copy:'')+esc(y.text||T(y.copy?'copy_link':'open'))+'</button>';});
+      (b.buttons||[]).forEach(function(y){h+='<button class="btn sec" onclick="'+(y.copy?'copy(\''+jsq(y.url)+'\')':'openApp(\''+jsq(y.url)+'\',\''+jsq(y.open_url||'')+'\')')+'">'+(y.copy?IC.copy:'')+esc(y.text||T(y.copy?'copy_link':'open'))+'</button>';});
       h+='</details>';
     });
     h+='</div>';
@@ -1242,6 +1239,15 @@ SCREENS.connect=async function(a){
   if(sub)drawQR(sub);
 };
 function cnPlat(k){haptic();CUR.arg.key=k;rerender();}
+// Свежие ссылки экрана «Подключить» в фоне: экран рисуется сразу со старыми,
+// выбранная платформа сохраняется, при ошибке остаётся прежний список. Метка
+// ставится сразу (второй запрос не уходит); ответ и откат применяются, только
+// если данные за это время не обновились другим путём.
+function refreshConnect(a){
+  var was=a.at,mark=Date.now();a.at=mark;
+  api('/api/miniapp/connect').then(function(c){if(a.at!==mark)return;a.c=c;a.at=Date.now();if(CUR&&CUR.arg===a)rerender();},function(){if(a.at===mark)a.at=was;});
+}
+onAppReturn(function(){var a=CUR&&CUR.name==='connect'&&CUR.arg;if(a&&connectStale(a.at))refreshConnect(a);});
 function drawQR(text){
   var el=document.getElementById('qr');if(!el)return;
   try{if(typeof qrcode==='undefined')throw 0;var q=qrcode(0,'M');q.addData(text);q.make();el.innerHTML=q.createSvgTag({cellSize:4,margin:1,scalable:true});

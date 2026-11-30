@@ -14,7 +14,8 @@ import (
 	"remnabot/internal/model"
 )
 
-// Тариф по прямой ссылке: t.me/<бот>?start=plan_<код>.
+// Тариф по прямой ссылке: t.me/<бот>?start=plan_<ключ>. Ключ — код тарифа,
+// пока ссылку не перевыпускали (см. model.Plan.LinkKey).
 //
 // Ссылка — единственная дверь к тарифу в режиме «по ссылке» и удобная дверь к
 // любому другому доступному тарифу. Код неперебираем (12 знаков из 27-буквенного
@@ -88,12 +89,87 @@ func (a *App) planLinkFail(chatID int64) {
 }
 
 // planLink — прямая ссылка на тариф ("" — имя бота неизвестно).
-func (a *App) planLink(ctx context.Context, code string) string {
+func (a *App) planLink(ctx context.Context, p *model.Plan) string {
 	u := a.botUsername(ctx)
-	if u == "" {
+	if u == "" || p == nil {
 		return ""
 	}
-	return "https://t.me/" + u + "?start=plan_" + code
+	return "https://t.me/" + u + "?start=plan_" + p.PlanLinkKey()
+}
+
+// planByLinkKey — тариф по ключу из ссылки; nil, nil — ключ ничего не
+// открывает. Код подходит только тарифу, ссылку которого не перевыпускали:
+// перевыпуск и нужен, чтобы утёкшая ссылка с кодом перестала работать.
+func (a *App) planByLinkKey(ctx context.Context, key string) (*model.Plan, error) {
+	p, err := a.planOrBase(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if p != nil && p.MatchesLinkKey(key) {
+		return p, nil
+	}
+	plans, err := a.planList(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range plans {
+		if plans[i].LinkKey != "" && plans[i].LinkKey == key {
+			cp := plans[i]
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
+
+// linkPlanGate — продаётся ли тариф «по ссылке» по нажатию кнопки.
+//
+//   - Ссылку не перевыпускали: ключ ссылки — сам код, и знающий код может
+//     открыть ссылку и так. Гейт ничего не добавил бы, а кнопки, показанные
+//     до перезапуска бота, ломал бы.
+//   - Ссылку перевыпускали: код уже не допуск (он в старой ссылке и в старых
+//     кнопках). Проходит кнопка с действующим ключом (её рисует карточка,
+//     открытая по новой ссылке; переживает перезапуск, гаснет при следующем
+//     перевыпуске), свой тариф (продление) или свежая отметка «открывал по
+//     ссылке» (мини-апп и кабинет).
+//
+// key — ключ из кнопки ("" — кнопка без ключа).
+func (a *App) linkPlanGate(ctx context.Context, p *model.Plan, chatID int64, key string) bool {
+	if p == nil || model.NormalizeAvailability(p.Availability) != model.PlanAvailLink || p.LinkKey == "" {
+		return true
+	}
+	if key != "" && p.MatchesLinkKey(key) {
+		return true
+	}
+	return a.linkSaleAllowed(ctx, chatID, p.Code)
+}
+
+// linkKeySuffix — хвост «:<ключ>» для кнопок покупки тарифа «по ссылке» с
+// перевыпущенной ссылкой (см. linkPlanGate). Только если карточку открыли
+// действующим ключом: «Назад» после перевыпуска не должен выдать новый ключ
+// тому, кто пришёл по старому. У остальных тарифов пусто — кнопки прежние.
+func linkKeySuffix(p *model.Plan, key string) string {
+	if p == nil || p.LinkKey == "" || key != p.LinkKey || model.NormalizeAvailability(p.Availability) != model.PlanAvailLink {
+		return ""
+	}
+	return ":" + key
+}
+
+// resumePlanOffer — карточка тарифа после «Принимаю» документы: та же, что
+// была отложена, с той же проверкой доступа, что у кнопки покупки. Через
+// openPlanLink нельзя: после перевыпуска код ссылкой уже не открывается.
+func (a *App) resumePlanOffer(ctx context.Context, chatID int64, m *offerMemo) {
+	lang := a.lang(chatID)
+	p, err := a.planOrBase(ctx, m.code)
+	if err != nil {
+		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
+		return
+	}
+	if p == nil || !p.Enabled || !planSellsAnything(p) || !a.planAccessibleFor(ctx, p, chatID) ||
+		!a.linkPlanGate(ctx, p, chatID, m.view.linkKey) {
+		a.sendHome(ctx, chatID, i18n.T(lang, "plans.offer_gone"))
+		return
+	}
+	a.showPlanOfferView(ctx, chatID, p, m.view)
 }
 
 // openPlanLink обрабатывает /start plan_<код>.
@@ -114,7 +190,7 @@ func (a *App) openPlanLink(ctx context.Context, chatID int64, code string) {
 		a.sendHome(ctx, chatID, i18n.T(lang, "plans.link_unknown"))
 		return
 	}
-	p, err := a.planByCode(ctx, code)
+	p, err := a.planByLinkKey(ctx, code)
 	if err != nil {
 		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
 		return
@@ -126,7 +202,9 @@ func (a *App) openPlanLink(ctx context.Context, chatID int64, code string) {
 	}
 	// Открытый в чате тариф можно купить и в мини-аппе.
 	a.linkPlanOpen(chatID, p.Code)
-	a.showPlanOffer(ctx, chatID, p)
+	// Карточка, открытая ссылкой, рисует кнопки с ключом этой ссылки (см.
+	// linkPlanGate): они переживают перезапуск бота.
+	a.showPlanOfferView(ctx, chatID, p, offerView{linkKey: code})
 }
 
 // offerView — как показать карточку тарифа: с плашкой (продление), с «назад
@@ -140,6 +218,11 @@ type offerView struct {
 	switchPlan bool
 	// promo — кнопка промокода: тариф один, и карточка заменяет витрину.
 	promo bool
+	// linkKey — ключ ссылки, которой открыта карточка: кнопки покупки несут
+	// его, пока он действующий (linkKeySuffix). Заполняется только из
+	// openPlanLink и из нажатой кнопки с ключом — карточка, показанная иначе
+	// («Назад», продление), ключа не выдаёт.
+	linkKey string
 }
 
 // offerMemo — карточка тарифа и то, как она была показана.
@@ -148,11 +231,7 @@ type offerMemo struct {
 	view offerView
 }
 
-// showPlanOffer — экран одного тарифа: описание и кнопки сроков с ценами.
-func (a *App) showPlanOffer(ctx context.Context, chatID int64, p *model.Plan) {
-	a.showPlanOfferView(ctx, chatID, p, offerView{})
-}
-
+// showPlanOfferView — экран одного тарифа: описание и кнопки сроков с ценами.
 func (a *App) showPlanOfferView(ctx context.Context, chatID int64, p *model.Plan, view offerView) {
 	lang := a.lang(chatID)
 	if a.trialLockNotice(ctx, chatID) {
@@ -162,12 +241,12 @@ func (a *App) showPlanOfferView(ctx context.Context, chatID int64, p *model.Plan
 		// После «Принимаю» человека вернёт на этот же экран (см. onTerms):
 		// пришедший по ссылке на скрытый тариф не должен потерять его на
 		// витрине «Базового».
-		a.getUI(chatID).pendingPlanOffer = p.Code
+		a.getUI(chatID).pendingPlanOffer = &offerMemo{code: p.Code, view: view}
 		a.askLegal(ctx, chatID)
 		return
 	}
 	ui := a.getUI(chatID)
-	ui.pendingPlanOffer = ""
+	ui.pendingPlanOffer = nil
 	ui.lastOffer = &offerMemo{code: p.Code, view: view}
 	if p.IsTraffic() {
 		a.showTrafficOffer(ctx, chatID, p, view)
@@ -186,7 +265,7 @@ func (a *App) showPlanOfferView(ctx context.Context, chatID int64, p *model.Plan
 			label += " " + s
 		}
 		rows = append(rows, []models.InlineKeyboardButton{
-			btn(label, "plb:"+p.Code+":"+strconv.Itoa(d.Months)),
+			btn(label, "plb:"+p.Code+":"+strconv.Itoa(d.Months)+linkKeySuffix(p, view.linkKey)),
 		})
 	}
 	if len(rows) == 0 {
@@ -238,7 +317,7 @@ func (a *App) showPlanOfferView(ctx context.Context, chatID int64, p *model.Plan
 	}
 	def, defOK := a.hwidDefaults(ctx)
 	dev := func(d *model.PlanDuration) devShown { return planDevShown(p, d, def, defOK) }
-	if terms := planTermsText(lang, p, dev); terms != "" {
+	if terms := planTermsTextSep(lang, p, dev, "\n\n"); terms != "" {
 		b.WriteString("\n\n")
 		b.WriteString(terms)
 	}
@@ -279,6 +358,12 @@ func planCardTitleHTML(lang string, p *model.Plan) string {
 // умолчанию панели); nil — только свой. Тариф, у которого показать нечего ни
 // у одного срока, строку устройств не показывает.
 func planTermsText(lang string, p *model.Plan, dev func(d *model.PlanDuration) devShown) string {
+	return planTermsTextSep(lang, p, dev, "\n")
+}
+
+// planTermsTextSep — то же, но devSep ставится перед строкой «Устройства»:
+// на экране тарифа в боте её отделяем пустой строкой.
+func planTermsTextSep(lang string, p *model.Plan, dev func(d *model.PlanDuration) devShown, devSep string) string {
 	if dev == nil {
 		dev = func(d *model.PlanDuration) devShown { return devShown{n: p.DeviceLimitFor(d)} }
 	}
@@ -347,7 +432,7 @@ func planTermsText(lang string, p *model.Plan, dev func(d *model.PlanDuration) d
 		}
 	}
 	if anyDevices {
-		b.WriteString("\n")
+		b.WriteString(devSep)
 		if sameDevices {
 			b.WriteString(i18n.T(lang, "buy.devices", devicesValue(lang, conds[0].devices)))
 		} else {
@@ -543,9 +628,10 @@ func (a *App) onPlanBuy(ctx context.Context, chatID int64, val string) {
 		a.sendHome(ctx, chatID, i18n.T(lang, "plans.offer_gone"))
 		return
 	}
-	code, moStr, _ := strings.Cut(val, ":")
+	code, rest, _ := strings.Cut(val, ":")
+	moStr, key, hasKey := strings.Cut(rest, ":")
 	mo, err := strconv.Atoi(moStr)
-	if err != nil || mo <= 0 || !model.ValidPlanCode(code) {
+	if err != nil || mo <= 0 || !model.ValidPlanCode(code) || hasKey && !model.ValidPlanCode(key) {
 		// См. onPlanView: единый отказ вместо витрины, иначе по нему читается
 		// состояние счётчика, а по нему — существование пробного кода.
 		a.planLinkFail(chatID)
@@ -555,6 +641,15 @@ func (a *App) onPlanBuy(ctx context.Context, chatID int64, val string) {
 	p, perr := a.planOrBase(ctx, code)
 	if perr != nil {
 		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
+		return
+	}
+	// Тариф «по ссылке» с перевыпущенной ссылкой — по кнопке с действующим
+	// ключом, своему или открывшему ссылку: подделанный plb с кодом из старой
+	// ссылки допуском не служит. Существующий код считается в лимит, как в
+	// onPlanView.
+	if !a.linkPlanGate(ctx, p, chatID, key) {
+		a.planLinkFail(chatID)
+		a.sendHome(ctx, chatID, i18n.T(lang, "plans.offer_gone"))
 		return
 	}
 	// Вторая точка гейта: создание намерения. Кнопка могла пролежать в
@@ -576,7 +671,7 @@ func (a *App) onPlanBuy(ctx context.Context, chatID int64, val string) {
 		return
 	}
 	if a.legalRequired(ctx, chatID) {
-		a.getUI(chatID).pendingPlanOffer = p.Code
+		a.getUI(chatID).pendingPlanOffer = &offerMemo{code: p.Code, view: offerView{linkKey: key}}
 		a.askLegal(ctx, chatID)
 		return
 	}

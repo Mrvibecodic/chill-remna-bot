@@ -8,6 +8,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"remnabot/internal/model"
+	"remnabot/internal/rsimport"
 )
 
 const rsTestDump = `COPY public.users (id, telegram_id, username, name, points, is_blocked, is_trial_available, created_at) FROM stdin;
@@ -254,5 +255,32 @@ func TestRSImport_TooBigFileRejected(t *testing.T) {
 
 	if a.rsDumpPeek(100) != nil {
 		t.Fatal("слишком большой файл не должен разбираться")
+	}
+}
+
+// Выключенный в remnashop код переносится отключённым вместе с активациями;
+// время активации — из remnashop. Код, который уже был в боте, не трогается.
+func TestRSImport_InactivePromoMovedDisabled(t *testing.T) {
+	a, _, fs := rsTestApp(t)
+	ctx := context.Background()
+	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "MINE", Kind: model.PromoKindBalance, Value: 10})
+	d := &rsimport.Data{
+		Promos: []rsimport.Promo{
+			{Code: "OLD", Kind: "days", Value: 3, Disabled: true},
+			{Code: "MINE", Kind: "days", Value: 3, Disabled: true},
+		},
+		PromoUses: []rsimport.PromoUse{{Code: "OLD", TelegramID: 111, CreatedAt: "2026-01-15T09:30:00Z"}},
+	}
+	a.applyRSImport(ctx, d)
+	p, _ := fs.GetPromo(ctx, "OLD")
+	if p == nil || !p.Disabled || p.Used != 1 {
+		t.Fatalf("выключенный код: %+v", p)
+	}
+	list, _, _ := fs.PromoRedemptions(ctx, "OLD", 10, 0)
+	if len(list) != 1 || list[0].TelegramID != 111 || list[0].CreatedAt != "2026-01-15T09:30:00Z" {
+		t.Fatalf("история выключенного кода: %+v", list)
+	}
+	if m, _ := fs.GetPromo(ctx, "MINE"); m == nil || m.Disabled {
+		t.Fatalf("импорт отключил код, который уже был в боте: %+v", m)
 	}
 }

@@ -43,6 +43,25 @@ function loadAva(){
     Array.prototype.forEach.call(document.querySelectorAll('[data-ava]'),function(e){e.innerHTML='<img src="'+AVA+'" alt="">';});
   }).catch(function(){});
 }
+/* Ссылки приходят с сервера, но часть — из конфига страницы подписки: исполняемые схемы не открываем. */
+function safeURL(u){return !/^\s*(javascript|data|vbscript|file):/i.test(String(u||''));}
+// Ссылку со своей схемой (appone://…) встроенный браузер Telegram не открывает,
+// а tg.openLink берёт только http(s). В мини-аппе такие ссылки идут через
+// страницу сервера (via): Telegram открывает её во внешнем браузере, а она —
+// приложение. В браузере (кабинет) ссылка открывается напрямую.
+function openApp(u,via){
+  if(!u||!safeURL(u))return;
+  if(!WEB&&via&&tg&&tg.openLink){try{tg.openLink(new URL(via,location.href).href);return;}catch(e){}}
+  if(/^https?:\/\//i.test(u)){openL(u);return;}
+  try{window.location.href=u;}catch(e){}
+}
+// Переходник живёт сутки от загрузки экрана «Подключить»; экран, открытый
+// дольше половины этого срока, при возврате в мини-апп перезапрашивается.
+function connectStale(at){return !WEB&&!!at&&Date.now()-at>12*3600*1000;}
+function onAppReturn(fn){
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)fn();});
+  try{if(tg&&tg.onEvent)tg.onEvent('activated',fn);}catch(e){}
+}
 function isTgLink(u){return /^(https:\/\/t\.me\/|tg:\/\/)/i.test(String(u||''));}
 function planTitle(p){return (p.icon?p.icon+' ':'')+(p.name||p.code);}
 function daysLeft(ts){var d=Math.ceil((ts*1000-Date.now())/86400000);return d>0?d:0;}

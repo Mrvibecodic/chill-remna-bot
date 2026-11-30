@@ -2,7 +2,10 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"html"
 	"strconv"
 	"strings"
 	"time"
@@ -52,14 +55,15 @@ func (a *App) onPromoUser(ctx context.Context, chatID int64, val string) {
 }
 
 func (a *App) applyPromo(ctx context.Context, chatID int64, raw string) {
-	msg, _ := a.redeemPromo(ctx, chatID, raw)
+	msg, _ := a.redeemPromo(ctx, chatID, raw, model.PromoSourceBot)
 	a.notify(ctx, chatID, msg)
 }
 
 // redeemPromo validates and applies a promo code, returning a localized result
 // message and whether it succeeded. Shared by the chat flow and the Mini App
 // so the rules (expiry, max-uses, already-used, days-need-sub) stay identical.
-func (a *App) redeemPromo(ctx context.Context, chatID int64, raw string) (string, bool) {
+// source — где активируют (model.PromoSource*), уходит в историю кода.
+func (a *App) redeemPromo(ctx context.Context, chatID int64, raw, source string) (string, bool) {
 	lang := a.lang(chatID)
 	code := strings.ToUpper(strings.TrimSpace(raw))
 	if code == "" || a.store == nil {
@@ -68,6 +72,9 @@ func (a *App) redeemPromo(ctx context.Context, chatID int64, raw string) (string
 	p, _ := a.store.GetPromo(ctx, code)
 	if p == nil {
 		return i18n.T(lang, "promo.not_found"), false
+	}
+	if p.Disabled {
+		return i18n.T(lang, "promo.disabled"), false
 	}
 	if p.ExpiresAt != "" {
 		if t, err := time.Parse(time.RFC3339, p.ExpiresAt); err == nil && time.Now().UTC().After(t) {
@@ -86,7 +93,7 @@ func (a *App) redeemPromo(ctx context.Context, chatID int64, raw string) (string
 	// Код закрепляется за пользователем ДО начисления: одновременные
 	// активации не пробьют лимит. Если начислить не удалось — закрепление
 	// снимается и код остаётся доступным.
-	reserved, err := a.store.RedeemPromo(ctx, code, chatID)
+	reserved, err := a.store.RedeemPromo(ctx, code, chatID, source)
 	if err != nil {
 		a.log.Warn("промокод: закрепление", "tg_id", chatID, "err", err)
 		return i18n.T(lang, "promo.grant_fail"), false
@@ -94,6 +101,10 @@ func (a *App) redeemPromo(ctx context.Context, chatID int64, raw string) (string
 	if !reserved {
 		if done, _ := a.store.PromoRedeemedBy(ctx, code, chatID); done {
 			return i18n.T(lang, "promo.already"), false
+		}
+		// Код отключили между проверкой и закреплением.
+		if cur, _ := a.store.GetPromo(ctx, code); cur != nil && cur.Disabled {
+			return i18n.T(lang, "promo.disabled"), false
 		}
 		return i18n.T(lang, "promo.exhausted"), false
 	}
@@ -134,6 +145,69 @@ func (a *App) redeemPromo(ctx context.Context, chatID int64, raw string) (string
 	}
 }
 
+// promoKindLabel — подпись вида награды в админке.
+func promoKindLabel(lang, kind string) string {
+	switch kind {
+	case model.PromoKindDays:
+		return i18n.T(lang, "promoadm.kind_days")
+	case model.PromoKindTraffic:
+		return i18n.T(lang, "promoadm.kind_traffic")
+	case model.PromoKindTrafficPeriod:
+		return i18n.T(lang, "promoadm.kind_traffic_period")
+	}
+	return i18n.T(lang, "promoadm.kind_balance")
+}
+
+// promoLimitLabel — лимит активаций для админки. Отрицательный лимит бот
+// раньше принимал из опечатки; в базе такой код не активирует никто, и
+// показывается он честно — нулём, а не бесконечностью.
+func promoLimitLabel(p *model.PromoCode) string {
+	switch {
+	case p.MaxUses > 0:
+		return strconv.Itoa(p.MaxUses)
+	case p.MaxUses < 0:
+		return "0"
+	}
+	return "∞"
+}
+
+// promoRefHash — пометка ссылки на код хэшем в данных кнопок.
+const promoRefHash = "~"
+
+// promoRef — как код попадает в данные кнопок (pr:v:…, pr:off:…). У Telegram
+// на данные кнопки 64 байта, и один слишком длинный код (созданный до
+// предела длины или перенесённый импортом) сделал бы весь список кодов
+// неотправляемым. Такие коды идут коротким хэшем.
+func promoRef(code string) string {
+	if len(code) <= maxPromoCodeBytes {
+		return code
+	}
+	sum := sha256.Sum256([]byte(code))
+	return promoRefHash + hex.EncodeToString(sum[:8])
+}
+
+// promoByRef находит код по данным кнопки: сам код или хэш длинного кода.
+func (a *App) promoByRef(ctx context.Context, ref string) (*model.PromoCode, error) {
+	if a.store == nil || ref == "" {
+		return nil, nil
+	}
+	p, err := a.store.GetPromo(ctx, ref)
+	if p != nil || err != nil || !strings.HasPrefix(ref, promoRefHash) {
+		return p, err
+	}
+	list, err := a.store.ListPromos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if len(list[i].Code) > maxPromoCodeBytes && promoRef(list[i].Code) == ref {
+			return &list[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// showPromoAdmin — список кодов; кнопка кода открывает его карточку.
 func (a *App) showPromoAdmin(ctx context.Context, chatID int64) {
 	lang := a.lang(chatID)
 	var promos []model.PromoCode
@@ -142,47 +216,166 @@ func (a *App) showPromoAdmin(ctx context.Context, chatID int64) {
 	}
 	var lines []string
 	rows := [][]models.InlineKeyboardButton{}
-	for _, p := range promos {
-		kind := i18n.T(lang, "promoadm.kind_balance")
-		switch p.Kind {
-		case model.PromoKindDays:
-			kind = i18n.T(lang, "promoadm.kind_days")
-		case model.PromoKindTraffic:
-			kind = i18n.T(lang, "promoadm.kind_traffic")
-		case model.PromoKindTrafficPeriod:
-			kind = i18n.T(lang, "promoadm.kind_traffic_period")
-		}
-		limit := "∞"
-		if p.MaxUses > 0 {
-			limit = strconv.Itoa(p.MaxUses)
-		}
+	for i := range promos {
+		p := &promos[i]
 		exp := i18n.T(lang, "promoadm.no_expiry")
 		if p.ExpiresAt != "" {
 			exp = formatExpire(p.ExpiresAt, lang)
 		}
-		lines = append(lines, fmt.Sprintf("<code>%s</code> — %s %d · %d/%s · %s", p.Code, kind, p.Value, p.Used, limit, exp))
-		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "promoadm.btn_del", p.Code), "pr:del:"+p.Code)})
+		line := fmt.Sprintf("<code>%s</code> — %s %d · %d/%s · %s", html.EscapeString(p.Code), promoKindLabel(lang, p.Kind), p.Value, p.Used, promoLimitLabel(p), exp)
+		label := p.Code + " · " + strconv.Itoa(p.Used) + "/" + promoLimitLabel(p)
+		if p.Disabled {
+			line = i18n.T(lang, "promoadm.mark_off") + " " + line
+			label = i18n.T(lang, "promoadm.mark_off") + " " + label
+		}
+		lines = append(lines, line)
+		rows = append(rows, []models.InlineKeyboardButton{btn(label, "pr:v:"+promoRef(p.Code)+":0")})
 	}
 	body := i18n.T(lang, "promoadm.empty")
 	if len(lines) > 0 {
-		body = strings.Join(lines, "\n")
+		body = strings.Join(lines, "\n") + "\n\n" + i18n.T(lang, "promoadm.list_hint")
 	}
 	rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "promoadm.btn_add"), "pr:add")})
 	rows = append(rows, navBack(lang, "menu:marketing"))
 	a.sendKBSection(ctx, chatID, assets.SectionPromoCode, i18n.T(lang, "promoadm.title", body), rows)
 }
 
+// promoUsesPageSize — сколько активаций показываем на одной странице карточки.
+const promoUsesPageSize = 20
+
+// promoSourceLabel — место активации для админки; пусто — неизвестно.
+func promoSourceLabel(lang, src string) string {
+	switch src {
+	case model.PromoSourceBot:
+		return i18n.T(lang, "promoadm.src_bot")
+	case model.PromoSourceMiniApp:
+		return i18n.T(lang, "promoadm.src_miniapp")
+	case model.PromoSourceWeb:
+		return i18n.T(lang, "promoadm.src_web")
+	}
+	return ""
+}
+
+// promoUseTime — время активации в МСК, как и сроки в остальной админке.
+func promoUseTime(raw string) string {
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t.In(displayTZ).Format("02.01.2006 15:04")
+	}
+	return raw
+}
+
+// showPromoCard — карточка кода: условия, кто и когда активировал, кнопки
+// отключения и удаления.
+// ref — код или его хэш из данных кнопки (promoRef).
+func (a *App) showPromoCard(ctx context.Context, chatID int64, ref string, page int) {
+	lang := a.lang(chatID)
+	if a.store == nil {
+		return
+	}
+	p, err := a.promoByRef(ctx, ref)
+	if err != nil {
+		a.sendHome(ctx, chatID, "❌ "+err.Error())
+		return
+	}
+	if p == nil {
+		a.showPromoAdmin(ctx, chatID)
+		return
+	}
+	if page < 0 {
+		page = 0
+	}
+	list, total, err := a.store.PromoRedemptions(ctx, p.Code, promoUsesPageSize, page*promoUsesPageSize)
+	if err != nil {
+		a.sendHome(ctx, chatID, "❌ "+err.Error())
+		return
+	}
+	pages := (total + promoUsesPageSize - 1) / promoUsesPageSize
+	if page >= pages && pages > 0 {
+		page = pages - 1
+		list, _, err = a.store.PromoRedemptions(ctx, p.Code, promoUsesPageSize, page*promoUsesPageSize)
+		if err != nil {
+			a.sendHome(ctx, chatID, "❌ "+err.Error())
+			return
+		}
+	}
+	exp := i18n.T(lang, "promoadm.no_expiry")
+	if p.ExpiresAt != "" {
+		exp = formatExpire(p.ExpiresAt, lang)
+	}
+	state := i18n.T(lang, "promoadm.state_on")
+	if p.Disabled {
+		state = i18n.T(lang, "promoadm.state_off")
+	}
+	text := i18n.T(lang, "promoadm.card", html.EscapeString(p.Code), p.Value, promoKindLabel(lang, p.Kind),
+		strconv.Itoa(p.Used)+" / "+promoLimitLabel(p), exp, state)
+	if total == 0 {
+		text += "\n\n" + i18n.T(lang, "promoadm.uses_empty")
+	} else {
+		var b strings.Builder
+		b.WriteString(i18n.T(lang, "promoadm.uses_title", total))
+		for i, r := range list {
+			line := strconv.Itoa(page*promoUsesPageSize+i+1) + ". " + a.userLabelByID(ctx, r.TelegramID) +
+				" — " + promoUseTime(r.CreatedAt)
+			if src := promoSourceLabel(lang, r.Source); src != "" {
+				line += " · " + src
+			}
+			b.WriteString("\n" + line)
+		}
+		text += "\n\n" + b.String()
+	}
+	rows := [][]models.InlineKeyboardButton{}
+	if nav := paginationRow("pr:v:"+promoRef(p.Code)+":", page, pages, i18n.T(lang, "btn.prev"), i18n.T(lang, "btn.next")); len(nav) > 0 {
+		rows = append(rows, nav)
+	}
+	if p.Disabled {
+		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "promoadm.btn_on"), "pr:on:"+promoRef(p.Code))})
+	} else {
+		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "promoadm.btn_off"), "pr:off:"+promoRef(p.Code))})
+	}
+	rows = append(rows,
+		[]models.InlineKeyboardButton{btn(i18n.T(lang, "promoadm.btn_del"), "pr:del:"+promoRef(p.Code))},
+		[]models.InlineKeyboardButton{btn(i18n.T(lang, "btn.back"), "menu:promoadmin"), btn(i18n.T(lang, "btn.home"), "menu:home")},
+	)
+	a.sendKBSection(ctx, chatID, assets.SectionPromoCode, text, rows)
+}
+
 func (a *App) onPromoAdmin(ctx context.Context, chatID int64, val string) {
 	lang := a.lang(chatID)
-	switch {
-	case val == "add":
+	action, arg, _ := strings.Cut(val, ":")
+	switch action {
+	case "add":
 		a.getUI(chatID).adminInput = "promo_create"
 		a.askInput(ctx, chatID, i18n.T(lang, "promoadm.ask_create"), "menu:promoadmin")
-	case strings.HasPrefix(val, "del:"):
-		if a.store != nil {
-			_ = a.store.DeletePromo(ctx, strings.TrimPrefix(val, "del:"))
+	case "v":
+		// pr:v:КОД:СТРАНИЦА. В самом коде может быть «:» — номер страницы
+		// берём с конца.
+		code, page := arg, 0
+		if i := strings.LastIndexByte(arg, ':'); i >= 0 {
+			if n, err := strconv.Atoi(arg[i+1:]); err == nil {
+				code, page = arg[:i], n
+			}
 		}
-		a.showPromoAdmin(ctx, chatID)
+		a.showPromoCard(ctx, chatID, code, page)
+	case "off", "on", "del":
+		// arg — код или хэш длинного кода; старые кнопки «🗑 КОД» из истории
+		// чата несут сам код.
+		p, err := a.promoByRef(ctx, arg)
+		if err == nil && p != nil {
+			if action == "del" {
+				err = a.store.DeletePromo(ctx, p.Code)
+			} else {
+				err = a.store.SetPromoDisabled(ctx, p.Code, action == "off")
+			}
+		}
+		if err != nil {
+			a.sendHome(ctx, chatID, "❌ "+err.Error())
+			return
+		}
+		if action == "del" || p == nil {
+			a.showPromoAdmin(ctx, chatID)
+			return
+		}
+		a.showPromoCard(ctx, chatID, arg, 0)
 	}
 }
 
@@ -199,6 +392,14 @@ func (a *App) createPromoFromText(ctx context.Context, chatID int64, text string
 		a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
 		return
 	}
+	// Длина — у кода в том виде, в каком он ляжет в базу: у части букв
+	// заглавная длиннее строчной в байтах. Предел держит коды короткими
+	// для данных кнопок (64 байта у Telegram) и ссылок t.me.
+	code := strings.ToUpper(f[0])
+	if len(code) > maxPromoCodeBytes {
+		a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.code_too_long", maxPromoCodeBytes))
+		return
+	}
 	value, _ := strconv.Atoi(f[2])
 	if value <= 0 {
 		a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
@@ -210,18 +411,31 @@ func (a *App) createPromoFromText(ctx context.Context, chatID int64, text string
 		a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
 		return
 	}
+	// ЛИМИТ и ДНЕЙ — только неотрицательные числа. Раньше опечатка молча
+	// превращалась в «без лимита»/«бессрочно», а отрицательный лимит — в
+	// код, который в списке «∞», но не активирует никто.
 	maxUses := 0
 	if len(f) >= 4 {
-		maxUses, _ = strconv.Atoi(f[3])
+		n, err := strconv.Atoi(f[3])
+		if err != nil || n < 0 {
+			a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
+			return
+		}
+		maxUses = n
 	}
 	expires := ""
 	if len(f) >= 5 {
-		if d, _ := strconv.Atoi(f[4]); d > 0 {
+		d, err := strconv.Atoi(f[4])
+		if err != nil || d < 0 || d > maxPromoDays {
+			a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
+			return
+		}
+		if d > 0 {
 			expires = time.Now().UTC().Add(time.Duration(d) * 24 * time.Hour).Format(time.RFC3339)
 		}
 	}
 	if a.store != nil {
-		_ = a.store.CreatePromo(ctx, &model.PromoCode{Code: strings.ToUpper(f[0]), Kind: kind, Value: value, MaxUses: maxUses, ExpiresAt: expires})
+		_ = a.store.CreatePromo(ctx, &model.PromoCode{Code: code, Kind: kind, Value: value, MaxUses: maxUses, ExpiresAt: expires})
 	}
 	a.showPromoAdmin(ctx, chatID)
 }
@@ -248,6 +462,14 @@ const (
 	promoNoSub   = "no_sub"
 	promoNoLimit = "no_limit"
 )
+
+// maxPromoCodeBytes — потолок длины кода в байтах (кириллица — два байта на
+// букву).
+const maxPromoCodeBytes = 40
+
+// maxPromoDays — потолок срока действия кода (100 лет): больше
+// time.Duration в днях переполняется и срок уезжает в прошлое.
+const maxPromoDays = 36500
 
 // maxPromoTrafficGB — потолок значения кода на трафик (1 ПБ). Больше не бывает
 // подарков, а меньше — не переполняет int64 при переводе в байты.

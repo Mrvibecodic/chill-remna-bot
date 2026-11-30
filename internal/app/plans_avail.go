@@ -61,7 +61,11 @@ func (a *App) showPlanAvail(ctx context.Context, chatID int64, code string) {
 		b.WriteString("\n\n")
 		b.WriteString(i18n.T(lang, "plans.avail_count", n))
 	case model.PlanAvailLink:
-		if link := a.planLink(ctx, code); link != "" {
+		if planLinkGuessable(p) {
+			b.WriteString("\n\n")
+			b.WriteString(i18n.T(lang, "plans.avail_link_weak"))
+		}
+		if link := a.planLink(ctx, p); link != "" {
 			b.WriteString("\n\n")
 			b.WriteString(i18n.T(lang, "plans.avail_link_line", link))
 			// Ссылку на тариф раздают покупателям — экран остаётся открытым.
@@ -83,8 +87,55 @@ func (a *App) showPlanAvail(ctx context.Context, chatID int64, code string) {
 			btn(i18n.T(lang, "plans.btn_access_add"), "pln:avla:"+code),
 		})
 	}
+	if mode == model.PlanAvailLink {
+		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "plans.btn_link_regen"), "pln:avrk:"+code)})
+	}
 	rows = append(rows, navBack(lang, "pln:open:"+code))
 	a.sendPayKB(ctx, chatID, b.String(), rows)
+}
+
+// planLinkGuessable — ссылку можно угадать: её ключ — код тарифа, а код
+// известен всем («base») или короче сгенерированного (задан вручную).
+func planLinkGuessable(p *model.Plan) bool {
+	return p != nil && p.LinkKey == "" && (p.Code == model.PlanCodeBase || len(p.Code) < planCodeLen)
+}
+
+// askPlanLinkRegen — подтверждение перевыпуска ссылки: pln:avrk:<код>.
+func (a *App) askPlanLinkRegen(ctx context.Context, chatID int64, code string) {
+	lang := a.lang(chatID)
+	p, err := a.planByCode(ctx, code)
+	if err != nil || p == nil {
+		a.planEditFailed(ctx, chatID, code, planGoneOr(err))
+		return
+	}
+	a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.link_regen_confirm", planTitleHTML(lang, p)),
+		[][]models.InlineKeyboardButton{
+			{btn(i18n.T(lang, "plans.btn_link_regen_yes"), "pln:avrkc:"+code)},
+			navBack(lang, "pln:av:"+code),
+		})
+}
+
+// regenPlanLink — перевыпуск ссылки: pln:avrkc:<код>. Новый ключ, старая
+// ссылка (с кодом или прежним ключом) больше не открывает тариф. Код, подписки,
+// продления и список допущенных не меняются.
+func (a *App) regenPlanLink(ctx context.Context, chatID int64, code string) {
+	lang := a.lang(chatID)
+	key, err := newPlanCode()
+	if err != nil {
+		a.log.Warn("ключ ссылки тарифа не сгенерирован", "err", err)
+		a.sendHome(ctx, chatID, i18n.T(lang, "plans.code_failed"))
+		return
+	}
+	if _, err := a.editPlan(ctx, code, func(p *model.Plan) error {
+		p.LinkKey = key
+		return nil
+	}); err != nil {
+		a.planEditFailed(ctx, chatID, code, err)
+		return
+	}
+	a.forgetLinkPlan(code)
+	a.log.Info("ссылка на тариф перевыпущена", "plan", code)
+	a.showPlanAvail(ctx, chatID, code)
 }
 
 // planAccessList — список допущенных тарифа из хранилища.

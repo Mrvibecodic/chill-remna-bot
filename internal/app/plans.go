@@ -69,6 +69,7 @@ func basePlanFrom(cfg *model.BotConfig, existing *model.Plan) *model.Plan {
 		p.AddSubDesc = existing.AddSubDesc
 		p.AddSubTrafficGB, p.AddSubSquads = planAddSubTerms(existing)
 		p.Enabled = existing.Enabled
+		p.LinkKey = existing.LinkKey
 		p.CreatedAt = existing.CreatedAt
 	}
 
@@ -265,7 +266,7 @@ func samePlan(a, b *model.Plan) bool {
 		a.Strategy != b.Strategy || a.ExtSquad != b.ExtSquad ||
 		a.Availability != b.Availability || a.Currency != b.Currency ||
 		a.AddSub != b.AddSub || a.AddSubName != b.AddSubName || a.AddSubDesc != b.AddSubDesc ||
-		a.FromConfig != b.FromConfig {
+		a.FromConfig != b.FromConfig || a.LinkKey != b.LinkKey {
 		return false
 	}
 	if model.EncodeStrings(a.IntSquads) != model.EncodeStrings(b.IntSquads) ||

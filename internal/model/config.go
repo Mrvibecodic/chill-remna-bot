@@ -162,9 +162,13 @@ type BotConfig struct {
 	// хранится в AccessMode, NormalizeAccess синхронизирует их в обе стороны.
 	WhitelistMode bool `json:"whitelist_mode"`
 	// AccessMode — режим публичности бота: public / invite / whitelist.
-	AccessMode string        `json:"access_mode"`
-	Pricing    Pricing       `json:"pricing"`
-	Welcome    WelcomeConfig `json:"welcome"`
+	AccessMode string `json:"access_mode"`
+	// RefAccess — в режиме «по приглашениям» реферальная ссылка ref_<id>
+	// работает как приглашение: новичок, пришедший по ссылке человека с
+	// доступом, получает доступ сам, а пригласивший записывается как обычно.
+	RefAccess bool          `json:"ref_access,omitempty"`
+	Pricing   Pricing       `json:"pricing"`
+	Welcome   WelcomeConfig `json:"welcome"`
 
 	PremiumEmoji map[string]string `json:"premium_emoji"`
 
@@ -918,7 +922,26 @@ type PromoCode struct {
 	Used      int
 	ExpiresAt string
 	CreatedAt string
+	// Disabled — код отключён админом: активировать его нельзя, но он и все
+	// его активации остаются на месте, и код можно включить обратно.
+	Disabled bool
 }
+
+// PromoRedemption — одна активация промокода: кто, когда и откуда.
+type PromoRedemption struct {
+	TelegramID int64
+	CreatedAt  string
+	// Source — где активировали (PromoSource*); пусто — активация записана до
+	// того, как место стали запоминать, или перенесена импортом.
+	Source string
+}
+
+// Место активации промокода.
+const (
+	PromoSourceBot     = "bot"
+	PromoSourceMiniApp = "miniapp"
+	PromoSourceWeb     = "web"
+)
 
 const (
 	PromoKindBalance = "balance"

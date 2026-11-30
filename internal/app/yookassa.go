@@ -94,8 +94,8 @@ func (a *App) ykStart(ctx context.Context, chatID int64, save bool) {
 		}
 		currency = "RUB"
 	}
-	desc := i18n.T(lang, "yk.invoice_desc", months)
 	snap := a.saleSnapshot(s)
+	desc := planDescFor(lang, "yk.invoice_desc", snap, months)
 	if s.traffic() {
 		desc = trafficInvoiceDesc(lang, snap)
 	}

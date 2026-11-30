@@ -45,6 +45,13 @@ func (a *App) MiniStart(ctx context.Context, tgID int64, param string, cabinet b
 			notice = stripHTMLTags(msg)
 		}
 	}
+	// Вход через кабинет с одобрением новичков админом сюда не относится:
+	// там допуск решает модерация, а не чужая ссылка.
+	if !(cabinet && a.cabinetNeedsApproval(false)) {
+		if msg, _ := a.redeemRefAccess(ctx, tgID, param); msg != "" {
+			notice = stripHTMLTags(msg)
+		}
+	}
 	if a.userBlocked(ctx, tgID) || a.MiniAccessDenied(ctx, tgID) {
 		return notice
 	}
@@ -131,6 +138,19 @@ func (a *App) linkPlanOpen(tgID int64, code string) {
 	m[code] = now
 }
 
+// forgetLinkPlan снимает отметки «открывал по ссылке» с тарифа у всех: после
+// перевыпуска ссылки открывший старую не должен ещё сутки покупать по ней.
+func (a *App) forgetLinkPlan(code string) {
+	a.webMu.Lock()
+	defer a.webMu.Unlock()
+	for id, m := range a.linkPlans {
+		delete(m, code)
+		if len(m) == 0 {
+			delete(a.linkPlans, id)
+		}
+	}
+}
+
 // linkPlanOpened — открывал ли человек этот тариф по ссылке недавно.
 func (a *App) linkPlanOpened(tgID int64, code string) bool {
 	a.webMu.Lock()
@@ -140,7 +160,10 @@ func (a *App) linkPlanOpened(tgID int64, code string) bool {
 }
 
 // linkSaleAllowed — можно ли продать тариф режима «по ссылке»: это свой тариф
-// человека или он открыл его ссылку.
+// человека или он открыл его ссылку. Мини-апп и кабинет требуют отметку и для
+// тарифа без перевыпуска (в отличие от кнопок чата, linkPlanGate): их API
+// продажи (miniSale) не считает попытки, и «код = допуск» сделал бы его
+// неограниченным перебором коротких кодов.
 func (a *App) linkSaleAllowed(ctx context.Context, tgID int64, code string) bool {
 	return a.userPlanCode(ctx, tgID) == code || a.linkPlanOpened(tgID, code)
 }
@@ -170,7 +193,7 @@ func (a *App) MiniPlanLink(ctx context.Context, tgID int64, code string) web.Min
 	if expireAt, locked := a.trialBuyLock(ctx, tgID); locked {
 		return web.MiniPlansDTO{Notice: stripHTMLTags(i18n.T(lang, "buy.trial_locked_plain", formatExpire(expireAt, lang)))}
 	}
-	p, err := a.planOrBase(ctx, code)
+	p, err := a.planByLinkKey(ctx, code)
 	if err != nil {
 		return web.MiniPlansDTO{Notice: stripHTMLTags(i18n.T(lang, "err.storage"))}
 	}

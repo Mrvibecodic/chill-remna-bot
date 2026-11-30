@@ -142,8 +142,8 @@ func (a *App) startPlatega(ctx context.Context, chatID int64) {
 		return
 	}
 	amount := float64(valueK) / 100
-	desc := i18n.T(lang, "pl.invoice_desc", months)
 	snap := a.saleSnapshot(s)
+	desc := planDescFor(lang, "pl.invoice_desc", snap, months)
 	prompt := i18n.T(lang, "pl.pay_prompt", months, value+curSuffix(curRUB))
 	if s.traffic() {
 		desc = trafficInvoiceDesc(lang, snap)

@@ -436,12 +436,12 @@ func (a *App) onTerms(ctx context.Context, chatID int64, val, firstName, usernam
 		}
 		// Пришедшего по ссылке на тариф условия перехватили на его экране —
 		// после согласия возвращаем туда же, а не на витрину «Базового», где
-		// скрытого тарифа нет. Доступность перепроверит openPlanLink.
+		// скрытого тарифа нет. Доступность перепроверит resumePlanOffer.
 		ui := a.getUI(chatID)
 		ui.pendingLegalHome = false
-		if code := ui.pendingPlanOffer; code != "" {
-			ui.pendingPlanOffer = ""
-			a.openPlanLink(ctx, chatID, code)
+		if m := ui.pendingPlanOffer; m != nil {
+			ui.pendingPlanOffer = nil
+			a.resumePlanOffer(ctx, chatID, m)
 			return
 		}
 		// Согласие на входе (а не перед покупкой) ведёт в меню: человек ничего
@@ -453,7 +453,7 @@ func (a *App) onTerms(ctx context.Context, chatID int64, val, firstName, usernam
 		a.showPlans(ctx, chatID)
 	case val == "decline":
 		ui := a.getUI(chatID)
-		ui.pendingPlanOffer = ""
+		ui.pendingPlanOffer = nil
 		// Вход закрыт согласием — отказ не должен возвращать в меню ни с
 		// экрана входа, ни с экрана покупки: оба ведут в одно и то же место.
 		if ui.pendingLegalHome || a.legalStartRequired(ctx, chatID) {
