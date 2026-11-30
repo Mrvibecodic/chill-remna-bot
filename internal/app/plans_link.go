@@ -317,7 +317,7 @@ func (a *App) showPlanOfferView(ctx context.Context, chatID int64, p *model.Plan
 	}
 	def, defOK := a.hwidDefaults(ctx)
 	dev := func(d *model.PlanDuration) devShown { return planDevShown(p, d, def, defOK) }
-	if terms := planTermsText(lang, p, dev); terms != "" {
+	if terms := planTermsTextSep(lang, p, dev, "\n\n"); terms != "" {
 		b.WriteString("\n\n")
 		b.WriteString(terms)
 	}
@@ -358,6 +358,12 @@ func planCardTitleHTML(lang string, p *model.Plan) string {
 // умолчанию панели); nil — только свой. Тариф, у которого показать нечего ни
 // у одного срока, строку устройств не показывает.
 func planTermsText(lang string, p *model.Plan, dev func(d *model.PlanDuration) devShown) string {
+	return planTermsTextSep(lang, p, dev, "\n")
+}
+
+// planTermsTextSep — то же, но devSep ставится перед строкой «Устройства»:
+// на экране тарифа в боте её отделяем пустой строкой.
+func planTermsTextSep(lang string, p *model.Plan, dev func(d *model.PlanDuration) devShown, devSep string) string {
 	if dev == nil {
 		dev = func(d *model.PlanDuration) devShown { return devShown{n: p.DeviceLimitFor(d)} }
 	}
@@ -426,7 +432,7 @@ func planTermsText(lang string, p *model.Plan, dev func(d *model.PlanDuration) d
 		}
 	}
 	if anyDevices {
-		b.WriteString("\n")
+		b.WriteString(devSep)
 		if sameDevices {
 			b.WriteString(i18n.T(lang, "buy.devices", devicesValue(lang, conds[0].devices)))
 		} else {
