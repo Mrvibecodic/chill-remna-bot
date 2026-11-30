@@ -456,7 +456,7 @@ var editableList = []Editable{
 	{Key: "p2p.bad_receipt", Section: "pay", Kind: KindHTML,
 		Where: [2]string{"Ответ, если вместо чека P2P прислан неподходящий файл", "Reply when an unsuitable file is sent as the P2P receipt"}},
 	{Key: "pay.desc_plan", Section: "pay", Kind: KindPlain, MaxLen: 128,
-		Where: [2]string{"Описание платежа обычного тарифа на странице оплаты и в счёте: мини-апп/ЛК (ЮKassa, Platega) и CryptoBot везде", "Regular plan payment description on the payment page and invoice: mini-app/cabinet (YooKassa, Platega) and CryptoBot everywhere"},
+		Where: [2]string{"Описание платежа обычного тарифа на странице оплаты ЮKassa (покупка и автосписание), Platega и CryptoBot — в чате, мини-аппе и ЛК. Свой текст «yk.invoice_desc» или «pl.invoice_desc» заменяет его для своего способа", "Regular plan payment description on the YooKassa (purchase and auto-charge), Platega and CryptoBot payment page — in chat, mini-app and cabinet. A custom «yk.invoice_desc» or «pl.invoice_desc» text replaces it for that method"},
 		Vars: []EditVar{
 			{Name: "plan", Ru: "тариф", Desc: [2]string{"название тарифа", "plan name"}, Example: [2]string{"Стандарт", "Standard"}},
 			{Name: "months", Ru: "месяцев", Desc: [2]string{"срок в месяцах: число, например 3 — без слова «мес»", "term in months (number)"}, Example: [2]string{"3", "3"}},
@@ -551,7 +551,7 @@ var editableList = []Editable{
 	{Key: "pl.btn_pay", Section: "pay", Kind: KindButton,
 		Where: [2]string{"Кнопка-ссылка на страницу оплаты Platega", "Link button to the Platega payment page"}},
 	{Key: "pl.invoice_desc", Section: "pay", Kind: KindPlain, MaxLen: 128,
-		Where: [2]string{"Описание платежа на странице Platega при покупке в чате (в мини-аппе/ЛК — текст «pay.desc_plan»)", "Payment description on the Platega page for chat purchases (mini-app/cabinet use the «pay.desc_plan» text)"},
+		Where: [2]string{"Своё описание платежа Platega за тариф (чат, мини-апп, ЛК). Пока не изменено — на странице оплаты общий текст «pay.desc_plan» с названием тарифа", "Custom Platega payment description for a plan (chat, mini-app, cabinet). Until changed, the payment page shows the shared «pay.desc_plan» text with the plan name"},
 		Vars: []EditVar{
 			{Name: "months", Ru: "месяцев", Desc: [2]string{"срок оплачиваемого периода — число месяцев без слова «мес» (оно в тексте)", "paid period length — bare number of months, the word is in the text"}, Example: [2]string{"3", "3"}},
 		}},
@@ -636,7 +636,7 @@ var editableList = []Editable{
 			{Name: "error", Ru: "ошибка", Desc: [2]string{"служебное слово «metadata»: в платеже нет данных бота — лучше не выводить его в тексте", "the technical word «metadata»: the payment carries no bot data — better leave it out of the text"}, Example: [2]string{"metadata", "metadata"}},
 		}},
 	{Key: "yk.invoice_desc", Section: "pay", Kind: KindPlain, MaxLen: 128,
-		Where: [2]string{"Описание платежа на странице ЮKassa при покупке в чате и в автосписании (в мини-аппе/ЛК — текст «pay.desc_plan»)", "Payment description on the YooKassa page for chat purchases and auto-charges (mini-app/cabinet use the «pay.desc_plan» text)"},
+		Where: [2]string{"Своё описание платежа ЮKassa за тариф (чат, мини-апп, ЛК, автосписание). Пока не изменено — на странице оплаты общий текст «pay.desc_plan» с названием тарифа", "Custom YooKassa payment description for a plan (chat, mini-app, cabinet, auto-charge). Until changed, the payment page shows the shared «pay.desc_plan» text with the plan name"},
 		Vars: []EditVar{
 			{Name: "months", Ru: "месяцев", Desc: [2]string{"срок оплачиваемого периода — число месяцев, без слова «мес» (оно уже в тексте)", "paid period length — number of months, without the word «mo» (it is already in the text)"}, Example: [2]string{"3", "3"}},
 		}},

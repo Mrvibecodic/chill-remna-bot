@@ -575,8 +575,8 @@ func (a *App) topUpCreate(ctx context.Context, chatID int64, k int64, method str
 			return "", "", errUserText(i18n.T(lang, "cb.not_configured"))
 		}
 		// Баланс ведётся в рублях, поэтому счёт на пополнение всегда в RUB.
-		// Описание задаём явно: по умолчанию клиент пишет «VPN subscription
-		// N mo», и при N=0 плательщик видел «подписка на 0 мес.».
+		// Описание задаём явно: по умолчанию клиент пишет «Subscription N mo»,
+		// и при N=0 плательщик видел бы «подписка на 0 мес.».
 		inv, e := client.CreateInvoice(ctx, rub, "RUB", a.cbConfig().Asset, i18n.T(lang, "topup.invoice_desc"), chatID, 0)
 		if e != nil {
 			a.payLog(ctx, model.PayMethodCryptoBot, "", chatID, "invoice_error", "topup kopecks=%d: %v", k, e)

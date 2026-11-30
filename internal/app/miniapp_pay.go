@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
 
 	"remnabot/internal/i18n"
@@ -67,7 +66,7 @@ func (a *App) miniPayURLCore(ctx context.Context, tgID int64, s *sale, method st
 			currency = "RUB"
 		}
 		snap := a.saleSnapshot(s)
-		desc := planInvoiceDesc(a.lang(tgID), snap, months)
+		desc := planDescFor(a.lang(tgID), "yk.invoice_desc", snap, months)
 		if s.traffic() {
 			desc = trafficInvoiceDesc(a.lang(tgID), snap)
 		}
@@ -97,7 +96,7 @@ func (a *App) miniPayURLCore(ctx context.Context, tgID int64, s *sale, method st
 			return "", false, errors.New("оплата недоступна")
 		}
 		snap := a.saleSnapshot(s)
-		desc := planInvoiceDesc(a.lang(tgID), snap, months)
+		desc := planDescFor(a.lang(tgID), "pl.invoice_desc", snap, months)
 		if s.traffic() {
 			desc = trafficInvoiceDesc(a.lang(tgID), snap)
 		}
@@ -279,26 +278,30 @@ func (a *App) MiniP2PCancel(ctx context.Context, tgID, reqID int64) web.MiniActi
 	return web.MiniActionDTO{OK: true}
 }
 
-// planInvoiceDesc — описание счёта за обычный тариф для внешних платёжных
-// систем (страница оплаты, чек): редактируемый ключ pay.desc_plan с
-// названием тарифа и сроком. HTML вырезается, длина — не больше 128
-// символов (предел ЮKassa).
+// planInvoiceDesc — описание счёта за обычный тариф для страницы оплаты
+// внешней платёжки: редактируемый ключ pay.desc_plan с названием тарифа и
+// сроком. Название — обычный текст (в чате его экранирует planTitleHTML), и
+// в JSON платёжки оно уходит как есть: «Тариф <VIP>» остаётся собой. Длина —
+// не больше 128 символов (предел ЮKassa).
 func planInvoiceDesc(lang string, snap *model.PlanSnapshot, months int) string {
-	name := strings.TrimSpace(stripHTMLTags(snapTitle(snap)))
+	name := strings.TrimSpace(snapTitle(snap))
 	desc := strings.TrimSpace(i18n.T(lang, "pay.desc_plan", name, months))
 	if r := []rune(desc); len(r) > 128 {
-		desc = string(r[:128])
+		desc = strings.TrimSpace(string(r[:128]))
 	}
 	return desc
 }
 
-// itoaMonths — «N мес.» для любого срока (раньше были перечислены только
-// 1/3/6/12, и сроки тарифов вне этой четвёрки превращались в «подписка»).
-func itoaMonths(m int) string {
-	if m <= 0 {
-		return "подписка"
+// planDescFor — описание счёта за обычный тариф для способа со своим ключом
+// описания (yk.invoice_desc, pl.invoice_desc). Пока админ этот ключ не
+// менял, везде — в чате, мини-аппе, кабинете и автосписании — одно общее
+// описание pay.desc_plan. Свой текст способа главнее: установки, где его уже
+// настроили, видят на странице оплаты ровно то, что задали.
+func planDescFor(lang, methodKey string, snap *model.PlanSnapshot, months int) string {
+	if _, own := i18n.Effective(lang, methodKey); own {
+		return i18n.T(lang, methodKey, months)
 	}
-	return strconv.Itoa(m) + " мес."
+	return planInvoiceDesc(lang, snap, months)
 }
 
 // MiniReferral mirrors showReferral: link, referral count and bonus terms.
