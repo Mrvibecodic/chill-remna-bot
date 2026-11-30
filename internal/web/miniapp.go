@@ -85,8 +85,10 @@ type MiniProvider interface {
 
 	// MiniReferral returns the user's referral info (mirrors showReferral).
 	MiniReferral(ctx context.Context, tgID int64) MiniReferralDTO
-	// MiniPromo applies a promo code (mirrors the chat promo flow).
-	MiniPromo(ctx context.Context, tgID int64, code string) MiniPromoDTO
+	// MiniPromo applies a promo code (mirrors the chat promo flow). web —
+	// вход через кабинет на сайте, а не мини-апп в Telegram: место активации
+	// записывается в историю кода.
+	MiniPromo(ctx context.Context, tgID int64, code string, web bool) MiniPromoDTO
 	// MiniTopUpOptions returns preset top-up amounts + enabled methods.
 	MiniTopUpOptions(ctx context.Context, tgID int64, web bool) MiniTopUpOptionsDTO
 	// MiniTopUp creates a balance top-up payment (yk/cb) and returns the URL.
@@ -908,7 +910,7 @@ func (s *Server) handleMiniReferral(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMiniPromo(w http.ResponseWriter, r *http.Request) {
-	id, _, ok := s.miniGuard(w, r)
+	id, web, ok := s.miniGuard(w, r)
 	if !ok {
 		return
 	}
@@ -926,7 +928,7 @@ func (s *Server) handleMiniPromo(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	writeJSON(w, http.StatusOK, s.mini.MiniPromo(ctx, id, req.Code))
+	writeJSON(w, http.StatusOK, s.mini.MiniPromo(ctx, id, req.Code, web))
 }
 
 func (s *Server) handleMiniTopUpOptions(w http.ResponseWriter, r *http.Request) {

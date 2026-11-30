@@ -1038,7 +1038,7 @@ func (a *App) handleMessage(ctx context.Context, m *models.Message) {
 				if a.store != nil {
 					_ = a.store.UpsertUser(ctx, chatID)
 				}
-				if msg, _ := a.redeemPromo(ctx, chatID, code); msg != "" {
+				if msg, _ := a.redeemPromo(ctx, chatID, code, model.PromoSourceBot); msg != "" {
 					a.send(ctx, chatID, msg)
 				}
 			}

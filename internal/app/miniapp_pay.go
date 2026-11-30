@@ -336,8 +336,12 @@ func (a *App) MiniReferral(ctx context.Context, tgID int64) web.MiniReferralDTO 
 }
 
 // MiniPromo applies a promo code via the shared redeemPromo core.
-func (a *App) MiniPromo(ctx context.Context, tgID int64, code string) web.MiniPromoDTO {
-	msg, ok := a.redeemPromo(ctx, tgID, code)
+func (a *App) MiniPromo(ctx context.Context, tgID int64, code string, web_ bool) web.MiniPromoDTO {
+	src := model.PromoSourceMiniApp
+	if web_ {
+		src = model.PromoSourceWeb
+	}
+	msg, ok := a.redeemPromo(ctx, tgID, code, src)
 	// Страница показывает сообщение обычным текстом: разметка чата там видна
 	// тегами.
 	return web.MiniPromoDTO{OK: ok, Message: stripHTMLTags(msg)}

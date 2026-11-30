@@ -89,7 +89,7 @@ func TestBonusTraffic_OneTimeTakenBackAfterReset(t *testing.T) {
 	ctx := context.Background()
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
 
-	if _, ok := a.redeemPromo(ctx, 555, "GIGA"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot); !ok {
 		t.Fatal("подарок не выдан")
 	}
 	if p.currentLimit() != 75*gb {
@@ -133,7 +133,7 @@ func TestBonusTraffic_PeriodKindStays(t *testing.T) {
 	ctx := context.Background()
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "ALW", Kind: model.PromoKindTrafficPeriod, Value: 25, MaxUses: 1})
 
-	if _, ok := a.redeemPromo(ctx, 555, "ALW"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "ALW", model.PromoSourceBot); !ok {
 		t.Fatal("прибавка не выдана")
 	}
 	if u, _ := fs.GetUser(ctx, 555); u.TrafficBonus != nil {
@@ -155,7 +155,7 @@ func TestBonusTraffic_RewrittenCeilingNotStolen(t *testing.T) {
 	a, fs := bonusApp(t, p)
 	ctx := context.Background()
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
-	if _, ok := a.redeemPromo(ctx, 555, "GIGA"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot); !ok {
 		t.Fatal("подарок не выдан")
 	}
 	// Человек оплатил тариф на 200 ГБ, панель обнулила расход.
@@ -181,10 +181,10 @@ func TestBonusTraffic_TwoGiftsStack(t *testing.T) {
 	ctx := context.Background()
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "A", Kind: model.PromoKindTraffic, Value: 10, MaxUses: 1})
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "B", Kind: model.PromoKindTraffic, Value: 15, MaxUses: 1})
-	if _, ok := a.redeemPromo(ctx, 555, "A"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "A", model.PromoSourceBot); !ok {
 		t.Fatal("первый код")
 	}
-	if _, ok := a.redeemPromo(ctx, 555, "B"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "B", model.PromoSourceBot); !ok {
 		t.Fatal("второй код")
 	}
 	if p.currentLimit() != 75*gb {
@@ -209,7 +209,7 @@ func TestBonusTraffic_ExpiredSubClearsRecord(t *testing.T) {
 	a, fs := bonusApp(t, p)
 	ctx := context.Background()
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
-	if _, ok := a.redeemPromo(ctx, 555, "GIGA"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot); !ok {
 		t.Fatal("подарок не выдан")
 	}
 	p.mu.Lock()
@@ -236,7 +236,7 @@ func TestBonusTraffic_ZeroUsedAtGrantStillTakenBack(t *testing.T) {
 	a, fs := bonusApp(t, p)
 	ctx := context.Background()
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
-	if _, ok := a.redeemPromo(ctx, 555, "GIGA"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot); !ok {
 		t.Fatal("подарок не выдан")
 	}
 	p.rollPeriod("2026-10-01T00:00:00Z")
@@ -255,7 +255,7 @@ func TestBonusTraffic_TakenBackEvenAfterHeavyUse(t *testing.T) {
 	a, fs := bonusApp(t, p)
 	ctx := context.Background()
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
-	if _, ok := a.redeemPromo(ctx, 555, "GIGA"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot); !ok {
 		t.Fatal("подарок не выдан")
 	}
 	p.rollPeriod("2026-10-01T00:00:00Z")
@@ -276,7 +276,7 @@ func TestBonusTraffic_SameNumberAfterPurchaseNotStolen(t *testing.T) {
 	a, fs := bonusApp(t, p)
 	ctx := context.Background()
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
-	if _, ok := a.redeemPromo(ctx, 555, "GIGA"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot); !ok {
 		t.Fatal("подарок не выдан")
 	}
 	// Человек купил тариф ровно на 75 ГБ: потолок тот же, срок другой.
@@ -301,12 +301,12 @@ func TestBonusTraffic_StaleQueueEntryIgnored(t *testing.T) {
 	ctx := context.Background()
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "A", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "B", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
-	if _, ok := a.redeemPromo(ctx, 555, "A"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "A", model.PromoSourceBot); !ok {
 		t.Fatal("первый код")
 	}
 	u, _ := fs.GetUser(ctx, 555)
 	stale := *u.TrafficBonus // копия очереди снята здесь
-	if _, ok := a.redeemPromo(ctx, 555, "B"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "B", model.PromoSourceBot); !ok {
 		t.Fatal("второй код")
 	}
 
@@ -326,11 +326,11 @@ func TestBonusTraffic_GrantAfterRollTakesOldBack(t *testing.T) {
 	ctx := context.Background()
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "A", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "B", Kind: model.PromoKindTraffic, Value: 10, MaxUses: 1})
-	if _, ok := a.redeemPromo(ctx, 555, "A"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "A", model.PromoSourceBot); !ok {
 		t.Fatal("первый код")
 	}
 	p.rollPeriod("2026-10-01T00:00:00Z")
-	if _, ok := a.redeemPromo(ctx, 555, "B"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "B", model.PromoSourceBot); !ok {
 		t.Fatal("второй код")
 	}
 	if p.currentLimit() != 60*gb {
@@ -352,7 +352,7 @@ func TestBonusTraffic_NoPanelAccountClearsRecord(t *testing.T) {
 	a, fs := bonusApp(t, p)
 	ctx := context.Background()
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
-	if _, ok := a.redeemPromo(ctx, 555, "GIGA"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot); !ok {
 		t.Fatal("подарок не выдан")
 	}
 	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -376,7 +376,7 @@ func TestBonusTraffic_LongExpiredCleared(t *testing.T) {
 	a, fs := bonusApp(t, p)
 	ctx := context.Background()
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GIGA", Kind: model.PromoKindTraffic, Value: 25, MaxUses: 1})
-	if _, ok := a.redeemPromo(ctx, 555, "GIGA"); !ok {
+	if _, ok := a.redeemPromo(ctx, 555, "GIGA", model.PromoSourceBot); !ok {
 		t.Fatal("подарок не выдан")
 	}
 	// Срок в панели истёк год назад, период с тех пор не менялся.

@@ -134,8 +134,15 @@ type Storage interface {
 	ListPromos(ctx context.Context) ([]model.PromoCode, error)
 	DeletePromo(ctx context.Context, code string) error
 	PromoRedeemedBy(ctx context.Context, code string, telegramID int64) (bool, error)
-	RedeemPromo(ctx context.Context, code string, telegramID int64) (bool, error)
+	// RedeemPromo закрепляет код за человеком; source — место активации
+	// (model.PromoSource*, пусто — неизвестно).
+	RedeemPromo(ctx context.Context, code string, telegramID int64, source string) (bool, error)
 	ReleasePromo(ctx context.Context, code string, telegramID int64) error
+	// SetPromoDisabled отключает (on=true) или включает код обратно.
+	SetPromoDisabled(ctx context.Context, code string, on bool) error
+	// PromoRedemptions — активации кода, новые первыми, и их общее число.
+	// limit <= 0 — только число.
+	PromoRedemptions(ctx context.Context, code string, limit, offset int) ([]model.PromoRedemption, int, error)
 
 	DeletePaymentsByUser(ctx context.Context, telegramID int64) error
 	DeleteP2PRequestsByUser(ctx context.Context, telegramID int64) error
@@ -1501,6 +1508,7 @@ type PromoUse struct {
 	Code       string
 	TelegramID int64
 	CreatedAt  string
+	Source     string
 }
 
 // InvoiceSnap — строка условий выставленного счёта для снимка базы.
@@ -1719,13 +1727,13 @@ func (b *base) Export(ctx context.Context) (*Snapshot, error) {
 	}
 	_ = wrows.Close()
 
-	urows2, err := b.db.QueryContext(ctx, "SELECT code, telegram_id, created_at FROM promo_redemptions")
+	urows2, err := b.db.QueryContext(ctx, "SELECT code, telegram_id, created_at, source FROM promo_redemptions")
 	if err != nil {
 		return nil, err
 	}
 	for urows2.Next() {
 		var u PromoUse
-		if err := urows2.Scan(&u.Code, &u.TelegramID, &u.CreatedAt); err != nil {
+		if err := urows2.Scan(&u.Code, &u.TelegramID, &u.CreatedAt, &u.Source); err != nil {
 			_ = urows2.Close()
 			return nil, err
 		}
@@ -1917,8 +1925,8 @@ func (b *base) Import(ctx context.Context, s *Snapshot) error {
 	}
 	for i := range s.PromoUses {
 		if _, err := b.db.ExecContext(ctx,
-			"INSERT INTO promo_redemptions (code, telegram_id, created_at) VALUES ("+b.ph(1)+", "+b.ph(2)+", "+b.ph(3)+")",
-			s.PromoUses[i].Code, s.PromoUses[i].TelegramID, s.PromoUses[i].CreatedAt); err != nil && !isUniqueViolation(err) {
+			"INSERT INTO promo_redemptions (code, telegram_id, created_at, source) VALUES ("+b.ph(1)+", "+b.ph(2)+", "+b.ph(3)+", "+b.ph(4)+")",
+			s.PromoUses[i].Code, s.PromoUses[i].TelegramID, s.PromoUses[i].CreatedAt, s.PromoUses[i].Source); err != nil && !isUniqueViolation(err) {
 			return err
 		}
 	}
@@ -2644,32 +2652,36 @@ func (b *base) CreatePromo(ctx context.Context, p *model.PromoCode) error {
 	if p.CreatedAt == "" {
 		p.CreatedAt = nowStr()
 	}
+	// Повторное создание кода с тем же именем — это новые условия, и код
+	// снова активен: disabled переписывается вместе с ними.
 	_, err := b.db.ExecContext(ctx,
-		"INSERT INTO promo_codes (code, kind, value, max_uses, used, expires_at, created_at) "+
-			"VALUES ("+b.ph(1)+", "+b.ph(2)+", "+b.ph(3)+", "+b.ph(4)+", "+b.ph(5)+", "+b.ph(6)+", "+b.ph(7)+") "+
+		"INSERT INTO promo_codes (code, kind, value, max_uses, used, expires_at, created_at, disabled) "+
+			"VALUES ("+b.ph(1)+", "+b.ph(2)+", "+b.ph(3)+", "+b.ph(4)+", "+b.ph(5)+", "+b.ph(6)+", "+b.ph(7)+", "+b.ph(8)+") "+
 			"ON CONFLICT (code) DO UPDATE SET kind = excluded.kind, value = excluded.value, "+
-			"max_uses = excluded.max_uses, expires_at = excluded.expires_at",
-		p.Code, p.Kind, p.Value, p.MaxUses, p.Used, p.ExpiresAt, p.CreatedAt)
+			"max_uses = excluded.max_uses, expires_at = excluded.expires_at, disabled = excluded.disabled",
+		p.Code, p.Kind, p.Value, p.MaxUses, p.Used, p.ExpiresAt, p.CreatedAt, boolToInt(p.Disabled))
 	return err
 }
 
 func (b *base) GetPromo(ctx context.Context, code string) (*model.PromoCode, error) {
 	var p model.PromoCode
+	var disabled int
 	err := b.db.QueryRowContext(ctx,
-		"SELECT code, kind, value, max_uses, used, expires_at, created_at FROM promo_codes WHERE code = "+b.ph(1), code).
-		Scan(&p.Code, &p.Kind, &p.Value, &p.MaxUses, &p.Used, &p.ExpiresAt, &p.CreatedAt)
+		"SELECT code, kind, value, max_uses, used, expires_at, created_at, disabled FROM promo_codes WHERE code = "+b.ph(1), code).
+		Scan(&p.Code, &p.Kind, &p.Value, &p.MaxUses, &p.Used, &p.ExpiresAt, &p.CreatedAt, &disabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	p.Disabled = disabled != 0
 	return &p, nil
 }
 
 func (b *base) ListPromos(ctx context.Context) ([]model.PromoCode, error) {
 	rows, err := b.db.QueryContext(ctx,
-		"SELECT code, kind, value, max_uses, used, expires_at, created_at FROM promo_codes ORDER BY created_at DESC")
+		"SELECT code, kind, value, max_uses, used, expires_at, created_at, disabled FROM promo_codes ORDER BY created_at DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -2677,9 +2689,11 @@ func (b *base) ListPromos(ctx context.Context) ([]model.PromoCode, error) {
 	var out []model.PromoCode
 	for rows.Next() {
 		var p model.PromoCode
-		if err := rows.Scan(&p.Code, &p.Kind, &p.Value, &p.MaxUses, &p.Used, &p.ExpiresAt, &p.CreatedAt); err != nil {
+		var disabled int
+		if err := rows.Scan(&p.Code, &p.Kind, &p.Value, &p.MaxUses, &p.Used, &p.ExpiresAt, &p.CreatedAt, &disabled); err != nil {
 			return nil, err
 		}
+		p.Disabled = disabled != 0
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -2700,19 +2714,21 @@ func (b *base) PromoRedeemedBy(ctx context.Context, code string, telegramID int6
 
 // RedeemPromo закрепляет код за пользователем: первичный ключ
 // promo_redemptions не даёт активировать дважды, условный UPDATE — превысить
-// лимит активаций. false без ошибки — код уже активирован этим пользователем
-// либо лимит исчерпан.
-func (b *base) RedeemPromo(ctx context.Context, code string, telegramID int64) (bool, error) {
+// лимит активаций. false без ошибки — код уже активирован этим пользователем,
+// лимит исчерпан либо код отключён.
+func (b *base) RedeemPromo(ctx context.Context, code string, telegramID int64, source string) (bool, error) {
 	if _, err := b.db.ExecContext(ctx,
-		"INSERT INTO promo_redemptions (code, telegram_id, created_at) VALUES ("+b.ph(1)+", "+b.ph(2)+", "+b.ph(3)+")",
-		code, telegramID, nowStr()); err != nil {
+		"INSERT INTO promo_redemptions (code, telegram_id, created_at, source) VALUES ("+b.ph(1)+", "+b.ph(2)+", "+b.ph(3)+", "+b.ph(4)+")",
+		code, telegramID, nowStr(), source); err != nil {
 		if isUniqueViolation(err) {
 			return false, nil
 		}
 		return false, err
 	}
 	res, err := b.db.ExecContext(ctx,
-		"UPDATE promo_codes SET used = used + 1 WHERE code = "+b.ph(1)+" AND (max_uses = 0 OR used < max_uses)", code)
+		// disabled = 0 в том же условии: отключение посреди активации не
+		// пропустит её мимо.
+		"UPDATE promo_codes SET used = used + 1 WHERE code = "+b.ph(1)+" AND disabled = 0 AND (max_uses = 0 OR used < max_uses)", code)
 	if err == nil {
 		var n int64
 		if n, err = res.RowsAffected(); err == nil && n > 0 {
@@ -2729,6 +2745,41 @@ func (b *base) ReleasePromo(ctx context.Context, code string, telegramID int64) 
 	_, err := b.db.ExecContext(ctx,
 		"UPDATE promo_codes SET used = used - 1 WHERE code = "+b.ph(1)+" AND used > 0", code)
 	return err
+}
+
+func (b *base) SetPromoDisabled(ctx context.Context, code string, on bool) error {
+	_, err := b.db.ExecContext(ctx,
+		"UPDATE promo_codes SET disabled = "+b.ph(1)+" WHERE code = "+b.ph(2), boolToInt(on), code)
+	return err
+}
+
+func (b *base) PromoRedemptions(ctx context.Context, code string, limit, offset int) ([]model.PromoRedemption, int, error) {
+	var total int
+	if err := b.db.QueryRowContext(ctx,
+		"SELECT COUNT(1) FROM promo_redemptions WHERE code = "+b.ph(1), code).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if limit <= 0 || total == 0 {
+		return nil, total, nil
+	}
+	rows, err := b.db.QueryContext(ctx,
+		// #nosec G202 -- b.ph выдаёт только placeholder драйвера ($1/?), значения передаются биндовыми параметрами
+		"SELECT telegram_id, created_at, source FROM promo_redemptions WHERE code = "+b.ph(1)+
+			" ORDER BY created_at DESC, telegram_id LIMIT "+b.ph(2)+" OFFSET "+b.ph(3),
+		code, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []model.PromoRedemption
+	for rows.Next() {
+		var r model.PromoRedemption
+		if err := rows.Scan(&r.TelegramID, &r.CreatedAt, &r.Source); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, r)
+	}
+	return out, total, rows.Err()
 }
 
 func (b *base) dropRedemption(ctx context.Context, code string, telegramID int64) {

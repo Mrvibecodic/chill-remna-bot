@@ -120,7 +120,7 @@ func TestTrafficPromoDaysRefused(t *testing.T) {
 	ctx := context.Background()
 	buyTrafficWithBalance(t, a, plan.Code, "")
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "DAYS7", Kind: model.PromoKindDays, Value: 7})
-	msg, ok := a.redeemPromo(ctx, trafficUID, "days7")
+	msg, ok := a.redeemPromo(ctx, trafficUID, "days7", model.PromoSourceBot)
 	if ok || !strings.Contains(msg, "не подходит") {
 		t.Fatalf("дни к трафик-тарифу: %v %s", ok, msg)
 	}
@@ -135,7 +135,7 @@ func TestTrafficPromoDaysRefused(t *testing.T) {
 	}
 	// Трафик промокодом — работает.
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "GB10", Kind: model.PromoKindTraffic, Value: 10})
-	if msg, ok := a.redeemPromo(ctx, trafficUID, "gb10"); !ok {
+	if msg, ok := a.redeemPromo(ctx, trafficUID, "gb10", model.PromoSourceBot); !ok {
 		t.Fatalf("промокод на трафик: %s", msg)
 	}
 	if _, limit, _, _ := panel.state(); limit != 160*gib {

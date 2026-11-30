@@ -1050,6 +1050,8 @@ var editableList = []Editable{
 		Where: [2]string{"Просьба ввести промокод после кнопки «Ввести код»", "Prompt to type a promo code after «Enter code»"}},
 	{Key: "promo.btn_enter", Section: "trial", Kind: KindButton,
 		Where: [2]string{"Кнопка на экране «Промокод»", "Button on the «Promo code» screen"}},
+	{Key: "promo.disabled", Section: "trial", Kind: KindHTML,
+		Where: [2]string{"Ответ на промокод, отключённый админом; также в мини-аппе/ЛК", "Reply to a promo code disabled by the admin; also in mini-app/cabinet"}},
 	{Key: "promo.exhausted", Section: "trial", Kind: KindHTML,
 		Where: [2]string{"Ответ на промокод с исчерпанным лимитом; также в мини-аппе/ЛК", "Reply to a promo code with no uses left; also in mini-app/cabinet"}},
 	{Key: "promo.expired", Section: "trial", Kind: KindHTML,

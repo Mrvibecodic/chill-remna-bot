@@ -461,6 +461,7 @@ type fakeStore struct {
 	promos      map[string]*model.PromoCode
 	trialResets map[int64]int
 	promoUses   map[string]bool
+	promoSrc    map[string]string
 	webUsers    map[string]*model.WebUser
 	// afterWebUserRead — вызывается после чтения аккаунта кабинета: тесты гонок
 	// вклинивают сюда действие посреди чтения.
@@ -1959,7 +1960,7 @@ func (s *fakeStore) DeletePromo(_ context.Context, code string) error {
 func (s *fakeStore) PromoRedeemedBy(_ context.Context, code string, id int64) (bool, error) {
 	return s.promoUses[code+"|"+itoa64(id)], nil
 }
-func (s *fakeStore) RedeemPromo(_ context.Context, code string, id int64) (bool, error) {
+func (s *fakeStore) RedeemPromo(_ context.Context, code string, id int64, source string) (bool, error) {
 	if s.promoUses == nil {
 		s.promoUses = map[string]bool{}
 	}
@@ -1968,14 +1969,48 @@ func (s *fakeStore) RedeemPromo(_ context.Context, code string, id int64) (bool,
 		return false, nil
 	}
 	p := s.promos[code]
-	if p != nil && p.MaxUses > 0 && p.Used >= p.MaxUses {
+	if p != nil && (p.Disabled || p.MaxUses > 0 && p.Used >= p.MaxUses) {
 		return false, nil
 	}
 	s.promoUses[key] = true
+	if s.promoSrc == nil {
+		s.promoSrc = map[string]string{}
+	}
+	s.promoSrc[key] = source
 	if p != nil {
 		p.Used++
 	}
 	return true, nil
+}
+func (s *fakeStore) SetPromoDisabled(_ context.Context, code string, on bool) error {
+	if p := s.promos[code]; p != nil {
+		p.Disabled = on
+	}
+	return nil
+}
+func (s *fakeStore) PromoRedemptions(_ context.Context, code string, limit, offset int) ([]model.PromoRedemption, int, error) {
+	var all []model.PromoRedemption
+	for key, on := range s.promoUses {
+		c, id, _ := strings.Cut(key, "|")
+		if !on || c != code {
+			continue
+		}
+		n, _ := strconv.ParseInt(id, 10, 64)
+		all = append(all, model.PromoRedemption{TelegramID: n, Source: s.promoSrc[key]})
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].TelegramID < all[j].TelegramID })
+	total := len(all)
+	if limit <= 0 {
+		return nil, total, nil
+	}
+	if offset > total {
+		offset = total
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	return all[offset:end], total, nil
 }
 func (s *fakeStore) ReleasePromo(ctx context.Context, code string, id int64) error {
 	// Отменённый контекст двойник обязан уважать: на нём и ломалась

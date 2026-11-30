@@ -55,7 +55,7 @@ func TestPromo_DaysFailureKeepsCode(t *testing.T) {
 	_ = fs.UpsertUser(ctx, 300)
 	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "DNI", Kind: model.PromoKindDays, Value: 10, MaxUses: 1})
 
-	if _, ok := a.redeemPromo(ctx, 300, "DNI"); ok {
+	if _, ok := a.redeemPromo(ctx, 300, "DNI", model.PromoSourceBot); ok {
 		t.Fatal("без панели дни начислять нечем")
 	}
 	if p, _ := fs.GetPromo(ctx, "DNI"); p.Used != 0 {
