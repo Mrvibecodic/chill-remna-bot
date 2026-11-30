@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"testing"
+	"time"
 
 	"remnabot/internal/model"
 )
@@ -64,8 +65,11 @@ func TestPromoUnlimitedUses(t *testing.T) {
 // Отключённый код не закрепляется ни за кем; включённый обратно — работает.
 // Повторное создание кода с тем же именем включает его.
 func TestPromoDisabled(t *testing.T) {
+	eachStore(t, testPromoDisabled)
+}
+
+func testPromoDisabled(t *testing.T, st Storage) {
 	ctx := context.Background()
-	st := openSQLiteTest(t)
 
 	if err := st.CreatePromo(ctx, &model.PromoCode{Code: "OFF", Kind: model.PromoKindBalance, Value: 10}); err != nil {
 		t.Fatal(err)
@@ -104,8 +108,11 @@ func TestPromoDisabled(t *testing.T) {
 // История активаций: кто, когда и где, новые первыми, постранично; место
 // переживает переезд базы.
 func TestPromoRedemptionsList(t *testing.T) {
+	eachStore(t, testPromoRedemptionsList)
+}
+
+func testPromoRedemptionsList(t *testing.T, st Storage) {
 	ctx := context.Background()
-	st := openSQLiteTest(t)
 
 	_ = st.CreatePromo(ctx, &model.PromoCode{Code: "LIST", Kind: model.PromoKindBalance, Value: 10})
 	srcs := []string{model.PromoSourceBot, model.PromoSourceMiniApp, model.PromoSourceWeb}
@@ -160,4 +167,78 @@ func TestPromoRedemptionsList(t *testing.T) {
 	if len(moved) != 3 {
 		t.Fatalf("после переезда активаций %d", len(moved))
 	}
+}
+
+// Удаление стирает и историю: пересозданный код — новый, его активируют и
+// те, кто активировал старый. Чужие коды не задеты.
+func TestPromoDeleteErasesHistory(t *testing.T) {
+	eachStore(t, func(t *testing.T, st Storage) {
+		ctx := context.Background()
+		for _, c := range []string{"GONE", "KEEP"} {
+			_ = st.CreatePromo(ctx, &model.PromoCode{Code: c, Kind: model.PromoKindBalance, Value: 10})
+			if ok, err := st.RedeemPromo(ctx, c, 1000000001, model.PromoSourceBot); err != nil || !ok {
+				t.Fatalf("%s: ok=%v err=%v", c, ok, err)
+			}
+		}
+		if err := st.DeletePromo(ctx, "GONE"); err != nil {
+			t.Fatal(err)
+		}
+		if p, _ := st.GetPromo(ctx, "GONE"); p != nil {
+			t.Fatalf("код не удалён: %+v", p)
+		}
+		if _, n, _ := st.PromoRedemptions(ctx, "GONE", 0, 0); n != 0 {
+			t.Fatalf("история удалённого кода осталась: %d", n)
+		}
+		if done, _ := st.PromoRedeemedBy(ctx, "KEEP", 1000000001); !done {
+			t.Fatal("удаление задело чужой код")
+		}
+		_ = st.CreatePromo(ctx, &model.PromoCode{Code: "GONE", Kind: model.PromoKindBalance, Value: 10})
+		if ok, err := st.RedeemPromo(ctx, "GONE", 1000000001, model.PromoSourceWeb); err != nil || !ok {
+			t.Fatalf("пересозданный код: ok=%v err=%v", ok, err)
+		}
+		if p, _ := st.GetPromo(ctx, "GONE"); p == nil || p.Used != 1 {
+			t.Fatalf("счётчик пересозданного кода: %+v", p)
+		}
+	})
+}
+
+// Перенос истории: время активации сохраняется как есть (в UTC), мусор
+// заменяется текущим; лимит соблюдается, отключённый код историю принимает.
+func TestPromoRedeemAt(t *testing.T) {
+	eachStore(t, func(t *testing.T, st Storage) {
+		ctx := context.Background()
+		_ = st.CreatePromo(ctx, &model.PromoCode{Code: "AT", Kind: model.PromoKindDays, Value: 3, MaxUses: 2})
+		if ok, err := st.RedeemPromoAt(ctx, "AT", 1000000001, "", "2026-01-15T12:30:00+03:00"); err != nil || !ok {
+			t.Fatalf("с временем: ok=%v err=%v", ok, err)
+		}
+		if ok, err := st.RedeemPromoAt(ctx, "AT", 1000000002, "", "вчера"); err != nil || !ok {
+			t.Fatalf("с мусором: ok=%v err=%v", ok, err)
+		}
+		if ok, _ := st.RedeemPromoAt(ctx, "AT", 1000000003, "", ""); ok {
+			t.Fatal("перенос пробил лимит")
+		}
+		list, _, _ := st.PromoRedemptions(ctx, "AT", 10, 0)
+		got := map[int64]string{}
+		for _, r := range list {
+			got[r.TelegramID] = r.CreatedAt
+		}
+		if got[1000000001] != "2026-01-15T09:30:00Z" {
+			t.Fatalf("время переноса: %q", got[1000000001])
+		}
+		if ts, err := time.Parse(time.RFC3339, got[1000000002]); err != nil || time.Since(ts) > time.Hour {
+			t.Fatalf("мусор вместо времени: %q", got[1000000002])
+		}
+		_ = st.CreatePromo(ctx, &model.PromoCode{Code: "ATOFF", Kind: model.PromoKindDays, Value: 3})
+		_ = st.SetPromoDisabled(ctx, "ATOFF", true)
+		if ok, err := st.RedeemPromoAt(ctx, "ATOFF", 1000000001, "", "2026-01-15T09:30:00Z"); err != nil || !ok {
+			t.Fatalf("перенос на отключённый код: ok=%v err=%v", ok, err)
+		}
+		if p, _ := st.GetPromo(ctx, "ATOFF"); p == nil || !p.Disabled || p.Used != 1 {
+			t.Fatalf("после переноса: %+v", p)
+		}
+		// Обычная активация отключённого кода по-прежнему не проходит.
+		if ok, _ := st.RedeemPromo(ctx, "ATOFF", 1000000002, model.PromoSourceBot); ok {
+			t.Fatal("отключённый код закрепился обычной активацией")
+		}
+	})
 }

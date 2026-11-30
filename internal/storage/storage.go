@@ -132,11 +132,18 @@ type Storage interface {
 	PruneWebUsers(ctx context.Context, before string) (int64, error)
 	GetPromo(ctx context.Context, code string) (*model.PromoCode, error)
 	ListPromos(ctx context.Context) ([]model.PromoCode, error)
+	// DeletePromo стирает код вместе с историей его активаций: код с тем же
+	// именем, созданный потом, — новый, и старые активации на него не
+	// переносятся.
 	DeletePromo(ctx context.Context, code string) error
 	PromoRedeemedBy(ctx context.Context, code string, telegramID int64) (bool, error)
 	// RedeemPromo закрепляет код за человеком; source — место активации
 	// (model.PromoSource*, пусто — неизвестно).
 	RedeemPromo(ctx context.Context, code string, telegramID int64, source string) (bool, error)
+	// RedeemPromoAt — перенос истории из другого бота: то же закрепление с
+	// заданным временем (RFC3339, пусто — сейчас). Лимит соблюдается, а
+	// отключённость кода — нет: активация уже случилась.
+	RedeemPromoAt(ctx context.Context, code string, telegramID int64, source, at string) (bool, error)
 	ReleasePromo(ctx context.Context, code string, telegramID int64) error
 	// SetPromoDisabled отключает (on=true) или включает код обратно.
 	SetPromoDisabled(ctx context.Context, code string, on bool) error
@@ -2700,8 +2707,21 @@ func (b *base) ListPromos(ctx context.Context) ([]model.PromoCode, error) {
 }
 
 func (b *base) DeletePromo(ctx context.Context, code string) error {
-	_, err := b.db.ExecContext(ctx, "DELETE FROM promo_codes WHERE code = "+b.ph(1), code)
-	return err
+	tx, err := b.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Сначала код: его строка остаётся заблокированной до конца транзакции,
+	// и одновременная активация не допишет себя в историю мимо удаления —
+	// её UPDATE дождётся, не найдёт кода и снимет свою запись сама.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM promo_codes WHERE code = "+b.ph(1), code); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM promo_redemptions WHERE code = "+b.ph(1), code); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (b *base) PromoRedeemedBy(ctx context.Context, code string, telegramID int64) (bool, error) {
@@ -2717,18 +2737,38 @@ func (b *base) PromoRedeemedBy(ctx context.Context, code string, telegramID int6
 // лимит активаций. false без ошибки — код уже активирован этим пользователем,
 // лимит исчерпан либо код отключён.
 func (b *base) RedeemPromo(ctx context.Context, code string, telegramID int64, source string) (bool, error) {
+	return b.redeemPromo(ctx, code, telegramID, source, "", false)
+}
+
+func (b *base) RedeemPromoAt(ctx context.Context, code string, telegramID int64, source, at string) (bool, error) {
+	return b.redeemPromo(ctx, code, telegramID, source, at, true)
+}
+
+// redeemPromo — общее закрепление; history — перенос уже случившейся
+// активации: отключённый код ей не мешает.
+func (b *base) redeemPromo(ctx context.Context, code string, telegramID int64, source, at string, history bool) (bool, error) {
+	// Время в истории сортируется строкой — только RFC3339 UTC, иное
+	// заменяется текущим.
+	if t, err := time.Parse(time.RFC3339, at); err == nil {
+		at = t.UTC().Format(time.RFC3339)
+	} else {
+		at = nowStr()
+	}
 	if _, err := b.db.ExecContext(ctx,
 		"INSERT INTO promo_redemptions (code, telegram_id, created_at, source) VALUES ("+b.ph(1)+", "+b.ph(2)+", "+b.ph(3)+", "+b.ph(4)+")",
-		code, telegramID, nowStr(), source); err != nil {
+		code, telegramID, at, source); err != nil {
 		if isUniqueViolation(err) {
 			return false, nil
 		}
 		return false, err
 	}
-	res, err := b.db.ExecContext(ctx,
-		// disabled = 0 в том же условии: отключение посреди активации не
-		// пропустит её мимо.
-		"UPDATE promo_codes SET used = used + 1 WHERE code = "+b.ph(1)+" AND disabled = 0 AND (max_uses = 0 OR used < max_uses)", code)
+	// disabled = 0 в том же условии: отключение посреди активации не
+	// пропустит её мимо.
+	q := "UPDATE promo_codes SET used = used + 1 WHERE code = " + b.ph(1) + " AND disabled = 0 AND (max_uses = 0 OR used < max_uses)"
+	if history {
+		q = "UPDATE promo_codes SET used = used + 1 WHERE code = " + b.ph(1) + " AND (max_uses = 0 OR used < max_uses)"
+	}
+	res, err := b.db.ExecContext(ctx, q, code)
 	if err == nil {
 		var n int64
 		if n, err = res.RowsAffected(); err == nil && n > 0 {

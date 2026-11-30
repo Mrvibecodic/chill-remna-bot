@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"html"
 	"strconv"
@@ -156,11 +158,53 @@ func promoKindLabel(lang, kind string) string {
 	return i18n.T(lang, "promoadm.kind_balance")
 }
 
+// promoLimitLabel — лимит активаций для админки. Отрицательный лимит бот
+// раньше принимал из опечатки; в базе такой код не активирует никто, и
+// показывается он честно — нулём, а не бесконечностью.
 func promoLimitLabel(p *model.PromoCode) string {
-	if p.MaxUses > 0 {
+	switch {
+	case p.MaxUses > 0:
 		return strconv.Itoa(p.MaxUses)
+	case p.MaxUses < 0:
+		return "0"
 	}
 	return "∞"
+}
+
+// promoRefHash — пометка ссылки на код хэшем в данных кнопок.
+const promoRefHash = "~"
+
+// promoRef — как код попадает в данные кнопок (pr:v:…, pr:off:…). У Telegram
+// на данные кнопки 64 байта, и один слишком длинный код (созданный до
+// предела длины или перенесённый импортом) сделал бы весь список кодов
+// неотправляемым. Такие коды идут коротким хэшем.
+func promoRef(code string) string {
+	if len(code) <= maxPromoCodeBytes {
+		return code
+	}
+	sum := sha256.Sum256([]byte(code))
+	return promoRefHash + hex.EncodeToString(sum[:8])
+}
+
+// promoByRef находит код по данным кнопки: сам код или хэш длинного кода.
+func (a *App) promoByRef(ctx context.Context, ref string) (*model.PromoCode, error) {
+	if a.store == nil || ref == "" {
+		return nil, nil
+	}
+	p, err := a.store.GetPromo(ctx, ref)
+	if p != nil || err != nil || !strings.HasPrefix(ref, promoRefHash) {
+		return p, err
+	}
+	list, err := a.store.ListPromos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if len(list[i].Code) > maxPromoCodeBytes && promoRef(list[i].Code) == ref {
+			return &list[i], nil
+		}
+	}
+	return nil, nil
 }
 
 // showPromoAdmin — список кодов; кнопка кода открывает его карточку.
@@ -185,7 +229,7 @@ func (a *App) showPromoAdmin(ctx context.Context, chatID int64) {
 			label = i18n.T(lang, "promoadm.mark_off") + " " + label
 		}
 		lines = append(lines, line)
-		rows = append(rows, []models.InlineKeyboardButton{btn(label, "pr:v:"+p.Code+":0")})
+		rows = append(rows, []models.InlineKeyboardButton{btn(label, "pr:v:"+promoRef(p.Code)+":0")})
 	}
 	body := i18n.T(lang, "promoadm.empty")
 	if len(lines) > 0 {
@@ -222,13 +266,18 @@ func promoUseTime(raw string) string {
 
 // showPromoCard — карточка кода: условия, кто и когда активировал, кнопки
 // отключения и удаления.
-func (a *App) showPromoCard(ctx context.Context, chatID int64, code string, page int) {
+// ref — код или его хэш из данных кнопки (promoRef).
+func (a *App) showPromoCard(ctx context.Context, chatID int64, ref string, page int) {
 	lang := a.lang(chatID)
 	if a.store == nil {
 		return
 	}
-	p, err := a.store.GetPromo(ctx, code)
-	if err != nil || p == nil {
+	p, err := a.promoByRef(ctx, ref)
+	if err != nil {
+		a.sendHome(ctx, chatID, "❌ "+err.Error())
+		return
+	}
+	if p == nil {
 		a.showPromoAdmin(ctx, chatID)
 		return
 	}
@@ -275,16 +324,16 @@ func (a *App) showPromoCard(ctx context.Context, chatID int64, code string, page
 		text += "\n\n" + b.String()
 	}
 	rows := [][]models.InlineKeyboardButton{}
-	if nav := paginationRow("pr:v:"+p.Code+":", page, pages, i18n.T(lang, "btn.prev"), i18n.T(lang, "btn.next")); len(nav) > 0 {
+	if nav := paginationRow("pr:v:"+promoRef(p.Code)+":", page, pages, i18n.T(lang, "btn.prev"), i18n.T(lang, "btn.next")); len(nav) > 0 {
 		rows = append(rows, nav)
 	}
 	if p.Disabled {
-		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "promoadm.btn_on"), "pr:on:"+p.Code)})
+		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "promoadm.btn_on"), "pr:on:"+promoRef(p.Code))})
 	} else {
-		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "promoadm.btn_off"), "pr:off:"+p.Code)})
+		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "promoadm.btn_off"), "pr:off:"+promoRef(p.Code))})
 	}
 	rows = append(rows,
-		[]models.InlineKeyboardButton{btn(i18n.T(lang, "promoadm.btn_del"), "pr:del:"+p.Code)},
+		[]models.InlineKeyboardButton{btn(i18n.T(lang, "promoadm.btn_del"), "pr:del:"+promoRef(p.Code))},
 		[]models.InlineKeyboardButton{btn(i18n.T(lang, "btn.back"), "menu:promoadmin"), btn(i18n.T(lang, "btn.home"), "menu:home")},
 	)
 	a.sendKBSection(ctx, chatID, assets.SectionPromoCode, text, rows)
@@ -307,16 +356,26 @@ func (a *App) onPromoAdmin(ctx context.Context, chatID int64, val string) {
 			}
 		}
 		a.showPromoCard(ctx, chatID, code, page)
-	case "off", "on":
-		if a.store != nil && arg != "" {
-			_ = a.store.SetPromoDisabled(ctx, arg, action == "off")
+	case "off", "on", "del":
+		// arg — код или хэш длинного кода; старые кнопки «🗑 КОД» из истории
+		// чата несут сам код.
+		p, err := a.promoByRef(ctx, arg)
+		if err == nil && p != nil {
+			if action == "del" {
+				err = a.store.DeletePromo(ctx, p.Code)
+			} else {
+				err = a.store.SetPromoDisabled(ctx, p.Code, action == "off")
+			}
+		}
+		if err != nil {
+			a.sendHome(ctx, chatID, "❌ "+err.Error())
+			return
+		}
+		if action == "del" || p == nil {
+			a.showPromoAdmin(ctx, chatID)
+			return
 		}
 		a.showPromoCard(ctx, chatID, arg, 0)
-	case "del":
-		if a.store != nil && arg != "" {
-			_ = a.store.DeletePromo(ctx, arg)
-		}
-		a.showPromoAdmin(ctx, chatID)
 	}
 }
 
@@ -333,9 +392,11 @@ func (a *App) createPromoFromText(ctx context.Context, chatID int64, text string
 		a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
 		return
 	}
-	// Код едет в данные кнопок карточки (pr:off:КОД, pr:v:КОД:N), а у
-	// Telegram на них 64 байта: длиннее — карточка бы не открылась.
-	if len(f[0]) > maxPromoCodeBytes {
+	// Длина — у кода в том виде, в каком он ляжет в базу: у части букв
+	// заглавная длиннее строчной в байтах. Предел держит коды короткими
+	// для данных кнопок (64 байта у Telegram) и ссылок t.me.
+	code := strings.ToUpper(f[0])
+	if len(code) > maxPromoCodeBytes {
 		a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.code_too_long", maxPromoCodeBytes))
 		return
 	}
@@ -350,18 +411,31 @@ func (a *App) createPromoFromText(ctx context.Context, chatID int64, text string
 		a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
 		return
 	}
+	// ЛИМИТ и ДНЕЙ — только неотрицательные числа. Раньше опечатка молча
+	// превращалась в «без лимита»/«бессрочно», а отрицательный лимит — в
+	// код, который в списке «∞», но не активирует никто.
 	maxUses := 0
 	if len(f) >= 4 {
-		maxUses, _ = strconv.Atoi(f[3])
+		n, err := strconv.Atoi(f[3])
+		if err != nil || n < 0 {
+			a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
+			return
+		}
+		maxUses = n
 	}
 	expires := ""
 	if len(f) >= 5 {
-		if d, _ := strconv.Atoi(f[4]); d > 0 {
+		d, err := strconv.Atoi(f[4])
+		if err != nil || d < 0 || d > maxPromoDays {
+			a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
+			return
+		}
+		if d > 0 {
 			expires = time.Now().UTC().Add(time.Duration(d) * 24 * time.Hour).Format(time.RFC3339)
 		}
 	}
 	if a.store != nil {
-		_ = a.store.CreatePromo(ctx, &model.PromoCode{Code: strings.ToUpper(f[0]), Kind: kind, Value: value, MaxUses: maxUses, ExpiresAt: expires})
+		_ = a.store.CreatePromo(ctx, &model.PromoCode{Code: code, Kind: kind, Value: value, MaxUses: maxUses, ExpiresAt: expires})
 	}
 	a.showPromoAdmin(ctx, chatID)
 }
@@ -392,6 +466,10 @@ const (
 // maxPromoCodeBytes — потолок длины кода в байтах (кириллица — два байта на
 // букву).
 const maxPromoCodeBytes = 40
+
+// maxPromoDays — потолок срока действия кода (100 лет): больше
+// time.Duration в днях переполняется и срок уезжает в прошлое.
+const maxPromoDays = 36500
 
 // maxPromoTrafficGB — потолок значения кода на трафик (1 ПБ). Больше не бывает
 // подарков, а меньше — не переполняет int64 при переводе в байты.

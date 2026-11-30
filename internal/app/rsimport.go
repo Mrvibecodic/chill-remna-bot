@@ -318,6 +318,9 @@ func (a *App) applyRSImport(ctx context.Context, d *rsimport.Data) rsReport {
 
 	a.rsApplyLinks(ctx, d, &rep)
 
+	// Выключенные в remnashop коды сразу заводятся отключёнными: перенос
+	// истории (RedeemPromoAt) отключённость не проверяет. Коды, которые уже
+	// были в боте, не трогаются.
 	for _, p := range d.Promos {
 		if existing, _ := a.store.GetPromo(ctx, p.Code); existing != nil {
 			continue
@@ -333,6 +336,7 @@ func (a *App) applyRSImport(ctx context.Context, d *rsimport.Data) rsReport {
 			MaxUses:   p.MaxUses,
 			ExpiresAt: p.ExpiresAt,
 			CreatedAt: p.CreatedAt,
+			Disabled:  p.Disabled,
 		}); err == nil {
 			rep.promos++
 		} else {
@@ -347,7 +351,8 @@ func (a *App) applyRSImport(ctx context.Context, d *rsimport.Data) rsReport {
 		if p, _ := a.store.GetPromo(ctx, use.Code); p == nil {
 			continue
 		}
-		if ok, err := a.store.RedeemPromo(ctx, use.Code, use.TelegramID, ""); err == nil && ok {
+		// Время активации — настоящее, из remnashop; место неизвестно.
+		if ok, err := a.store.RedeemPromoAt(ctx, use.Code, use.TelegramID, "", use.CreatedAt); err == nil && ok {
 			rep.promoUses++
 		}
 	}

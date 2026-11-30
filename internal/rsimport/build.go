@@ -102,6 +102,9 @@ type Promo struct {
 	MaxUses   int
 	ExpiresAt string
 	CreatedAt string
+	// Disabled — код выключен в remnashop: переносится отключённым, вместе с
+	// историей активаций.
+	Disabled bool
 }
 
 // PromoUse — факт активации промокода конкретным пользователем.
@@ -526,6 +529,7 @@ func applyPromos(pt, at *Table, b binder, d *Data) {
 
 	codeByID := map[int64]string{}
 	skipped := map[string]int{}
+	inactive := 0
 	for _, row := range pt.Rows {
 		code := strings.ToUpper(strings.TrimSpace(cellStr(row, codeIdx)))
 		if code == "" {
@@ -537,9 +541,9 @@ func applyPromos(pt, at *Table, b binder, d *Data) {
 			skipped[strings.ToUpper(cellStr(row, rtIdx))]++
 			continue
 		}
-		if activeIdx >= 0 && !cellBool(row, activeIdx) {
-			skipped["INACTIVE"]++
-			continue
+		off := activeIdx >= 0 && !cellBool(row, activeIdx)
+		if off {
+			inactive++
 		}
 		maxUses := 0
 		if v, ok := cellInt(row, maxIdx); ok {
@@ -553,7 +557,11 @@ func applyPromos(pt, at *Table, b binder, d *Data) {
 			MaxUses:   maxUses,
 			ExpiresAt: cellTS(row, expIdx),
 			CreatedAt: cellTS(row, createdIdx),
+			Disabled:  off,
 		})
+	}
+	if inactive > 0 {
+		d.Warnings = append(d.Warnings, fmt.Sprintf("промокодов, выключенных в remnashop, перенесено отключёнными: %d", inactive))
 	}
 	for kind, n := range skipped {
 		label := kind

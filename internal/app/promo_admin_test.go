@@ -159,3 +159,125 @@ func TestPromoAdmin_CodeTooLong(t *testing.T) {
 		}
 	}
 }
+
+// Длина проверяется у кода в том виде, в каком он ляжет в базу: у части
+// букв заглавная длиннее строчной.
+func TestPromoAdmin_CodeTooLongAfterUpper(t *testing.T) {
+	a, _, fs := promoAdminApp(t)
+	ctx := context.Background()
+	raw := strings.Repeat("ɐ", maxPromoCodeBytes/2) // 40 байт, заглавными — 60
+	a.createPromoFromText(ctx, 100, raw+" balance 100")
+	if list, _ := fs.ListPromos(ctx); len(list) != 0 {
+		t.Fatalf("код длиннее предела после заглавных создан: %+v", list)
+	}
+}
+
+// ЛИМИТ и ДНЕЙ — неотрицательные числа; опечатка не превращается молча в
+// «без лимита» или «бессрочно».
+func TestPromoAdmin_BadLimitAndDays(t *testing.T) {
+	a, _, fs := promoAdminApp(t)
+	ctx := context.Background()
+	for _, line := range []string{
+		"A1 balance 100 -1",
+		"A2 balance 100 abc",
+		"A3 balance 100 5 -3",
+		"A4 balance 100 5 abc",
+		"A5 balance 100 5 999999",
+	} {
+		a.createPromoFromText(ctx, 100, line)
+		code := strings.Fields(line)[0]
+		if p, _ := fs.GetPromo(ctx, code); p != nil {
+			t.Fatalf("%q создан: %+v", line, p)
+		}
+	}
+	a.createPromoFromText(ctx, 100, "OK0 balance 100 0 0")
+	if p, _ := fs.GetPromo(ctx, "OK0"); p == nil || p.MaxUses != 0 || p.ExpiresAt != "" {
+		t.Fatalf("0 0 — без лимита и бессрочно: %+v", p)
+	}
+	a.createPromoFromText(ctx, 100, "OK1 balance 100 3 7")
+	if p, _ := fs.GetPromo(ctx, "OK1"); p == nil || p.MaxUses != 3 || p.ExpiresAt == "" {
+		t.Fatalf("3 7: %+v", p)
+	}
+}
+
+// Код с отрицательным лимитом, созданный раньше, в базе не активирует никто —
+// и в карточке лимит виден нулём, а не «∞».
+func TestPromoAdmin_LegacyNegativeLimit(t *testing.T) {
+	a, fm, fs := promoAdminApp(t)
+	ctx := context.Background()
+	_ = fs.UpsertUser(ctx, 300)
+	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "NEG", Kind: model.PromoKindBalance, Value: 10, MaxUses: -1})
+	if msg, ok := a.redeemPromo(ctx, 300, "NEG", model.PromoSourceBot); ok || msg != i18n.T("ru", "promo.exhausted") {
+		t.Fatalf("отрицательный лимит активировался: ok=%v msg=%q", ok, msg)
+	}
+	a.handleCallback(ctx, cb(100, "pr:v:NEG:0"))
+	if card := fm.last(); !strings.Contains(card, "0 / 0") || strings.Contains(card, "∞") {
+		t.Fatalf("лимит в карточке:\n%s", card)
+	}
+}
+
+// Код длиннее предела (заведён до него или импортом) не ломает список:
+// его кнопки идут хэшем, карточка открывается, код отключается и удаляется.
+func TestPromoAdmin_LongLegacyCode(t *testing.T) {
+	a, fm, fs := promoAdminApp(t)
+	ctx := context.Background()
+	long := strings.Repeat("Ж", 40) // 80 байт
+	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: long, Kind: model.PromoKindBalance, Value: 10})
+	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "SHORT", Kind: model.PromoKindBalance, Value: 10})
+
+	tooLong := func(screen string) {
+		t.Helper()
+		for _, d := range fm.lastKBCallbacks() {
+			if len(d) > 64 {
+				t.Fatalf("%s: данные кнопки %d байт: %q", screen, len(d), d)
+			}
+		}
+	}
+	a.handleCallback(ctx, cb(100, "menu:promoadmin"))
+	tooLong("список")
+	ref := promoRef(long)
+	if !strings.HasPrefix(ref, promoRefHash) || fm.lastKBButton("pr:v:"+ref+":0") == "" {
+		t.Fatalf("нет кнопки длинного кода: %v", fm.lastKBCallbacks())
+	}
+	if fm.lastKBButton("pr:v:SHORT:0") == "" {
+		t.Fatalf("короткий код должен идти как есть: %v", fm.lastKBCallbacks())
+	}
+
+	a.handleCallback(ctx, cb(100, "pr:v:"+ref+":0"))
+	if !strings.Contains(fm.last(), long) {
+		t.Fatalf("карточка длинного кода не открылась:\n%s", fm.last())
+	}
+	tooLong("карточка")
+	a.handleCallback(ctx, cb(100, "pr:off:"+ref))
+	if p, _ := fs.GetPromo(ctx, long); p == nil || !p.Disabled {
+		t.Fatalf("длинный код не отключился: %+v", p)
+	}
+	a.handleCallback(ctx, cb(100, "pr:del:"+ref))
+	if p, _ := fs.GetPromo(ctx, long); p != nil {
+		t.Fatal("длинный код не удалён")
+	}
+	if p, _ := fs.GetPromo(ctx, "SHORT"); p == nil {
+		t.Fatal("удаление по хэшу задело другой код")
+	}
+	// Хэш, которому ничего не соответствует, просто возвращает к списку.
+	a.handleCallback(ctx, cb(100, "pr:off:"+promoRefHash+"0000000000000000"))
+}
+
+// Удаление из карточки стирает историю: код с тем же именем — новый.
+func TestPromoAdmin_DeleteErasesHistory(t *testing.T) {
+	a, _, fs := promoAdminApp(t)
+	ctx := context.Background()
+	_ = fs.UpsertUser(ctx, 300)
+	_ = fs.CreatePromo(ctx, &model.PromoCode{Code: "LETO", Kind: model.PromoKindBalance, Value: 100})
+	if _, ok := a.redeemPromo(ctx, 300, "LETO", model.PromoSourceBot); !ok {
+		t.Fatal("активация")
+	}
+	a.handleCallback(ctx, cb(100, "pr:del:LETO"))
+	a.createPromoFromText(ctx, 100, "LETO balance 50")
+	if _, n, _ := fs.PromoRedemptions(ctx, "LETO", 0, 0); n != 0 {
+		t.Fatalf("история удалённого кода осталась: %d", n)
+	}
+	if _, ok := a.redeemPromo(ctx, 300, "LETO", model.PromoSourceBot); !ok {
+		t.Fatal("пересозданный код не активировался")
+	}
+}
