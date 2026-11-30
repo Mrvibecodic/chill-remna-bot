@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	"remnabot/internal/i18n"
 	"remnabot/internal/model"
@@ -66,7 +67,7 @@ func (a *App) miniPayURLCore(ctx context.Context, tgID int64, s *sale, method st
 			currency = "RUB"
 		}
 		snap := a.saleSnapshot(s)
-		desc := miniDesc(months)
+		desc := planInvoiceDesc(a.lang(tgID), snap, months)
 		if s.traffic() {
 			desc = trafficInvoiceDesc(a.lang(tgID), snap)
 		}
@@ -96,7 +97,7 @@ func (a *App) miniPayURLCore(ctx context.Context, tgID int64, s *sale, method st
 			return "", false, errors.New("оплата недоступна")
 		}
 		snap := a.saleSnapshot(s)
-		desc := miniDesc(months)
+		desc := planInvoiceDesc(a.lang(tgID), snap, months)
 		if s.traffic() {
 			desc = trafficInvoiceDesc(a.lang(tgID), snap)
 		}
@@ -278,11 +279,17 @@ func (a *App) MiniP2PCancel(ctx context.Context, tgID, reqID int64) web.MiniActi
 	return web.MiniActionDTO{OK: true}
 }
 
-// miniDesc is a neutral invoice description for Mini App payments. Название
-// тарифа сюда намеренно не попадает: описание уходит во внешние платёжные
-// системы (и в фискальные чеки), придуманным админом строкам там не место.
-func miniDesc(months int) string {
-	return "VPN " + itoaMonths(months)
+// planInvoiceDesc — описание счёта за обычный тариф для внешних платёжных
+// систем (страница оплаты, чек): редактируемый ключ pay.desc_plan с
+// названием тарифа и сроком. HTML вырезается, длина — не больше 128
+// символов (предел ЮKassa).
+func planInvoiceDesc(lang string, snap *model.PlanSnapshot, months int) string {
+	name := strings.TrimSpace(stripHTMLTags(snapTitle(snap)))
+	desc := strings.TrimSpace(i18n.T(lang, "pay.desc_plan", name, months))
+	if r := []rune(desc); len(r) > 128 {
+		desc = string(r[:128])
+	}
+	return desc
 }
 
 // itoaMonths — «N мес.» для любого срока (раньше были перечислены только

@@ -88,7 +88,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 // «подписка на N месяцев», а при N=0 получалось «подписка на 0 мес.».
 func (c *Client) CreateInvoice(ctx context.Context, amount, fiat, acceptedAssets, description string, telegramID int64, months int) (*Invoice, error) {
 	if description == "" {
-		description = fmt.Sprintf("VPN subscription %d mo", months)
+		description = fmt.Sprintf("Subscription %d mo", months)
 	}
 	return c.CreateInvoicePayload(ctx, amount, fiat, acceptedAssets, description, fmt.Sprintf("%d:%d", telegramID, months))
 }

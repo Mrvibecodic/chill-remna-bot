@@ -83,6 +83,7 @@ var en = map[string]string{
 	"sub.traffic_noreset":           "♻️ Traffic reset: <b>none — top up with packs</b>",
 	"subs.limited_traffic":          "📶 Your subscription traffic has run out and access is paused. Buy a pack — the gigabytes are added to your subscription and access returns right away.",
 	"rw.limited_traffic":            "📊 <b>Traffic used up</b>\n\nYour traffic limit has run out. Buy a pack — the gigabytes are added to your subscription and access returns right away.",
+	"pay.desc_plan":                 "“%s” for %d mo",
 	"pay.desc_traffic":              "Traffic plan “%s”",
 	"pay.desc_pack":                 "Traffic pack + %d GB",
 	"pay.prompt_traffic":            "💳 <b>%s</b>\nAmount: %s\n\nTap the button below to pay. The bot will confirm once the payment arrives.",

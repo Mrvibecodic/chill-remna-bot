@@ -371,7 +371,7 @@ func (a *App) cbCreateInvoiceSnap(ctx context.Context, chatID int64, months int,
 		what = trafficPurpose(snap) + " " + snap.Code
 		inv, err = client.CreateInvoicePayload(ctx, price, fiat, cfg.Asset, trafficInvoiceDesc(a.lang(chatID), snap), cbTrafficPayload(chatID))
 	} else {
-		inv, err = client.CreateInvoice(ctx, price, fiat, cfg.Asset, "", chatID, months)
+		inv, err = client.CreateInvoice(ctx, price, fiat, cfg.Asset, planInvoiceDesc(a.lang(chatID), snap, months), chatID, months)
 	}
 	if err != nil {
 		a.payLog(ctx, model.PayMethodCryptoBot, "", chatID, "invoice_error", "%s: %v", what, err)
