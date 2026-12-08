@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title data-i18n="Административный кабинет">Административный кабинет</title>
+<link rel="stylesheet" href="/admin/static/admin.css?v={{VERSION}}">
+<script type="application/json" id="admin-i18n">{{I18N}}</script>
+</head>
+<body>
+<div id="login" class="login" hidden>
+  <div class="login-box">
+    <div class="brand"><span class="logo" aria-hidden="true">C</span><div>Chill Remna<small data-i18n="Административный кабинет">Административный кабинет</small></div></div>
+    <form id="login-form" class="card">
+      <h1 data-i18n="Вход">Вход</h1>
+      <p class="muted" data-i18n="Используйте данные, заданные в боте.">Используйте данные, заданные в боте.</p>
+      <label class="field"><span class="field-label" data-i18n="Логин">Логин</span><input id="username" autocomplete="username" required></label>
+      <label class="field"><span class="field-label" data-i18n="Пароль">Пароль</span><input id="password" type="password" autocomplete="current-password" required></label>
+      <p id="error" class="error" role="alert"></p>
+      <button id="signin" class="btn" type="submit" data-i18n="Войти">Войти</button>
+      <div id="telegram"></div>
+    </form>
+    <nav class="lang" data-i18n-attr="aria-label=Язык интерфейса"><a href="/admin/?lang=ru" lang="ru" hreflang="ru"{{RU_CURRENT}}>RU</a><a href="/admin/?lang=en" lang="en" hreflang="en"{{EN_CURRENT}}>EN</a></nav>
+  </div>
+</div>
+<div id="app" class="app" hidden>
+  <aside id="side" class="side" data-i18n-attr="aria-label=Разделы админки">
+    <div class="brand"><span class="logo" aria-hidden="true">C</span><div>Chill Remna<small data-i18n="Админка">Админка</small></div></div>
+    <nav id="nav"></nav>
+    <nav class="lang" data-i18n-attr="aria-label=Язык интерфейса"><a href="/admin/?lang=ru" lang="ru" hreflang="ru"{{RU_CURRENT}}>RU</a><a href="/admin/?lang=en" lang="en" hreflang="en"{{EN_CURRENT}}>EN</a></nav>
+    <div class="side-foot"><span id="session-info"></span><button id="logout" class="ib" type="button" data-i18n-attr="title=Выйти;aria-label=Выйти"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l-4-4 4-4M6 12h10"/></svg></button></div>
+  </aside>
+  <div id="scrim" class="drawer-scrim"></div>
+  <main class="main">
+    <header class="top">
+      <button id="burger" class="ib burger" type="button" aria-controls="side" aria-expanded="false" data-i18n-attr="aria-label=Разделы"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <h1 id="section-title" tabindex="-1"></h1>
+      <div class="sp"></div>
+      <nav class="lang" data-i18n-attr="aria-label=Язык интерфейса"><a href="/admin/?lang=ru" lang="ru" hreflang="ru"{{RU_CURRENT}}>RU</a><a href="/admin/?lang=en" lang="en" hreflang="en"{{EN_CURRENT}}>EN</a></nav>
+      <button id="theme" class="ib" type="button"></button>
+    </header>
+    <div id="content"></div>
+  </main>
+  <nav id="bottom" class="bottom" data-i18n-attr="aria-label=Быстрые разделы"></nav>
+</div>
+{{SCRIPTS}}
+</body>
+</html>

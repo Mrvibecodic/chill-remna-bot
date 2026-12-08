@@ -1,0 +1,243 @@
+'use strict';
+// Маркетинг: промокоды, рассылка, реферальная программа, уведомления.
+
+{
+  // Промокоды.
+  const promoInput = h('input', {'aria-label': t('Данные промокода'), placeholder: 'SALE days 7 100 30'});
+  const promoCreate = button(t('Создать или обновить'), null, 'btn');
+  const promoItems = h('div', {class: 'list'});
+  const promoCard = card('',
+    muted(t('Формат: КОД balance|days|traffic|traffic_period значение [число применений] [срок в днях]. Код — до 40 байт.')),
+    h('div', {class: 'inline-form'}, promoInput, promoCreate), promoItems);
+  async function loadPromos() {
+    const data = await request('/api/admin/promos');
+    promoItems.replaceChildren();
+    for (const p of data.items || []) {
+      const label = h('div', {class: 'row-main'},
+        h('b', {text: (p.Disabled ? '⏸ ' : '') + p.Code}),
+        h('span', {class: 'muted', text: p.Kind + ' ' + p.Value + ' · ' + p.Used + '/' + (p.MaxUses > 0 ? p.MaxUses : p.MaxUses < 0 ? 0 : '∞') + ' · ' +
+          (p.ExpiresAt ? t('Действует до ') + p.ExpiresAt : t('Без срока')) + (p.Disabled ? t(' · отключён') : '')}));
+      const toggle = button(p.Disabled ? t('Включить') : t('Отключить'), null, 'btn sec sm');
+      toggle.onclick = async () => {
+        toggle.disabled = true;
+        try {
+          await request('/api/admin/promos/disabled', {value: p.Code, disabled: !p.Disabled});
+        } catch (e) {
+          uiAlert(t('Не удалось изменить промокод.'));
+          toggle.disabled = false;
+          return;
+        }
+        await loadPromos().catch(() => { promoItems.textContent = t('Промокод изменён, но список не обновился. Обновите страницу.'); });
+      };
+      const uses = button(t('Активации'), async () => {
+        try {
+          const raw = await uiPrompt(t('Номер страницы активаций'), '1');
+          if (raw === null) return;
+          const page = Number(raw) - 1;
+          if (!Number.isInteger(page) || page < 0) throw Error('invalid page');
+          const x = await request('/api/admin/promos/uses?code=' + encodeURIComponent(p.Code) + '&page=' + page);
+          const src = {bot: t('бот'), miniapp: t('мини-апп'), web: t('веб-кабинет')};
+          uiAlert(t('Всего: ') + x.total + '\n' + x.items.map(u => u.telegram_id + ' · ' + u.created_at + (src[u.source] ? ' · ' + src[u.source] : '')).join('\n'));
+        } catch (e) {
+          uiAlert(t('Не удалось загрузить активации.'));
+        }
+      }, 'btn sec sm');
+      const del = button(t('Удалить'), async () => {
+        if (!await uiConfirm(t('Удалить промокод ') + p.Code + t(' вместе с историей активаций?'), {ok: t('Удалить'), danger: true})) return;
+        try {
+          await request('/api/admin/promos/delete', {value: p.Code});
+          await loadPromos();
+        } catch (e) {
+          uiAlert(t('Не удалось удалить промокод.'));
+        }
+      }, 'btn sec sm danger-text');
+      promoItems.append(h('div', {class: 'row'}, label, h('div', {class: 'actions'}, toggle, uses, del)));
+    }
+    if (!(data.items || []).length) promoItems.append(muted(t('Промокодов нет.')));
+  }
+  promoCreate.onclick = async () => {
+    promoCreate.disabled = true;
+    try {
+      await request('/api/admin/promos', {value: promoInput.value});
+    } catch (e) {
+      uiAlert(t('Не удалось сохранить промокод. Проверьте формат.'));
+      return;
+    } finally {
+      promoCreate.disabled = false;
+    }
+    promoInput.value = '';
+    await loadPromos().catch(() => { promoItems.textContent = t('Не удалось загрузить промокоды.'); });
+  };
+  section({id: 'promos', group: 'marketing', title: 'Промокоды', icon: 'tag', cards: [promoCard],
+    load: () => loadPromos().catch(() => { promoItems.textContent = t('Не удалось загрузить промокоды.'); })});
+}
+
+{
+  // Рассылка.
+  const broadcastText = h('textarea', {rows: 5, maxLength: 4096, 'aria-label': t('Текст рассылки'), placeholder: t('Текст сообщения. Переменные: {name}, {username}, {id}, {balance}, {expire}')});
+  const broadcastSegments = h('div', {class: 'checks'});
+  const broadcastState = statusLine();
+  const broadcastPreview = button(t('Предварительный просмотр'), null, 'btn');
+  const broadcastStop = button(t('Остановить'), null, 'btn sec');
+  broadcastStop.disabled = true;
+  const broadcastCard = card('', broadcastText, muted(t('Получатели: если ничего не выбрано, сообщение получат все.')), broadcastSegments,
+    h('div', {class: 'actions'}, broadcastPreview, broadcastStop), broadcastState);
+  function segmentCheckbox(key, label) {
+    const box = checkbox(label);
+    box.input.value = key;
+    broadcastSegments.append(box.wrap);
+  }
+  async function prepareBroadcastSegments() {
+    broadcastSegments.replaceChildren();
+    segmentCheckbox('trial', t('Пробная подписка'));
+    segmentCheckbox('none', t('Без активной подписки'));
+    const data = await request('/api/admin/plans');
+    for (const plan of data.items || []) segmentCheckbox('p:' + plan.Code, plan.Name || plan.Code);
+  }
+  async function broadcastStatus() {
+    const data = await request('/api/admin/broadcast');
+    broadcastStop.disabled = !data.running;
+    if (data.stage === 'audience_changed') {
+      broadcastState.textContent = t('Получатели изменились. Откройте новый предварительный просмотр.');
+      return;
+    }
+    if (data.stage === 'panel_failed' || data.stage === 'paused') {
+      broadcastState.textContent = data.stage === 'panel_failed' ? t('Не удалось сверить подписки с панелью. Рассылка не началась.') : t('Рассылка не началась из-за обслуживания базы.');
+      return;
+    }
+    if (!data.running && !data.finished) {
+      broadcastState.textContent = t('Нет активной рассылки');
+      return;
+    }
+    const head = data.running ? t('Рассылка выполняется: ')
+      : {stopped: t('Рассылка остановлена: '), failed: t('Рассылка не завершена: '), checkpoint_failed: t('Не удалось сохранить ход рассылки: ')}[data.stage] || t('Рассылка завершена: обработано ');
+    broadcastState.textContent = head + data.processed + '/' + data.total + t(' · доставлено ') + data.sent + t(' · ошибок ') + data.failed + t(' · недоступно ') + data.gone;
+  }
+  broadcastPreview.onclick = async () => {
+    broadcastPreview.disabled = true;
+    const draft = broadcastText.value;
+    const segments = Array.from(broadcastSegments.querySelectorAll('input:checked'), input => input.value);
+    try {
+      const preview = await request('/api/admin/broadcast/preview', {text: draft, segments});
+      if (!await uiConfirm(t('Отправить рассылку?\nПолучатели: ') + preview.audience + t('\nВсего: ') + preview.count + '\n\n' + draft, {ok: t('Отправить')})) return;
+      await request('/api/admin/broadcast/start', {nonce: preview.nonce});
+      await broadcastStatus();
+    } catch (_) {
+      uiAlert(t('Не удалось запустить рассылку. Проверьте текст, выбранные сегменты и состояние текущей рассылки.'));
+    } finally {
+      broadcastPreview.disabled = false;
+    }
+  };
+  broadcastStop.onclick = async () => {
+    if (!await uiConfirm(t('Остановить текущую рассылку?'), {ok: t('Остановить'), danger: true})) return;
+    broadcastStop.disabled = true;
+    try {
+      await request('/api/admin/broadcast/stop', {});
+      broadcastState.textContent = t('Остановка запрошена.');
+    } catch (_) {
+      broadcastStop.disabled = false;
+      uiAlert(t('Не удалось остановить рассылку.'));
+    }
+  };
+  setInterval(() => {
+    if (broadcastCard.getClientRects().length > 0) broadcastStatus().catch(() => {});
+  }, 5000);
+  section({id: 'broadcast', group: 'marketing', title: 'Рассылка', icon: 'mega', cards: [broadcastCard], load: async () => {
+    try {
+      await prepareBroadcastSegments();
+      await broadcastStatus();
+    } catch (_) {
+      broadcastState.textContent = t('Не удалось загрузить состояние рассылки.');
+    }
+  }});
+}
+
+{
+  // Реферальная программа.
+  const refFields = {};
+  const referralCard = card('');
+  function refSelect(key, label, options) {
+    const input = h('select');
+    for (const [v, name] of options) input.append(option(v, t(name)));
+    referralCard.append(field(t(label), input));
+    refFields[key] = input;
+  }
+  function refNumber(key, label, max) {
+    const input = h('input', {type: 'number', min: '0', inputMode: 'numeric'});
+    if (max) input.max = String(max);
+    referralCard.append(field(t(label), input));
+    refFields[key] = input;
+  }
+  refSelect('enabled', 'Программа', [['true', 'Включена'], ['false', 'Выключена']]);
+  refSelect('bonus_kind', 'Награда пригласившему', [['balance', 'Баланс'], ['days', 'Дни']]);
+  refNumber('bonus_value', 'Размер награды');
+  refSelect('on_first_pay', 'Когда начислять', [['true', 'После первой оплаты'], ['false', 'При регистрации']]);
+  refSelect('invitee_kind', 'Награда приглашённому', [['', 'Выключена'], ['balance', 'Баланс'], ['days', 'Дни']]);
+  refNumber('invitee_value', 'Размер награды приглашённому');
+  refNumber('percent', 'Процент с платежей', 100);
+  const refSave = button(t('Сохранить'), null, 'btn');
+  const refStatus = statusLine();
+  referralCard.append(h('div', {class: 'actions'}, refSave), refStatus);
+  const loadReferral = gatedLoad('loadReferral', async () => {
+    const d = await request('/api/admin/referral');
+    for (const k of Object.keys(refFields)) refFields[k].value = String(d[k] ?? '');
+  });
+  needsLoad('loadReferral', refSave);
+  refSave.onclick = async () => {
+    if (!filledNumbers(refFields.bonus_value, refFields.invitee_value, refFields.percent)) return;
+    const payload = {
+      enabled: refFields.enabled.value === 'true',
+      bonus_kind: refFields.bonus_kind.value,
+      bonus_value: Number(refFields.bonus_value.value),
+      on_first_pay: refFields.on_first_pay.value === 'true',
+      invitee_kind: refFields.invitee_kind.value,
+      invitee_value: Number(refFields.invitee_value.value),
+      percent: Number(refFields.percent.value),
+    };
+    refSave.disabled = true;
+    await saveThenReload(() => request('/api/admin/referral', payload), loadReferral, t('Не удалось сохранить настройки.'));
+    refSave.disabled = false;
+  };
+  section({id: 'referral', group: 'marketing', title: 'Рефералы', icon: 'users', cards: [referralCard],
+    load: () => loadReferral().catch(() => { refStatus.textContent = t('Не удалось загрузить настройки.'); })});
+}
+
+{
+  // Уведомления о сроке подписки.
+  const reminderCard = card('');
+  const bool = label => {
+    const box = checkbox(label);
+    reminderCard.append(box.wrap);
+    return box.input;
+  };
+  const reminderTrial = bool(t('Уведомления о пробной подписке')), reminderSub = bool(t('Уведомления о подписке'));
+  const reminderTrialDays = h('input', {type: 'number', min: '0', inputMode: 'numeric'});
+  reminderCard.append(field(t('Напомнить о пробном периоде за дней'), reminderTrialDays));
+  const reminderDays = {};
+  for (const n of [7, 3, 1]) reminderDays[n] = bool(t('Напомнить за ') + n + t(' дн.'));
+  const reminderSave = button(t('Сохранить'), null, 'btn');
+  const reminderStatus = statusLine();
+  reminderCard.append(h('div', {class: 'actions'}, reminderSave), reminderStatus);
+  const loadReminders = gatedLoad('loadReminders', async () => {
+    const d = await request('/api/admin/reminders');
+    reminderTrial.checked = d.trial_enabled;
+    reminderSub.checked = d.enabled;
+    reminderTrialDays.value = d.trial_days_before;
+    for (const n of [7, 3, 1]) reminderDays[n].checked = (d.days_list || []).includes(n);
+  });
+  needsLoad('loadReminders', reminderSave);
+  reminderSave.onclick = async () => {
+    if (!filledNumbers(reminderTrialDays)) return;
+    const payload = {
+      trial_enabled: reminderTrial.checked,
+      enabled: reminderSub.checked,
+      trial_days_before: Number(reminderTrialDays.value),
+      days_list: [7, 3, 1].filter(n => reminderDays[n].checked),
+    };
+    reminderSave.disabled = true;
+    await saveThenReload(() => request('/api/admin/reminders', payload), loadReminders, t('Не удалось сохранить уведомления.'));
+    reminderSave.disabled = false;
+  };
+  section({id: 'reminders', group: 'marketing', title: 'Напоминания', icon: 'bell', cards: [reminderCard],
+    load: () => loadReminders().catch(() => { reminderStatus.textContent = t('Не удалось загрузить уведомления.'); })});
+}
