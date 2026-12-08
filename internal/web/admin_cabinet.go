@@ -72,6 +72,7 @@ type AdminCabinet interface {
 	adminResendSubscriptionProvider
 	adminRestoreAutoPayProvider
 	adminSessionEpochProvider
+	adminSessionKeeper
 	adminStarsProvider
 	adminStarsRefundProvider
 	adminSystemStatusProvider

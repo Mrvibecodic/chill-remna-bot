@@ -74,6 +74,9 @@ type Server struct {
 	adminMu        sync.Mutex
 	adminSessions  map[[32]byte]adminSession
 	adminPreauth   map[[32]byte]adminPreauth
+	// adminSessionFile — передача сеансов админки через перезапуск при
+	// обновлении (admin_session_store.go).
+	adminSessionFile string
 }
 
 // SetMiniApp wires the Mini App data provider. Routes read it live, so it may
@@ -401,6 +404,7 @@ func NewAutocert(domain, cacheDir string, h Handlers, log *slog.Logger) *Server 
 }
 
 func (s *Server) Run(ctx context.Context) error {
+	s.loadAdminSessions()
 	if s.domain != "" {
 		return s.runTLS(ctx)
 	}
@@ -419,6 +423,8 @@ func (s *Server) runPlain(ctx context.Context) error {
 	}()
 	select {
 	case <-ctx.Done():
+		// Сеансы — до дренажа: docker ждёт остановки недолго.
+		s.saveAdminSessions()
 		shutCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 		defer cancel()
 		// Ошибку дренажа больше не выбрасываем не глядя: «не успели» значит
@@ -463,6 +469,8 @@ func (s *Server) runTLS(ctx context.Context) error {
 	}()
 	select {
 	case <-ctx.Done():
+		// Сеансы — до дренажа: docker ждёт остановки недолго.
+		s.saveAdminSessions()
 		shutCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 		defer cancel()
 		if err := s.srv.Shutdown(shutCtx); err != nil {

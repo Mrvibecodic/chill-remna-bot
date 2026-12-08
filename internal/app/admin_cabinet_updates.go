@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 
 	"remnabot/internal/model"
 )
@@ -18,7 +20,22 @@ func (a *App) AdminWebUpdates() (model.AdminWebUpdates, error) {
 	if c.Channel == "dev" {
 		channel = "dev"
 	}
-	return model.AdminWebUpdates{Enabled: c.Enabled, Channel: channel, ChannelChosen: c.ChannelChosen}, nil
+	current := ""
+	if a.cfg != nil {
+		current = a.cfg.Commit
+	}
+	return model.AdminWebUpdates{Enabled: c.Enabled, Channel: channel, ChannelChosen: c.ChannelChosen,
+		Current: current, Running: a.updateActive.Load(), Last: a.lastUpdate.Load()}, nil
+}
+
+// AdminWebKeepSessions — бот останавливается для обновления (маркер ещё на
+// месте): сеансы админки переносятся в новый процесс.
+func (a *App) AdminWebKeepSessions() bool {
+	if a.cfg == nil || a.cfg.DataDir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(a.cfg.DataDir, "update.pending"))
+	return err == nil
 }
 
 func (a *App) AdminWebCheckUpdate(ctx context.Context) (model.AdminWebUpdateCheck, error) {

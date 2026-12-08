@@ -62,19 +62,110 @@ async function downloadPost(path, filename) {
 }
 
 {
-  // Обновления.
+  // Обновления: версия и запуск — одна карточка, настройки уведомлений — другая.
+  const shortBuild = v => (/^[0-9a-f]{40}$/i.test(v || '') ? v.slice(0, 7) : (v || t('неизвестно')));
   const updatesOn = checkbox(t('Уведомлять о новых версиях'));
   const updatesChannel = h('select', {}, option('stable', t('Стабильный')), option('dev', t('Разработка')));
   const updatesMessage = statusLine();
   const updatesSave = button(t('Сохранить'), null, 'btn');
+  const updatesSettingsCard = group(t('Уведомления'), t('Канал задаёт, откуда берутся проверка и установка.'), updatesOn.wrap, field(t('Канал обновлений'), updatesChannel), h('div', {class: 'actions'}, updatesSave, updatesMessage));
+
+  const updatesCurrent = h('b', {class: 'mono', text: '…'});
   const updatesCheck = button(t('Проверить обновления'), null, 'btn sec');
-  const updatesCheckResult = h('div');
-  const updatesCard = card('', updatesOn.wrap, field(t('Канал обновлений'), updatesChannel), updatesMessage, h('div', {class: 'actions'}, updatesSave, updatesCheck), updatesCheckResult);
+  const updatesStart = button(t('Запустить обновление'), null, 'btn');
+  const updatesCheckResult = h('div', {role: 'status'});
+  const updatesLast = h('p', {class: 'muted'});
+  const updatesVersionCard = group(t('Версия'), null,
+    h('dl', {class: 'kv'}, h('dt', {text: t('Установлена сборка')}), h('dd', {}, updatesCurrent)),
+    updatesLast, updatesCheckResult, h('div', {class: 'actions'}, updatesCheck, updatesStart));
+
+  // Итог обновления словами: done — новая сборка, same_version — перезапуск на
+  // прежней, failed и no_restart — подробности приходят в Telegram.
+  const updateResultText = last => ({
+    done: [t('Обновление установлено.'), 'good'],
+    same_version: [t('Бот перезапущен, сборка не изменилась.'), 'warn'],
+    failed: [t('Обновление не удалось. Подробности в Telegram.'), 'bad'],
+    no_restart: [t('Образ скачан, но бот не перезапустился. Подробности в Telegram.'), 'warn'],
+  })[last.status] || [t('Обновление завершено.'), 'warn'];
+  const showLast = last => {
+    if (!last) {
+      updatesLast.textContent = '';
+      return;
+    }
+    const at = new Date(last.at).toLocaleString(document.documentElement.lang);
+    const outcome = {done: t('установлено'), same_version: t('перезапуск без смены сборки'), failed: t('не удалось'), no_restart: t('бот не перезапустился')}[last.status] || t('завершено');
+    updatesLast.textContent = t('Последнее обновление: ') + outcome + ' · ' + at;
+  };
+
+  let updatesWatch = null;
+  const setBusy = busy => {
+    updatesCheck.disabled = busy;
+    updatesStart.disabled = busy;
+  };
+  const progress = message => updatesCheckResult.replaceChildren(h('p', {}, h('span', {class: 'pill warn', text: t('Идёт обновление')}), ' ', text('span', message)));
+  // Следит за обновлением до итога: пока бот отвечает и обновление идёт —
+  // скачивание; не отвечает — перезапуск; ответил с другим итогом или сборкой —
+  // готово. Сеанс переживает перезапуск, поэтому вход не нужен.
+  async function watchUpdate(before) {
+    const token = {};
+    updatesWatch = token;
+    setBusy(true);
+    const lastKey = JSON.stringify(before.last || null);
+    const deadline = Date.now() + 15 * 60 * 1000;
+    let restarted = false;
+    progress(t('Скачивается новая версия. Не закрывайте страницу — итог появится здесь.'));
+    try {
+      while (updatesWatch === token && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        let d;
+        try {
+          d = await request('/api/admin/updates');
+        } catch (e) {
+          if (e.status === 401 || e.status === 403) {
+            updatesCheckResult.replaceChildren(h('p', {}, text('span', t('Бот перезапущен, сеанс завершён. Войдите снова — итог будет в этом разделе.'))),
+              h('div', {class: 'actions'}, button(t('Войти снова'), () => location.reload(), 'btn sec')));
+            return;
+          }
+          restarted = true;
+          progress(t('Бот перезапускается. Кабинет переподключится сам.'));
+          continue;
+        }
+        if (d.running) {
+          progress(restarted ? t('Бот перезапускается. Кабинет переподключится сам.') : t('Скачивается новая версия. Не закрывайте страницу — итог появится здесь.'));
+          continue;
+        }
+        const finished = JSON.stringify(d.last || null) !== lastKey || (d.current && d.current !== before.current);
+        if (!finished) continue;
+        updatesCurrent.textContent = shortBuild(d.current);
+        showLast(d.last);
+        const [message, tone] = d.last ? updateResultText(d.last) : [t('Обновление установлено.'), 'good'];
+        const result = h('p', {}, h('span', {class: 'pill ' + tone, text: message}));
+        if (d.current !== before.current) result.append(' ', text('span', shortBuild(before.current) + ' → ' + shortBuild(d.current)));
+        updatesCheckResult.replaceChildren(result);
+        // Страница загружена прежней версией: новая подтянется перезагрузкой.
+        if (d.current !== before.current) updatesCheckResult.append(h('div', {class: 'actions'}, button(t('Перезагрузить кабинет'), () => location.reload(), 'btn sec')));
+        return;
+      }
+      if (updatesWatch === token) updatesCheckResult.replaceChildren(h('p', {}, h('span', {class: 'pill warn', text: t('Нет итога за 15 минут.')}), ' ', text('span', t('Проверьте сообщение в Telegram.'))));
+    } finally {
+      if (updatesWatch === token) {
+        updatesWatch = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  let updatesState = null;
   const loadUpdates = gatedLoad('loadUpdates', async () => {
     const d = await request('/api/admin/updates');
+    updatesState = d;
     updatesOn.input.checked = d.enabled;
     updatesChannel.value = d.channel;
     updatesMessage.textContent = d.channel_chosen ? '' : t('Выберите канал перед проверкой и установкой обновлений.');
+    updatesCurrent.textContent = shortBuild(d.current);
+    showLast(d.last);
+    // Страницу открыли (или перезагрузили), пока обновление идёт.
+    if (d.running && !updatesWatch) watchUpdate(d);
   });
   needsLoad('loadUpdates', updatesSave);
   updatesSave.onclick = async () => {
@@ -101,8 +192,8 @@ async function downloadPost(path, filename) {
     try {
       const d = await request('/api/admin/updates/check');
       updatesCheckResult.replaceChildren(
-        h('p', {}, h('span', {class: d.up_to_date ? 'pill good' : 'pill warn', text: d.up_to_date ? t('Установлена актуальная сборка.') : t('Доступна другая сборка.')})),
-        text('p', t('Текущая: ') + (d.current || t('неизвестно')) + t(' · последняя: ') + d.latest));
+        h('p', {}, h('span', {class: d.up_to_date ? 'pill good' : 'pill warn', text: d.up_to_date ? t('Установлена актуальная сборка.') : t('Доступен новый релиз.')}),
+          ' ', text('span', d.up_to_date ? '' : shortBuild(d.current) + ' → ' + shortBuild(d.latest))));
       const changes = h('ul');
       for (const change of d.changes || []) changes.append(text('li', change));
       if ((d.changes || []).length) updatesCheckResult.append(changes);
@@ -110,23 +201,27 @@ async function downloadPost(path, filename) {
     } catch (e) {
       updatesCheckResult.textContent = t('Не удалось проверить обновления. Проверьте выбранный канал и соединение.');
     } finally {
-      updatesCheck.disabled = false;
+      if (!updatesWatch) updatesCheck.disabled = false;
     }
   };
-  const updatesStart = button(t('Запустить обновление'), async () => {
+  updatesStart.onclick = async () => {
     if (!await uiConfirm(t('Запустить обновление? Бот и кабинет могут временно отключиться. Результат придёт в Telegram.'), {ok: t('Запустить')})) return;
     updatesStart.disabled = true;
+    // Состояние до запуска: по нему видно, что итог — новый, а не прежний.
+    let before = updatesState;
+    try {
+      before = await request('/api/admin/updates');
+    } catch (_) { /* остаётся загруженное с раздела */ }
     try {
       await request('/api/admin/updates/start', {confirm: true});
-      updatesCheckResult.textContent = t('Обновление запущено. Ожидайте результата в Telegram и переподключения кабинета.');
     } catch (e) {
       updatesCheckResult.textContent = t('Не удалось запустить обновление: проверьте канал, доступность обновления и другую запущенную операцию.');
-    } finally {
       updatesStart.disabled = false;
+      return;
     }
-  }, 'btn sec');
-  updatesCheck.after(updatesStart);
-  section({id: 'updates', narrow: true, group: 'system', title: 'Обновления', icon: 'refresh', cards: [updatesCard],
+    watchUpdate(before || {});
+  };
+  section({id: 'updates', group: 'system', title: 'Обновления', icon: 'refresh', cards: [columns([updatesVersionCard], [updatesSettingsCard])],
     load: () => loadUpdates().catch(() => { updatesMessage.textContent = t('Не удалось загрузить настройки.'); })});
 }
 

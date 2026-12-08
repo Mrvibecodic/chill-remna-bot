@@ -151,3 +151,34 @@ test('этап 5: после выбора другого архива прежн
   await expect(button(backup, 'Восстановить базу')).toHaveCount(0);
   expect(api.posts('/api/admin/backup/restore/apply')).toHaveLength(0);
 });
+
+test('обновление из кабинета: ход и итог видны без повторного входа', async ({page}) => {
+  test.skip(MODE === 'old', 'только новая страница');
+  test.setTimeout(45000);
+  const A = 'a'.repeat(40), B = 'b'.repeat(40);
+  let started = false, polls = 0;
+  const api = await start(page, {routes: {
+    'GET /api/admin/updates': () => {
+      if (!started) return {json: {enabled: true, channel: 'stable', channel_chosen: true, current: A, running: false, last: null}};
+      polls++;
+      if (polls === 1) return {json: {enabled: true, channel: 'stable', channel_chosen: true, current: A, running: true, last: null}};
+      if (polls === 2) return {status: 502, json: {}};
+      return {json: {enabled: true, channel: 'stable', channel_chosen: true, current: B, running: false, last: {status: 'done', from: A, to: B, at: '2026-12-08T17:00:00Z'}}};
+    },
+    'POST /api/admin/updates/start': () => { started = true; return {json: {ok: true}}; },
+    'GET /api/admin/updates/check': {json: {current: A, latest: B, up_to_date: false, changes: ['фикс']}},
+  }});
+  const pane = await open(page, 'updates');
+  await expect(pane.getByText('aaaaaaa', {exact: true})).toBeVisible();
+  await button(pane, 'Проверить обновления').click();
+  await expect(pane.getByText('Доступен новый релиз.')).toBeVisible();
+  await button(pane, 'Запустить обновление').click();
+  await expect.poll(() => api.posts('/api/admin/updates/start').length).toBe(1);
+  await expect(pane.getByText('Идёт обновление')).toBeVisible();
+  await expect(button(pane, 'Запустить обновление')).toBeDisabled();
+  await expect(pane.getByText('Обновление установлено.', {exact: true})).toBeVisible({timeout: 20000});
+  await expect(pane.getByText('aaaaaaa → bbbbbbb')).toBeVisible();
+  await expect(button(pane, 'Перезагрузить кабинет')).toBeVisible();
+  await expect(button(pane, 'Запустить обновление')).toBeEnabled();
+  expect(api.errors).toEqual([]);
+});

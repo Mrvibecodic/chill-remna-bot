@@ -380,11 +380,13 @@ type App struct {
 	bkMu     sync.Mutex
 	bkPendMu sync.Mutex
 	// bkDestMu — проверки нового получателя бэкапов идут по одной.
-	bkDestMu           sync.Mutex
-	bkPend             map[int64]*bkPending
-	webRestoreMu       sync.Mutex
-	webRestoreCheckMu  sync.Mutex
-	updateActive       atomic.Bool
+	bkDestMu          sync.Mutex
+	bkPend            map[int64]*bkPending
+	webRestoreMu      sync.Mutex
+	webRestoreCheckMu sync.Mutex
+	updateActive      atomic.Bool
+	// lastUpdate — итог последнего обновления для кабинета (с запуска процесса).
+	lastUpdate         atomic.Pointer[model.AdminWebUpdateResult]
 	webhookApplyActive atomic.Bool
 	webRestore         *webRestorePreview
 	webDatabaseStage   string // guarded by mu
@@ -1536,6 +1538,7 @@ func (a *App) runSelfUpdate(chatID int64, startMsgID int, marker string) {
 	// падали бы молча, а админ так и смотрел бы на вечное «запускается».
 	fail := func(err error) {
 		_ = os.Remove(marker)
+		a.setLastUpdate(model.UpdateFailed, a.cfg.Commit, "")
 		nctx, ncancel := context.WithTimeout(a.bgContext(), time.Minute)
 		defer ncancel()
 		a.updateFailMsg(nctx, chatID, startMsgID, err)
@@ -1578,10 +1581,16 @@ func (a *App) reportNoRestart(chatID int64, startMsgID int, marker string) {
 		return
 	}
 	_ = os.Remove(marker)
+	a.setLastUpdate(model.UpdateNoRestart, a.cfg.Commit, "")
 	ctx, cancel := context.WithTimeout(a.bgContext(), time.Minute)
 	defer cancel()
 	lang := a.botLang()
 	a.showUpdateMsg(ctx, chatID, startMsgID, i18n.T(lang, "update.no_restart"), [][]models.InlineKeyboardButton{homeRow(lang)})
+}
+
+// setLastUpdate запоминает итог обновления для раздела «Обновления» кабинета.
+func (a *App) setLastUpdate(status, from, to string) {
+	a.lastUpdate.Store(&model.AdminWebUpdateResult{Status: status, From: from, To: to, At: time.Now().UTC().Format(time.RFC3339)})
 }
 
 func (a *App) updateFailMsg(ctx context.Context, chatID int64, msgID int, err error) {
@@ -1611,6 +1620,11 @@ func (a *App) notifyUpdated(ctx context.Context) {
 	// Версия не изменилась — значит контейнер пересоздался на том же образе.
 	// Говорить «обновление установлено» тут было бы враньём.
 	sameVersion := prevCommit != "" && a.cfg.Commit != "" && prevCommit == a.cfg.Commit
+	if sameVersion {
+		a.setLastUpdate(model.UpdateSameVersion, prevCommit, a.cfg.Commit)
+	} else {
+		a.setLastUpdate(model.UpdateDone, prevCommit, a.cfg.Commit)
+	}
 	if chatID == 0 {
 		chatID = a.cfg.AdminID
 	}

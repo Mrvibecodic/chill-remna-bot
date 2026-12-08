@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -72,6 +73,7 @@ func main() {
 	}
 	webSrv.SetMiniApp(a)
 	webSrv.SetStaticDir(cfg.StaticDir)
+	webSrv.SetAdminSessionFile(filepath.Join(cfg.DataDir, "admin-sessions.json"))
 
 	var wg sync.WaitGroup
 	wg.Add(11)
