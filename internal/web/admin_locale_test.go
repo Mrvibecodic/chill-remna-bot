@@ -180,6 +180,25 @@ func TestAdminScriptsAvoidNativeDialogs(t *testing.T) {
 	}
 }
 
+// Страница входа и шапка подписаны названием сервиса из оформления, а не
+// зашитым в страницу именем.
+func TestAdminBrandName(t *testing.T) {
+	p := &adminTestProvider{cfg: model.AdminCabinetConfig{Enabled: true}, id: 42}
+	server := newServer(nil, p)
+	server.SetMiniApp(&brandMini{ui: WebUIDTO{Name: "Demo 🇳🇱 VPN"}})
+	w := httptest.NewRecorder()
+	server.mux().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://example.test/api/admin/config", nil))
+	var config struct {
+		Name string `json:"name"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &config) != nil || config.Name != "Demo 🇳🇱 VPN" {
+		t.Fatalf("config: %d %s", w.Code, w.Body.String())
+	}
+	if page := string(adminPages["ru"]); strings.Contains(page, "Chill Remna") {
+		t.Fatal("page still carries a hard-coded brand")
+	}
+}
+
 // Шрифт флагов отдаётся как font/woff2 и разрешён CSP страницы.
 func TestAdminFlagsFont(t *testing.T) {
 	p := &adminTestProvider{cfg: model.AdminCabinetConfig{Enabled: true}, id: 42}

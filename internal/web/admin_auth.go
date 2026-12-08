@@ -238,7 +238,13 @@ func (s *Server) handleAdminConfig(w http.ResponseWriter, r *http.Request) {
 	if s.mini != nil && s.mini.CabinetTGLoginNew() {
 		clientID = tgBotID(s.mini.MiniBotToken())
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"telegram": c.Telegram, "bot_username": username, "client_id": clientID})
+	// Название сервиса из оформления клиентских страниц: им подписан кабинет,
+	// в том числе на странице входа. Клиентские страницы показывают его и так.
+	name := ""
+	if s.mini != nil {
+		name = s.mini.WebUI().Name
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"telegram": c.Telegram, "bot_username": username, "client_id": clientID, "name": name})
 }
 
 var dummyAdminOnce sync.Once

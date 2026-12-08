@@ -27,7 +27,7 @@ const PLAN = {Code: 'base', Name: 'Базовый', Enabled: true, Kind: '', Dur
 const DEFAULTS = {
   'GET /api/admin/session': {json: {csrf_token: 'csrf-1', expires_at: '2030-01-01T00:00:00Z'}},
   'GET /api/admin/auth/csrf': {json: {csrf_token: 'csrf-pre'}},
-  'GET /api/admin/config': {json: {telegram: false}},
+  'GET /api/admin/config': {json: {telegram: false, name: 'Demo VPN'}},
   'GET /api/admin/users': {json: {items: [{id: '101', name: 'Анна', username: 'anna', blocked: false, subscription_expires: ''}], total: 1, page: 0}},
   'GET /api/admin/dashboard': {json: {users: 1, active_cached: 1, trial_cached: 0, panel: 'available'}},
   'GET /api/admin/analytics': {json: {today_rub: 0, days_7_rub: 0, days_30_rub: 0, total_rub: 0, payments: 0, payments_today: 0, payments_7: 0, payments_30: 0, payers: 0, users: 1, conversion: 0, popular_months: 0, popular_count: 0, methods: {}}},

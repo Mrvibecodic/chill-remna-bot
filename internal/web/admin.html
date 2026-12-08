@@ -11,7 +11,7 @@
 <body>
 <div id="login" class="login" hidden>
   <div class="login-box">
-    <div class="brand"><span class="logo" aria-hidden="true">C</span><div>Chill Remna<small data-i18n="Административный кабинет">Административный кабинет</small></div></div>
+    <div class="brand" hidden><span class="logo" aria-hidden="true"></span><b class="brand-name"></b></div>
     <form id="login-form" class="card">
       <h1 data-i18n="Вход">Вход</h1>
       <p class="muted" data-i18n="Используйте данные, заданные в боте.">Используйте данные, заданные в боте.</p>
@@ -26,7 +26,7 @@
 </div>
 <div id="app" class="app" hidden>
   <aside id="side" class="side" data-i18n-attr="aria-label=Разделы админки">
-    <div class="brand"><span class="logo" aria-hidden="true">C</span><div>Chill Remna<small data-i18n="Админка">Админка</small></div></div>
+    <div class="brand" hidden><span class="logo" aria-hidden="true"></span><b class="brand-name"></b></div>
     <nav id="nav"></nav>
     <nav class="lang" data-i18n-attr="aria-label=Язык интерфейса"><a href="/admin/?lang=ru" lang="ru" hreflang="ru"{{RU_CURRENT}}>RU</a><a href="/admin/?lang=en" lang="en" hreflang="en"{{EN_CURRENT}}>EN</a></nav>
     <div class="side-foot"><span id="session-info"></span><button id="logout" class="ib" type="button" data-i18n-attr="title=Выйти;aria-label=Выйти"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l-4-4 4-4M6 12h10"/></svg></button></div>

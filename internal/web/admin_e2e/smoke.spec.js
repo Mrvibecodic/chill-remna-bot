@@ -9,6 +9,8 @@ for (const lang of ['ru', 'en']) {
     const api = await start(page, {lang});
     await page.goto('/admin/');
     await expect(page.locator('#section-title')).not.toBeEmpty();
+    // Шапка подписана названием сервиса из настроек.
+    await expect(page.locator('#side .brand-name')).toHaveText('Demo VPN');
     const ids = await page.locator('#nav a').evaluateAll(links => links.map(a => a.getAttribute('href').slice(1)));
     expect(ids.length).toBeGreaterThan(30);
     const russian = [];

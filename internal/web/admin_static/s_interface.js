@@ -130,6 +130,7 @@
   webStyleCard.append(webStyleStatus, h('div', {class: 'actions'}, webStyleSave));
   const loadWebStyle = gatedLoad('loadWebStyle', async () => {
     const d = await request('/api/admin/web-ui');
+    emit('brand', d.name);
     for (const [k, i] of Object.entries(webStyleFields)) {
       if (k === 'clear_logo' || k === 'clear_dark') {
         i.checked = false;

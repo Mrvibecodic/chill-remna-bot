@@ -31,6 +31,25 @@ on('access-requests-count', ({kind, total}) => {
 });
 on('p2p-count', count => setBadge('p2p', count));
 
+// Название сервиса из оформления клиентских страниц: шапка меню, страница
+// входа и заголовок вкладки. Пустое название — без подписи.
+let adminBrand = '';
+function applyBrand(name) {
+  adminBrand = String(name || '').trim();
+  for (const brand of document.querySelectorAll('.brand')) {
+    brand.hidden = !adminBrand;
+    brand.querySelector('.brand-name').textContent = adminBrand;
+    brand.querySelector('.logo').textContent = (Array.from(adminBrand)[0] || '').toUpperCase();
+  }
+  updateDocumentTitle();
+}
+function updateDocumentTitle() {
+  const s = adminSectionByID.get(adminCurrentSection);
+  const tail = adminBrand || t('Административный кабинет');
+  document.title = s && !el('app').hidden ? t(s.title) + ' · ' + tail : tail;
+}
+on('brand', applyBrand);
+
 function closeDrawer() {
   document.body.classList.remove('drawer-open');
   el('burger').setAttribute('aria-expanded', 'false');
@@ -48,7 +67,7 @@ function openSection(id, focus = true) {
   if (more) more.classList.toggle('on', !BOTTOM_NAV.some(([key]) => key === s.id));
   const title = el('section-title');
   title.textContent = t(s.title);
-  document.title = t(s.title) + ' · ' + t('Административный кабинет');
+  updateDocumentTitle();
   if (location.hash !== '#' + s.id) history.replaceState(null, '', '#' + s.id);
   closeDrawer();
   if (!reopen) window.scrollTo({top: 0});
@@ -138,6 +157,7 @@ async function enter() {
   el('login').hidden = true;
   el('app').hidden = false;
   if (!sectionPanes.size) buildNavigation();
+  request('/api/admin/config').then(config => applyBrand(config.name)).catch(() => {});
   const id = location.hash.slice(1);
   openSection(adminSectionByID.has(id) ? id : 'overview', false);
   request('/api/admin/session').then(session => {
@@ -235,7 +255,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     el('login').hidden = false;
     try {
       adminCSRF = (await request('/api/admin/auth/csrf')).csrf_token;
-      await setupTelegram(await request('/api/admin/config'));
+      const config = await request('/api/admin/config');
+      applyBrand(config.name);
+      await setupTelegram(config);
     } catch (_) {
       el('error').textContent = t('Кабинет недоступен.');
     }
