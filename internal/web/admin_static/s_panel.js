@@ -6,12 +6,13 @@
   const panelFields = h('div', {class: 'form'});
   const panelCheck = button(t('Проверить соединение'), null, 'btn sec');
   const panelMessage = statusLine();
+  const panelChangeStatus = statusLine(), subdomainStatus = statusLine();
   const subdomainInput = h('input');
   const subdomainSave = button(t('Сохранить домен подписки'), null, 'btn sec');
   const panelCard = columns([
     group(t('Состояние подключения'), null, panelInfo, panelMessage, h('div', {class: 'actions'}, panelCheck)),
-    group(t('Домен подписки'), null, h('div', {class: 'inline-form'}, field(t('Домен ссылок подписки'), subdomainInput), subdomainSave)),
-  ], [group(t('Изменить подключение'), null, panelFields)]);
+    group(t('Домен подписки'), null, h('div', {class: 'inline-form'}, field(t('Домен ссылок подписки'), subdomainInput), subdomainSave), subdomainStatus),
+  ], [group(t('Изменить подключение'), null, panelFields, panelChangeStatus)]);
   const loadPanel = gatedLoad('loadPanel', async () => {
     const d = await request('/api/admin/panel');
     panelInfo.textContent = t('Адрес: ') + (d.local ? t('локальная панель') : d.url || t('не задан')) + t(' · токен: ') + (d.token_set ? t('задан') : t('нет')) +
@@ -23,7 +24,6 @@
       if (secret) input.autocomplete = 'new-password';
       const save = button(t('Сохранить'), null, 'btn sec');
       const group = h('div', {class: 'sub'}, field(t(label), input));
-      if (fieldKey === 'url') group.classList.add('first');
       const tokenInput = h('input', {type: 'password', autocomplete: 'new-password'});
       if (fieldKey === 'url') group.append(field(t('API-токен новой панели (при смене сервера)'), tokenInput));
       const actions = h('div', {class: 'actions'}, save);
@@ -57,7 +57,7 @@
       }
       save.onclick = async () => {
         if ((fieldKey === 'url' || fieldKey === 'token') && !input.value.trim()) {
-          panelMessage.textContent = t('Введите значение.');
+          panelChangeStatus.textContent = t('Введите значение.');
           return;
         }
         save.disabled = true;
@@ -65,10 +65,10 @@
           if (await send(false)) {
             input.value = tokenInput.value = '';
             await loadPanel();
-            panelMessage.textContent = t('Настройка сохранена.');
+            panelChangeStatus.textContent = t('Настройка сохранена.');
           }
         } catch (e) {
-          panelMessage.textContent = e.message === 'token' ? t('Адрес на другом сервере: укажите API-токен новой панели.')
+          panelChangeStatus.textContent = e.message === 'token' ? t('Адрес на другом сервере: укажите API-токен новой панели.')
             : e.message === 'changed' ? t('Настройки панели изменились. Проверьте значение ещё раз.') : t('Не удалось сохранить настройку.');
         } finally {
           save.disabled = false;
@@ -81,9 +81,9 @@
           try {
             await send(false);
             await loadPanel();
-            panelMessage.textContent = t('Значение очищено.');
+            panelChangeStatus.textContent = t('Значение очищено.');
           } catch (e) {
-            panelMessage.textContent = t('Не удалось очистить настройку.');
+            panelChangeStatus.textContent = t('Не удалось очистить настройку.');
           }
         }, 'btn sec danger-text'));
       }
@@ -106,15 +106,15 @@
     try {
       await request('/api/admin/panel/subdomain', {domain: subdomainInput.value});
     } catch (e) {
-      panelMessage.textContent = t('Не удалось сохранить домен подписки.');
+      subdomainStatus.textContent = t('Не удалось сохранить домен подписки.');
       subdomainSave.disabled = false;
       return;
     }
     try {
       await loadPanel();
-      panelMessage.textContent = t('Домен подписки сохранён.');
+      subdomainStatus.textContent = t('Домен подписки сохранён.');
     } catch (_) {
-      panelMessage.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
+      subdomainStatus.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
     } finally {
       subdomainSave.disabled = false;
     }

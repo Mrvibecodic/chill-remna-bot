@@ -169,6 +169,7 @@
 
   // Загрузка логотипов файлом.
   const logos = group(t('Загрузка логотипов'), t('Изображение до 1 МБ: PNG, JPEG, GIF, WebP или SVG.'));
+  const logoStatus = statusLine();
   for (const [variant, label] of [['light', 'Загрузить обычный логотип'], ['dark', 'Загрузить логотип для тёмной темы']]) {
     const input = h('input', {type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml'});
     const upload = button(t('Загрузить'), null, 'btn sec');
@@ -190,7 +191,7 @@
     upload.onclick = async () => {
       const file = input.files[0];
       if (!file || file.size > 1024 * 1024) {
-        webStyleStatus.textContent = t('Выберите изображение до 1 МБ.');
+        logoStatus.textContent = t('Выберите изображение до 1 МБ.');
         return;
       }
       upload.disabled = true;
@@ -200,15 +201,16 @@
         if (!r.ok) throw Error('upload failed');
         input.value = '';
         await loadWebStyle();
-        webStyleStatus.textContent += t(' Изображение сохранено.');
+        logoStatus.textContent = t('Изображение сохранено.');
       } catch (e) {
-        webStyleStatus.textContent = t('Не удалось загрузить изображение.');
+        logoStatus.textContent = t('Не удалось загрузить изображение.');
       } finally {
         upload.disabled = false;
       }
     };
     logos.append(h('div', {class: 'inline-form'}, field(t(label), input), upload), preview);
   }
+  logos.append(logoStatus);
 
   const botLanguage = h('select', {'aria-label': t('Язык бота')}, option('ru', 'Русский'), option('en', 'English'));
   const botLanguageSave = button(t('Сохранить язык'), null, 'btn');

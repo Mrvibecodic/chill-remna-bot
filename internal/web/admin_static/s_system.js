@@ -227,8 +227,9 @@ const backupMessage = statusLine();
   const backupPassword = h('input', {type: 'password', autocomplete: 'new-password', placeholder: t('Новый пароль (8–128 символов)')});
   const backupPasswordSave = button(t('Изменить пароль'), null, 'btn sec');
   const backupDownload = button(t('Скачать зашифрованную копию'), null, 'btn sec');
+  const backupPasswordStatus = statusLine();
   const backupPasswordCard = group(t('Пароль резервных копий'), t('Старые копии сохраняют прежний пароль.'),
-    h('div', {class: 'inline-form'}, field(t('Новый пароль резервных копий'), backupPassword), backupPasswordSave));
+    h('div', {class: 'inline-form'}, field(t('Новый пароль резервных копий'), backupPassword), backupPasswordSave), backupPasswordStatus);
   backupCard.append(backupState, h('div', {class: 'inline-form'}, field(t('Расписание'), backupInterval), backupSave), backupMessage, h('div', {class: 'actions'}, backupDownload));
   const loadBackup = gatedLoad('loadBackup', async () => {
     const d = await request('/api/admin/backup');
@@ -260,10 +261,10 @@ const backupMessage = statusLine();
     backupPasswordSave.disabled = true;
     try {
       await request('/api/admin/backup', {password: backupPassword.value});
-      backupMessage.textContent = t('Пароль изменён. Старые копии сохраняют прежний пароль.');
+      backupPasswordStatus.textContent = t('Пароль изменён. Старые копии сохраняют прежний пароль.');
       await loadBackup().catch(() => {});
     } catch (e) {
-      backupMessage.textContent = t('Не удалось сохранить пароль. Требуется от 8 до 128 символов.');
+      backupPasswordStatus.textContent = t('Не удалось сохранить пароль. Требуется от 8 до 128 символов.');
     } finally {
       backupPassword.value = '';
       backupPasswordSave.disabled = false;
