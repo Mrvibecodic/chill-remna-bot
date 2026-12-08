@@ -36,4 +36,7 @@ func TestHandleTribute_Response(t *testing.T) {
 	if w := call(trbOnly{err: ErrUnauthorized}); w.Code != http.StatusUnauthorized {
 		t.Fatalf("неверная подпись: %d", w.Code)
 	}
+	if w := call(trbOnly{err: ErrBadWebhookPayload}); w.Code != http.StatusBadRequest {
+		t.Fatalf("неверные данные: %d", w.Code)
+	}
 }

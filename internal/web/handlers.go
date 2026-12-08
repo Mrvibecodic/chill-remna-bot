@@ -43,13 +43,17 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request, name string, ca
 }
 
 // webhookDone переводит исход обработки в ответ отправителю: подпись не
-// прошла — 401, просьба повторить или сбой — 500 (отправитель пришлёт снова).
+// прошла — 401, неверные данные — 400, просьба повторить или сбой — 500.
 // true — ошибки нет.
 func (s *Server) webhookDone(w http.ResponseWriter, name string, handled bool, err error) bool {
 	switch {
 	case errors.Is(err, ErrUnauthorized):
 		s.log.Warn(name+" webhook", "err", err)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return false
+	case errors.Is(err, ErrBadWebhookPayload):
+		s.log.Warn(name+" webhook", "err", err)
+		http.Error(w, "invalid webhook payload", http.StatusBadRequest)
 		return false
 	case errors.Is(err, ErrRetryLater):
 		s.log.Warn(name+" webhook: retry later", "err", err)

@@ -23,6 +23,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"remnabot/internal/model"
 )
 
 // oidcMini — fakeMini плюс то, до чего доходит вход через Telegram.
@@ -183,6 +185,66 @@ func TestCabinetTelegramIDToken(t *testing.T) {
 			}
 			if c.want != http.StatusOK && m.ensured != 0 {
 				t.Fatal("отвергнутый токен не должен заводить пользователя")
+			}
+		})
+	}
+}
+
+func TestAdminTelegramIDTokenRequiresAdministratorAndNonce(t *testing.T) {
+	signer := newTGSigner(t)
+	provider := &adminTestProvider{
+		cfg: model.AdminCabinetConfig{Enabled: true, Telegram: true},
+		id:  1000000001,
+	}
+	srv := newServer(nil, provider)
+	srv.SetMiniApp(&oidcMini{fakeMini: &fakeMini{}, newLogin: true})
+	srv.tgKeys = signer.keys(time.Now)
+	endpoint := srv.wrap(srv.mux())
+
+	const verifier = "fixture-verifier"
+	sum := sha256.Sum256([]byte(verifier))
+	claims := goodClaims()
+	noNonce := signer.token(t, "RS256", "oidc-1", claims)
+	claims["nonce"] = hex.EncodeToString(sum[:])
+	adminToken := signer.token(t, "RS256", "oidc-1", claims)
+	claims["id"] = 1000000002
+	otherAccount := signer.token(t, "RS256", "oidc-1", claims)
+
+	for _, tc := range []struct {
+		name, token, verifier string
+		status                int
+	}{
+		{"other account", otherAccount, verifier, http.StatusUnauthorized},
+		{"missing nonce", noNonce, verifier, http.StatusUnauthorized},
+		{"wrong verifier", adminToken, "another-verifier", http.StatusUnauthorized},
+		{"administrator", adminToken, verifier, http.StatusOK},
+		{"reused token", adminToken, verifier, http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(tgLoginReq{IDToken: tc.token, Verifier: tc.verifier})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest(http.MethodPost, "https://example.test/api/admin/auth/telegram", bytes.NewReader(body))
+			r.Header.Set("Origin", "https://example.test")
+			r.Header.Set("X-Admin-Request", "1")
+			setAdminTestCSRF(srv, r)
+			w := httptest.NewRecorder()
+			endpoint.ServeHTTP(w, r)
+			if w.Code != tc.status {
+				t.Fatalf("HTTP status = %d, want %d", w.Code, tc.status)
+			}
+			if tc.status != http.StatusOK {
+				return
+			}
+			sessionRequest := httptest.NewRequest(http.MethodGet, "https://example.test/api/admin/session", nil)
+			for _, cookie := range w.Result().Cookies() {
+				sessionRequest.AddCookie(cookie)
+			}
+			session := httptest.NewRecorder()
+			endpoint.ServeHTTP(session, sessionRequest)
+			if session.Code != http.StatusOK {
+				t.Fatalf("administrator session status = %d", session.Code)
 			}
 		})
 	}

@@ -5,7 +5,50 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
+
+	"remnabot/internal/model"
 )
+
+func TestWrap_AuthenticatedAdminReadsHaveTheirOwnLimit(t *testing.T) {
+	p := &adminTestProvider{cfg: model.AdminCabinetConfig{Enabled: true}, id: 42}
+	s := newServer(nil, p)
+	s.readLimiter = newRateLimiter(1, time.Minute)
+	s.adminReadLimiter = newRateLimiter(2, time.Minute)
+	s.authLimiter = newRateLimiter(1, time.Minute)
+	login := httptest.NewRecorder()
+	if err := s.newAdminSession(login, p.cfg, p.id, "password"); err != nil {
+		t.Fatal(err)
+	}
+	cookie := login.Result().Cookies()[0]
+	handler := s.wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	for _, req := range []struct {
+		method, path string
+		signedIn     bool
+		status       int
+	}{
+		{http.MethodGet, "/api/miniapp/session", false, http.StatusOK},
+		{http.MethodGet, "/api/admin/users", false, http.StatusTooManyRequests},
+		{http.MethodPost, "/api/admin/plans/base/quick", true, http.StatusTooManyRequests},
+		{http.MethodGet, "/api/admin/session", true, http.StatusOK},
+		{http.MethodHead, "/api/admin/plans", true, http.StatusOK},
+		{http.MethodGet, "/api/admin/plans", true, http.StatusTooManyRequests},
+		{http.MethodGet, "/api/admin/auth/csrf", true, http.StatusOK},
+		{http.MethodGet, "/api/admin/auth/csrf", true, http.StatusTooManyRequests},
+	} {
+		r := httptest.NewRequest(req.method, "https://example.test"+req.path, nil)
+		if req.signedIn {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != req.status {
+			t.Fatalf("%s %s signedIn=%t: got %d, want %d", req.method, req.path, req.signedIn, w.Code, req.status)
+		}
+	}
+}
 
 // Адрес клиента берётся из ПРАВОГО конца цепочки пересылки.
 //

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -17,6 +18,9 @@ import (
 // него 401, а не 500: платёжки (в частности Tribute) сутки повторяют доставку
 // при 5xx, а ретраить заведомо чужой запрос незачем.
 var ErrUnauthorized = errors.New("webhook: unauthorized")
+
+// ErrBadWebhookPayload identifies invalid webhook data and is returned as 400.
+var ErrBadWebhookPayload = errors.New("webhook: invalid payload")
 
 // ErrRetryLater — штатная просьба повторить доставку (операция ещё не видна
 // в API провайдера). Обработчик отвечает 500, как и на сбой, но в лог пишет
@@ -48,16 +52,18 @@ type Handlers interface {
 }
 
 type Server struct {
-	log          *slog.Logger
-	handlers     Handlers
-	srv          *http.Server
-	domain       string
-	cacheDir     string
-	mini         MiniProvider
-	authLimiter  *rateLimiter
-	moneyLimiter *rateLimiter
-	readLimiter  *rateLimiter
-	staticDir    string
+	log              *slog.Logger
+	handlers         Handlers
+	srv              *http.Server
+	domain           string
+	cacheDir         string
+	mini             MiniProvider
+	authLimiter      *rateLimiter
+	moneyLimiter     *rateLimiter
+	readLimiter      *rateLimiter
+	adminReadLimiter *rateLimiter
+	adminLoginFails  *rateLimiter
+	staticDir        string
 	// allowPlainHTTP снимает требование HTTPS целиком. Нужен установкам, чей
 	// прокси не выставляет X-Forwarded-Proto: до этой правки у них всё
 	// работало по открытому HTTP молча, и апдейт не должен их ронять.
@@ -65,6 +71,9 @@ type Server struct {
 	tgKeys         *tgJWKS
 	tgUsed         *tgReplay
 	tgAlgWarn      atomic.Int64
+	adminMu        sync.Mutex
+	adminSessions  map[[32]byte]adminSession
+	adminPreauth   map[[32]byte]adminPreauth
 }
 
 // SetMiniApp wires the Mini App data provider. Routes read it live, so it may
@@ -115,6 +124,204 @@ func (s *Server) mux() *http.ServeMux {
 	mux.HandleFunc("GET /brand/logo", s.handleBrandLogo)
 	mux.HandleFunc("GET /brand/logo-dark", s.handleBrandLogo)
 	mux.HandleFunc("GET /api/cabinet/config", s.handleCabinetConfig)
+	mux.HandleFunc("GET /admin/", s.handleAdminPage)
+	mux.HandleFunc("GET /admin/static/{file}", s.handleAdminStatic)
+	mux.HandleFunc("GET /api/admin/config", s.handleAdminConfig)
+	mux.HandleFunc("POST /api/admin/auth/password", s.handleAdminPassword)
+	mux.HandleFunc("GET /api/admin/auth/csrf", s.handleAdminCSRF)
+	mux.HandleFunc("POST /api/admin/auth/telegram", s.handleAdminTelegram)
+	mux.HandleFunc("GET /api/admin/session", s.handleAdminSession)
+	mux.HandleFunc("GET /api/admin/bot-language", s.handleAdminBotLanguage)
+	mux.HandleFunc("POST /api/admin/bot-language", s.handleAdminBotLanguageSave)
+	mux.HandleFunc("GET /api/admin/users", s.handleAdminUsers)
+	mux.HandleFunc("GET /api/admin/access-requests", s.handleAdminAccessRequests)
+	mux.HandleFunc("POST /api/admin/access-requests/decide", s.handleAdminAccessDecision)
+	mux.HandleFunc("GET /api/admin/panel-user-search", s.handleAdminPanelUserSearch)
+	mux.HandleFunc("GET /api/admin/users/{id}", s.handleAdminUserDetail)
+	mux.HandleFunc("GET /api/admin/users/{id}/unlink", s.handleAdminUnlinkPreview)
+	mux.HandleFunc("POST /api/admin/users/{id}/unlink", s.handleAdminUnlink)
+	mux.HandleFunc("POST /api/admin/users/{id}/link", s.handleAdminLink)
+	mux.HandleFunc("GET /api/admin/users/{id}/payments", s.handleAdminUserPayments)
+	mux.HandleFunc("GET /api/admin/users/{id}/torrent", s.handleAdminUserTorrentReports)
+	mux.HandleFunc("POST /api/admin/users/{id}/access", s.handleAdminUserAccess)
+	mux.HandleFunc("POST /api/admin/users/{id}/traffic-limit", s.handleAdminUserTraffic)
+	mux.HandleFunc("GET /api/admin/users/{id}/traffic-limit", s.handleAdminUserTrafficPreview)
+	mux.HandleFunc("GET /api/admin/users/{id}/plan-access", s.handleAdminUserPlanAccess)
+	mux.HandleFunc("POST /api/admin/users/{id}/plan-access", s.handleAdminUserPlanAccess)
+	mux.HandleFunc("GET /api/admin/users/{id}/device-limit", s.handleAdminUserDeviceLimit)
+	mux.HandleFunc("POST /api/admin/users/{id}/device-limit", s.handleAdminUserDeviceLimit)
+	mux.HandleFunc("GET /api/admin/users/{id}/squads", s.handleAdminUserSquads)
+	mux.HandleFunc("POST /api/admin/users/{id}/squads", s.handleAdminUserSquads)
+	mux.HandleFunc("POST /api/admin/users/{id}/external-squad", s.handleAdminUserExternalSquad)
+	mux.HandleFunc("GET /api/admin/users/{id}/expiry", s.handleAdminUserExpiry)
+	mux.HandleFunc("POST /api/admin/users/{id}/expiry", s.handleAdminUserExpiry)
+	mux.HandleFunc("POST /api/admin/users/{id}/whitelist", s.handleAdminUserWhitelist)
+	mux.HandleFunc("POST /api/admin/users/{id}/p2p", s.handleAdminUserP2P)
+	mux.HandleFunc("POST /api/admin/users/{id}/delete", s.handleAdminUserDelete)
+	mux.HandleFunc("POST /api/admin/users/{id}/cabinet", s.handleAdminUserCabinetApproval)
+	mux.HandleFunc("POST /api/admin/users/{id}/grant/preview", s.handleAdminGrantPreview)
+	mux.HandleFunc("GET /api/admin/users/{id}/grant-options", s.handleAdminGrantOptions)
+	mux.HandleFunc("POST /api/admin/users/{id}/grant/commit", s.handleAdminGrantCommit)
+	mux.HandleFunc("GET /api/admin/promos", s.handleAdminPromos)
+	mux.HandleFunc("POST /api/admin/promos", s.handleAdminPromoCreate)
+	mux.HandleFunc("POST /api/admin/promos/delete", s.handleAdminPromoDelete)
+	mux.HandleFunc("GET /api/admin/menu-buttons", s.handleAdminMenuButtons)
+	mux.HandleFunc("POST /api/admin/menu-buttons", s.handleAdminMenuButtonsSave)
+	mux.HandleFunc("POST /api/admin/promos/disabled", s.handleAdminPromoDisabled)
+	mux.HandleFunc("GET /api/admin/promos/uses", s.handleAdminPromoUses)
+	mux.HandleFunc("GET /api/admin/plans", s.handleAdminPlans)
+	mux.HandleFunc("POST /api/admin/plans", s.handleAdminPlanCreate)
+	mux.HandleFunc("POST /api/admin/plans/{code}/delete", s.handleAdminPlanDelete)
+	mux.HandleFunc("GET /api/admin/plans/{code}/delete-preview", s.handleAdminPlanDeletePreview)
+	mux.HandleFunc("GET /api/admin/payments", s.handleAdminPayments)
+	mux.HandleFunc("GET /api/admin/payment-log", s.handleAdminPaymentLog)
+	mux.HandleFunc("POST /api/admin/payment-log/export", s.handleAdminPaymentLogExport)
+	mux.HandleFunc("GET /api/admin/payment-log/errors", s.handleAdminPaymentErrorSummary)
+	mux.HandleFunc("POST /api/admin/payment-log/errors/export", s.handleAdminPaymentErrorReport)
+	mux.HandleFunc("GET /api/admin/analytics", s.handleAdminAnalytics)
+	mux.HandleFunc("GET /api/admin/analytics/period", s.handleAdminAnalyticsPeriod)
+	mux.HandleFunc("GET /api/admin/dashboard", s.handleAdminDashboard)
+	mux.HandleFunc("GET /api/admin/client-preview", s.handleAdminClientPreview)
+	mux.HandleFunc("GET /api/admin/client-preview/image", s.handleAdminClientPreviewImage)
+	mux.HandleFunc("GET /api/admin/system-status", s.handleAdminSystemStatus)
+	mux.HandleFunc("GET /api/admin/database", s.handleAdminDatabaseStatus)
+	mux.HandleFunc("POST /api/admin/database", s.handleAdminDatabaseSwitch)
+	mux.HandleFunc("POST /api/admin/reconfigure", s.handleAdminReconfigure)
+	mux.HandleFunc("GET /api/admin/panel-log", s.handleAdminPanelLog)
+	mux.HandleFunc("GET /api/admin/updates", s.handleAdminUpdates)
+	mux.HandleFunc("POST /api/admin/updates", s.handleAdminUpdatesSave)
+	mux.HandleFunc("GET /api/admin/updates/check", s.handleAdminUpdateCheck)
+	mux.HandleFunc("POST /api/admin/updates/start", s.handleAdminUpdateStart)
+	mux.HandleFunc("GET /api/admin/miniapp", s.handleAdminMiniApp)
+	mux.HandleFunc("POST /api/admin/miniapp", s.handleAdminMiniAppSave)
+	mux.HandleFunc("GET /api/admin/user-cabinet", s.handleAdminUserCabinet)
+	mux.HandleFunc("POST /api/admin/user-cabinet", s.handleAdminUserCabinetSave)
+	mux.HandleFunc("POST /api/admin/user-cabinet/revoke", s.handleAdminUserCabinetRevoke)
+	mux.HandleFunc("GET /api/admin/backup", s.handleAdminBackup)
+	mux.HandleFunc("POST /api/admin/backup", s.handleAdminBackupEdit)
+	mux.HandleFunc("POST /api/admin/backup/download", s.handleAdminBackupDownload)
+	mux.HandleFunc("POST /api/admin/backup/send", s.handleAdminBackupSend)
+	mux.HandleFunc("POST /api/admin/backup/destination", s.handleAdminBackupDestination)
+	mux.HandleFunc("POST /api/admin/backup/restore/preview", s.handleAdminRestorePreview)
+	mux.HandleFunc("POST /api/admin/backup/restore/apply", s.handleAdminRestoreApply)
+	mux.HandleFunc("POST /api/admin/backup/restore/autopay", s.handleAdminRestoreAutoPay)
+	mux.HandleFunc("GET /api/admin/moynalog", s.handleAdminMoyNalog)
+	mux.HandleFunc("POST /api/admin/moynalog", s.handleAdminMoyNalogSave)
+	mux.HandleFunc("GET /api/admin/web-ui", s.handleAdminWebUI)
+	mux.HandleFunc("POST /api/admin/web-ui", s.handleAdminWebUISave)
+	mux.HandleFunc("POST /api/admin/web-ui/logo/{variant}", s.handleAdminWebUILogo)
+	mux.HandleFunc("GET /api/admin/torrent", s.handleAdminTorrent)
+	mux.HandleFunc("POST /api/admin/torrent", s.handleAdminTorrentSave)
+	mux.HandleFunc("GET /api/admin/torrent/reports", s.handleAdminTorrentReports)
+	mux.HandleFunc("GET /api/admin/torrent/counts", s.handleAdminTorrentCounts)
+	mux.HandleFunc("POST /api/admin/torrent/actions/{action}", s.handleAdminTorrentAction)
+	mux.HandleFunc("POST /api/admin/torrent/text", s.handleAdminTorrentText)
+	mux.HandleFunc("POST /api/admin/torrent/test", s.handleAdminTorrentTest)
+	mux.HandleFunc("GET /api/admin/mail", s.handleAdminMail)
+	mux.HandleFunc("POST /api/admin/mail", s.handleAdminMailSave)
+	mux.HandleFunc("POST /api/admin/mail/test", s.handleAdminMailTest)
+	mux.HandleFunc("GET /api/admin/texts", s.handleAdminTexts)
+	mux.HandleFunc("POST /api/admin/texts", s.handleAdminTextChange)
+	mux.HandleFunc("GET /api/admin/p2p/settings", s.handleAdminP2PSettings)
+	mux.HandleFunc("POST /api/admin/p2p/settings", s.handleAdminP2PSettingsSave)
+	mux.HandleFunc("GET /api/admin/webhook", s.handleAdminWebhook)
+	mux.HandleFunc("GET /api/admin/webhook/guide", s.handleAdminWebhookGuide)
+	mux.HandleFunc("POST /api/admin/webhook", s.handleAdminWebhookSave)
+	mux.HandleFunc("POST /api/admin/webhook/apply", s.handleAdminWebhookApply)
+	mux.HandleFunc("GET /api/admin/panel", s.handleAdminPanel)
+	mux.HandleFunc("GET /api/admin/panel/check", s.handleAdminPanelCheck)
+	mux.HandleFunc("POST /api/admin/panel", s.handleAdminPanelSave)
+	mux.HandleFunc("POST /api/admin/panel/subdomain", s.handleAdminPanelSubdomain)
+	mux.HandleFunc("GET /api/admin/tribute/links", s.handleAdminTributeLinks)
+	mux.HandleFunc("POST /api/admin/tribute/links", s.handleAdminTributeChange)
+	mux.HandleFunc("GET /api/admin/tribute/subscriptions", s.handleAdminTributeSubscriptions)
+	mux.HandleFunc("GET /api/admin/stars", s.handleAdminStars)
+	mux.HandleFunc("POST /api/admin/stars", s.handleAdminStarsSave)
+	mux.HandleFunc("GET /api/admin/stars/refunds", s.handleAdminStarsRefundOffers)
+	mux.HandleFunc("POST /api/admin/stars/refunds", s.handleAdminStarsRefund)
+	mux.HandleFunc("POST /api/admin/rsimport/preview", s.handleAdminRSPreview)
+	mux.HandleFunc("POST /api/admin/rsimport/apply", s.handleAdminRSApply)
+	mux.HandleFunc("GET /api/admin/audit", s.handleAdminAudit)
+	mux.HandleFunc("GET /api/admin/welcome", s.handleAdminWelcome)
+	mux.HandleFunc("POST /api/admin/welcome", s.handleAdminWelcomeSave)
+	mux.HandleFunc("POST /api/admin/welcome/image", s.handleAdminWelcomeImage)
+	mux.HandleFunc("GET /api/admin/banners", s.handleAdminBanners)
+	mux.HandleFunc("GET /api/admin/emojis", s.handleAdminEmojis)
+	mux.HandleFunc("POST /api/admin/emojis", s.handleAdminEmojis)
+	mux.HandleFunc("GET /api/admin/banners/{key}/image", s.handleAdminBannerImage)
+	mux.HandleFunc("POST /api/admin/banners/{key}/image", s.handleAdminBannerUpload)
+	mux.HandleFunc("POST /api/admin/banners/{key}/reset", s.handleAdminBannerReset)
+	mux.HandleFunc("POST /api/admin/panel-log/clear", s.handleAdminPanelLogClear)
+	mux.HandleFunc("POST /api/admin/plans/{code}/move", s.handleAdminPlanMove)
+	mux.HandleFunc("GET /api/admin/plans/{code}/access", s.handleAdminPlanAccess)
+	mux.HandleFunc("POST /api/admin/plans/{code}/access", s.handleAdminPlanAccessSave)
+	mux.HandleFunc("POST /api/admin/plans/{code}/access/link", s.handleAdminPlanLinkRegen)
+	mux.HandleFunc("POST /api/admin/plans/{code}/squads", s.handleAdminPlanSquadsSave)
+	mux.HandleFunc("POST /api/admin/plans/{code}/addsub", s.handleAdminPlanAddSubSave)
+	mux.HandleFunc("POST /api/admin/plans/{code}/traffic", s.handleAdminTrafficEdit)
+	mux.HandleFunc("GET /api/admin/plans/{code}/export", s.handleAdminPlanExport)
+	mux.HandleFunc("POST /api/admin/plans/import/preview", s.handleAdminPlanImportPreview)
+	mux.HandleFunc("POST /api/admin/plans/import/commit", s.handleAdminPlanImportCommit)
+	mux.HandleFunc("GET /api/admin/addsub", s.handleAdminAddSub)
+	mux.HandleFunc("POST /api/admin/addsub", s.handleAdminAddSubSave)
+	mux.HandleFunc("GET /api/admin/addsub/sync", s.handleAdminAddSubSync)
+	mux.HandleFunc("POST /api/admin/addsub/sync", s.handleAdminAddSubSyncStart)
+	mux.HandleFunc("GET /api/admin/wallet", s.handleAdminWallet)
+	mux.HandleFunc("POST /api/admin/wallet", s.handleAdminWalletSave)
+	mux.HandleFunc("GET /api/admin/payments/{id}", s.handleAdminPayment)
+	mux.HandleFunc("POST /api/admin/payments/{id}/resend-subscription", s.handleAdminResendSubscription)
+	mux.HandleFunc("POST /api/admin/payments/{id}/resend-receipt", s.handleAdminResendReceipt)
+	mux.HandleFunc("GET /api/admin/pay-access", s.handleAdminPayAccess)
+	mux.HandleFunc("POST /api/admin/pay-access", s.handleAdminPayAccessSave)
+	mux.HandleFunc("GET /api/admin/legal", s.handleAdminLegal)
+	mux.HandleFunc("POST /api/admin/legal", s.handleAdminLegalSave)
+	mux.HandleFunc("POST /api/admin/legal/reset-consent", s.handleAdminLegalReset)
+	mux.HandleFunc("GET /api/admin/trial", s.handleAdminTrial)
+	mux.HandleFunc("POST /api/admin/trial", s.handleAdminTrialSave)
+	mux.HandleFunc("POST /api/admin/trial/quick", s.handleAdminTrialQuick)
+	mux.HandleFunc("GET /api/admin/trial/squads", s.handleAdminTrialSquads)
+	mux.HandleFunc("POST /api/admin/trial/squads", s.handleAdminTrialSquadsSave)
+	mux.HandleFunc("GET /api/admin/p2p", s.handleAdminP2PList)
+	mux.HandleFunc("GET /api/admin/p2p/{id}/receipt", s.handleAdminP2PReceipt)
+	mux.HandleFunc("POST /api/admin/p2p/{id}/approve", s.handleAdminP2PApprove)
+	mux.HandleFunc("POST /api/admin/p2p/{id}/reject", s.handleAdminP2PReject)
+	mux.HandleFunc("POST /api/admin/p2p/{id}/amount", s.handleAdminP2PAmount)
+	mux.HandleFunc("POST /api/admin/plans/{code}/enabled", s.handleAdminPlanEnabled)
+	mux.HandleFunc("POST /api/admin/plans/{code}/text", s.handleAdminPlanText)
+	mux.HandleFunc("POST /api/admin/plans/{code}/pricing", s.handleAdminPlanPricing)
+	mux.HandleFunc("POST /api/admin/plans/base/quick", s.handleAdminBasePlanQuick)
+	mux.HandleFunc("GET /api/admin/broadcast", s.handleAdminBroadcastStatus)
+	mux.HandleFunc("POST /api/admin/broadcast/preview", s.handleAdminBroadcastPreview)
+	mux.HandleFunc("POST /api/admin/broadcast/start", s.handleAdminBroadcastStart)
+	mux.HandleFunc("POST /api/admin/broadcast/stop", s.handleAdminBroadcastStop)
+	mux.HandleFunc("GET /api/admin/referral", s.handleAdminReferral)
+	mux.HandleFunc("POST /api/admin/referral", s.handleAdminReferralSave)
+	mux.HandleFunc("GET /api/admin/reminders", s.handleAdminReminders)
+	mux.HandleFunc("POST /api/admin/reminders", s.handleAdminRemindersSave)
+	mux.HandleFunc("GET /api/admin/devices", s.handleAdminDevices)
+	mux.HandleFunc("POST /api/admin/devices", s.handleAdminDevicesSave)
+	mux.HandleFunc("GET /api/admin/contacts", s.handleAdminContacts)
+	mux.HandleFunc("POST /api/admin/contacts", s.handleAdminContactsSave)
+	mux.HandleFunc("GET /api/admin/gateways/{kind}", s.handleAdminGateway)
+	mux.HandleFunc("POST /api/admin/gateways/{kind}", s.handleAdminGatewaySave)
+	mux.HandleFunc("POST /api/admin/gateways/heleket/probe", s.handleAdminHeleketProbe)
+	mux.HandleFunc("GET /api/admin/yoomoney", s.handleAdminYooMoney)
+	mux.HandleFunc("POST /api/admin/yoomoney", s.handleAdminYooMoneySave)
+	mux.HandleFunc("POST /api/admin/yoomoney/auth-url", s.handleAdminYooMoneyAuthURL)
+	mux.HandleFunc("POST /api/admin/yoomoney/verify", s.handleAdminYooMoneyVerify)
+	mux.HandleFunc("GET /api/admin/access-mode", s.handleAdminAccessMode)
+	mux.HandleFunc("POST /api/admin/access-mode", s.handleAdminAccessModeSave)
+	mux.HandleFunc("POST /api/admin/access-mode/ref", s.handleAdminRefAccessSave)
+	mux.HandleFunc("GET /api/admin/whitelist", s.handleAdminWhitelist)
+	mux.HandleFunc("POST /api/admin/whitelist/add", s.handleAdminWhitelistAdd)
+	mux.HandleFunc("POST /api/admin/whitelist/clear", s.handleAdminWhitelistClear)
+	mux.HandleFunc("POST /api/admin/whitelist/{id}/remove", s.handleAdminWhitelistRemove)
+	mux.HandleFunc("GET /api/admin/invites", s.handleAdminInvites)
+	mux.HandleFunc("POST /api/admin/invites", s.handleAdminInviteCreate)
+	mux.HandleFunc("POST /api/admin/invites/{code}/revoke", s.handleAdminInviteRevoke)
+	mux.HandleFunc("POST /api/admin/invites/{code}/delete", s.handleAdminInviteDelete)
+	mux.HandleFunc("GET /api/admin/invites/{code}/uses", s.handleAdminInviteUses)
+	mux.HandleFunc("POST /api/admin/logout", s.handleAdminLogout)
 	mux.HandleFunc("POST /api/cabinet/auth/telegram", s.handleCabinetTelegramAuth)
 	mux.HandleFunc("POST /api/cabinet/auth/register", s.handleCabinetRegister)
 	mux.HandleFunc("POST /api/cabinet/auth/login", s.handleCabinetLogin)
@@ -156,14 +363,16 @@ const shutdownGrace = 3 * time.Second
 // X-Forwarded-Proto).
 func newServer(log *slog.Logger, h Handlers) *Server {
 	s := &Server{
-		log:            log,
-		handlers:       h,
-		authLimiter:    newRateLimiter(authLimitHits, authLimitWindow),
-		moneyLimiter:   newRateLimiter(moneyLimitHits, moneyLimitWindow),
-		readLimiter:    newRateLimiter(readLimitHits, readLimitWindow),
-		allowPlainHTTP: os.Getenv("ALLOW_PLAIN_HTTP") == "1",
-		tgKeys:         newTGJWKS(),
-		tgUsed:         &tgReplay{},
+		log:              log,
+		handlers:         h,
+		authLimiter:      newRateLimiter(authLimitHits, authLimitWindow),
+		moneyLimiter:     newRateLimiter(moneyLimitHits, moneyLimitWindow),
+		readLimiter:      newRateLimiter(readLimitHits, readLimitWindow),
+		adminReadLimiter: newRateLimiter(adminReadLimitHits, readLimitWindow),
+		adminLoginFails:  newRateLimiter(adminLoginFailHits, adminLoginFailWindow),
+		allowPlainHTTP:   os.Getenv("ALLOW_PLAIN_HTTP") == "1",
+		tgKeys:           newTGJWKS(),
+		tgUsed:           &tgReplay{},
 	}
 	s.tgKeys.onErr = func(err error) {
 		if s.log != nil {
