@@ -3,16 +3,16 @@
 
 {
   // Отображение устройств.
-  const devicesCard = card('');
   const devicesFields = {};
+  const devicesList = switches();
   for (const [key, label] of [['list', 'Показывать устройства'], ['platform', 'Платформа'], ['model', 'Модель'], ['ua', 'Приложение'], ['hwid', 'Отпечаток HWID'], ['dates', 'Даты']]) {
     const box = checkbox(t(label));
-    devicesCard.append(box.wrap);
+    devicesList.append(box.wrap);
     devicesFields[key] = box.input;
   }
   const devicesSave = button(t('Сохранить'), null, 'btn');
   const devicesStatus = statusLine();
-  devicesCard.append(h('div', {class: 'actions'}, devicesSave), devicesStatus);
+  const devicesCard = card('', devicesList, devicesStatus, h('div', {class: 'actions'}, devicesSave));
   const loadDevices = gatedLoad('loadDevices', async () => {
     const d = await request('/api/admin/devices');
     for (const k of Object.keys(devicesFields)) devicesFields[k].checked = !!d[k];
@@ -25,7 +25,7 @@
     await saveThenReload(() => request('/api/admin/devices', payload), loadDevices, t('Не удалось сохранить настройки устройств.'));
     devicesSave.disabled = false;
   };
-  section({id: 'devices', group: 'appearance', title: 'Устройства', icon: 'phone', cards: [devicesCard],
+  section({id: 'devices', narrow: true, group: 'appearance', title: 'Устройства', icon: 'phone', cards: [devicesCard],
     load: () => loadDevices().catch(() => { devicesStatus.textContent = t('Не удалось загрузить настройки.'); })});
 }
 
@@ -34,7 +34,7 @@
   const contactGroup = h('input'), contactSupport = h('input');
   const contactsSave = button(t('Сохранить'), null, 'btn');
   const contactsStatus = statusLine();
-  const contactsCard = card('', field(t('Группа'), contactGroup), field(t('Поддержка'), contactSupport), h('div', {class: 'actions'}, contactsSave), contactsStatus);
+  const contactsCard = card('', fields(field(t('Группа'), contactGroup), field(t('Поддержка'), contactSupport)), contactsStatus, h('div', {class: 'actions'}, contactsSave));
   const loadContacts = gatedLoad('loadContacts', async () => {
     const d = await request('/api/admin/contacts');
     contactGroup.value = d.group;
@@ -47,7 +47,7 @@
       t('Не удалось сохранить контакты: проверьте адреса.'));
     contactsSave.disabled = false;
   };
-  section({id: 'contacts', group: 'appearance', title: 'Контакты', icon: 'mail', cards: [contactsCard],
+  section({id: 'contacts', narrow: true, group: 'appearance', title: 'Контакты', icon: 'mail', cards: [contactsCard],
     load: () => loadContacts().catch(() => { contactsStatus.textContent = t('Не удалось загрузить контакты.'); })});
 }
 
@@ -55,21 +55,23 @@
   // Правовые документы.
   const legalCard = card('');
   const legalFields = {};
+  const legalDocs = h('div', {class: 'subs'});
   for (const [key, title] of [['terms', 'Соглашение'], ['privacy', 'Политика конфиденциальности']]) {
-    const area = h('textarea', {rows: 5});
+    const area = h('textarea', {rows: 8});
     const url = h('input', {type: 'url'});
-    legalCard.append(text('h3', t(title)), field(t('Текст'), area), field(t('Ссылка'), url));
+    legalDocs.append(h('div', {}, text('h3', t(title)), field(t('Текст'), area), field(t('Ссылка'), url)));
     legalFields[key] = {area, url};
   }
+  const legalSwitches = switches();
   for (const [key, label] of [['in_menu', 'Показывать в меню'], ['gate_buy', 'Согласие перед покупкой'], ['gate_start', 'Согласие при входе'], ['on_pay', 'Ссылки при оплате']]) {
     const c = checkbox(t(label));
-    legalCard.append(c.wrap);
+    legalSwitches.append(c.wrap);
     legalFields[key] = c.input;
   }
   const legalSave = button(t('Сохранить документы'), null, 'btn');
   const legalReset = button(t('Сбросить согласия всех пользователей'), null, 'btn sec danger-text');
   const legalStatus = statusLine();
-  legalCard.append(h('div', {class: 'actions'}, legalSave, legalReset), legalStatus);
+  legalCard.append(legalDocs, h('div', {class: 'sub'}, text('h3', t('Где показывать')), legalSwitches), legalStatus, h('div', {class: 'actions'}, legalSave, h('div', {class: 'sp'}), legalReset));
   const loadLegal = gatedLoad('loadLegal', async () => {
     const d = await request('/api/admin/legal');
     for (const k of ['terms', 'privacy']) {
@@ -106,28 +108,28 @@
 {
   // Оформление клиентских страниц и язык бота.
   const webStyleFields = {};
-  const webStyleCard = card(t('Оформление клиентских страниц'));
-  const grid = h('div', {class: 'grid2'});
+  const webStyleCard = group(t('Оформление клиентских страниц'), null);
+  const styleGrid = fields(), logoGrid = fields();
   for (const [key, label, choices] of [['design', 'Дизайн', [['classic', 'Классический'], ['minimal', 'Минималистичный']]], ['theme', 'Тема', [['auto', 'Автоматическая'], ['light', 'Светлая'], ['dark', 'Тёмная']]]]) {
     const i = h('select');
     for (const [value, name] of choices) i.append(option(value, t(name)));
-    grid.append(field(t(label), i));
+    styleGrid.append(field(t(label), i));
     webStyleFields[key] = i;
   }
   for (const [key, label] of [['name', 'Название сервиса'], ['accent', 'Цвет кнопок (#rrggbb)'], ['logo_url', 'Ссылка на логотип'], ['logo_dark_url', 'Ссылка на логотип для тёмной темы']]) {
     const i = h('input');
-    grid.append(field(t(label), i));
+    (key.startsWith('logo') ? logoGrid : styleGrid).append(field(t(label), i));
     webStyleFields[key] = i;
   }
-  webStyleCard.append(grid);
+  const styleSwitches = switches(), logoSwitches = switches();
   for (const [key, label] of [['hide_best', 'Скрыть отметку «Выгодно»'], ['clear_logo', 'Удалить обычный логотип'], ['clear_dark', 'Удалить тёмный логотип']]) {
     const c = checkbox(t(label));
-    webStyleCard.append(c.wrap);
+    (key === 'hide_best' ? styleSwitches : logoSwitches).append(c.wrap);
     webStyleFields[key] = c.input;
   }
   const webStyleStatus = statusLine();
   const webStyleSave = button(t('Сохранить'), null, 'btn');
-  webStyleCard.append(webStyleStatus, h('div', {class: 'actions'}, webStyleSave));
+  webStyleCard.append(styleGrid, styleSwitches, h('div', {class: 'sub'}, text('h3', t('Логотипы')), logoGrid, logoSwitches), webStyleStatus, h('div', {class: 'actions'}, webStyleSave));
   const loadWebStyle = gatedLoad('loadWebStyle', async () => {
     const d = await request('/api/admin/web-ui');
     emit('brand', d.name);
@@ -166,7 +168,7 @@
   };
 
   // Загрузка логотипов файлом.
-  const logos = h('div', {class: 'sub'}, text('h3', t('Логотипы')));
+  const logos = group(t('Загрузка логотипов'), t('Изображение до 1 МБ: PNG, JPEG, GIF, WebP или SVG.'));
   for (const [variant, label] of [['light', 'Загрузить обычный логотип'], ['dark', 'Загрузить логотип для тёмной темы']]) {
     const input = h('input', {type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml'});
     const upload = button(t('Загрузить'), null, 'btn sec');
@@ -205,14 +207,13 @@
         upload.disabled = false;
       }
     };
-    logos.append(field(t(label), input), preview, h('div', {class: 'actions'}, upload));
+    logos.append(h('div', {class: 'inline-form'}, field(t(label), input), upload), preview);
   }
-  webStyleCard.append(logos);
 
   const botLanguage = h('select', {'aria-label': t('Язык бота')}, option('ru', 'Русский'), option('en', 'English'));
   const botLanguageSave = button(t('Сохранить язык'), null, 'btn');
   const botLanguageStatus = statusLine();
-  const botLanguageCard = card(t('Язык бота'), muted(t('Настройка меняет язык сообщений бота и клиентских экранов.')), h('div', {class: 'inline-form'}, botLanguage, botLanguageSave), botLanguageStatus);
+  const botLanguageCard = group(t('Язык бота'), t('Настройка меняет язык сообщений бота и клиентских экранов.'), h('div', {class: 'inline-form'}, botLanguage, botLanguageSave), botLanguageStatus);
   const loadBotLanguage = gatedLoad('loadBotLanguage', async () => {
     const d = await request('/api/admin/bot-language');
     botLanguage.value = d.language;
@@ -231,7 +232,7 @@
       botLanguageSave.disabled = false;
     }
   };
-  section({id: 'web-style', group: 'appearance', title: 'Оформление', icon: 'palette', cards: [webStyleCard, botLanguageCard], loads: [
+  section({id: 'web-style', group: 'appearance', title: 'Оформление', icon: 'palette', cards: [columns([webStyleCard], [botLanguageCard, logos])], loads: [
     () => loadWebStyle().catch(() => { webStyleStatus.textContent = t('Не удалось загрузить оформление.'); }),
     () => loadBotLanguage().catch(() => { botLanguageStatus.textContent = t('Не удалось загрузить язык бота.'); }),
   ]});

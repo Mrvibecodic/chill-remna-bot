@@ -2,27 +2,33 @@
 // Способы оплаты: ЮKassa, Crypto Bot, Platega, Heleket, Tribute.
 // Секрет не показывается: пустое поле — не менять, флажок — удалить.
 
-const gatewaysCard = card('');
+// Каждый способ — сворачиваемая карточка; карточки идут в две колонки
+// по очереди, чтобы раскрытая не растягивала соседнюю.
+const gatewayColumns = [h('div', {class: 'col'}), h('div', {class: 'col'})];
 const gatewaysStatus = statusLine();
+const gatewaysCard = h('div', {}, gatewaysStatus, h('div', {class: 'cols interleave'}, ...gatewayColumns));
+let gatewayCount = 0;
 
 function gatewayForm(title) {
-  const body = h('div', {class: 'form'});
-  const group = h('details', {class: 'group'}, h('summary', {}, h('b', {text: title}), h('span', {class: 'pill mut gw-state', text: '…'})), body);
-  gatewaysCard.append(group);
-  const fields = {};
+  const switchList = switches(), grid = fields();
+  const body = h('div', {class: 'form'}, switchList, grid);
+  const group = h('details', {class: 'card fold'}, h('summary', {}, h('span', {text: title}), h('span', {class: 'pill mut gw-state', text: '…'})), body);
+  group.style.order = String(gatewayCount);
+  gatewayColumns[gatewayCount++ % 2].append(group);
+  const formFields = {};
   const add = (label, key, type) => {
     if (type === 'checkbox') {
       const box = checkbox(label);
-      body.append(box.wrap);
-      fields[key] = box.input;
+      switchList.append(box.wrap);
+      formFields[key] = box.input;
       return;
     }
     const input = h('input', {type: type || 'text'});
     if (type === 'number') input.inputMode = 'numeric';
-    body.append(field(label, input));
-    fields[key] = input;
+    grid.append(field(label, input));
+    formFields[key] = input;
   };
-  return {group, body, fields, add, pill: group.querySelector('.gw-state')};
+  return {group, body, grid, fields: formFields, add, pill: group.querySelector('.gw-state')};
 }
 function gatewaySecret(form) {
   form.add(t('Новый секрет (пусто — не менять)'), 'secret', 'password');
@@ -100,7 +106,7 @@ for (const [kind, title] of [['platega', 'Platega'], ['heleket', 'Heleket'], ['t
   add(kind === 'tribute' ? t('Ссылка оплаты') : t('Адрес возврата'), 'return_url');
   if (kind === 'platega') {
     f.method = h('select', {}, option('2', t('СБП')), option('11', t('Карты')));
-    form.body.append(field(t('Метод оплаты'), f.method));
+    form.grid.append(field(t('Метод оплаты'), f.method));
   }
   if (kind === 'heleket') {
     add(t('Валюта получения'), 'asset');
@@ -164,7 +170,6 @@ const loadMoreGateway = gatedLoad(kind => 'gateway:' + kind, async kind => {
     f.lifetime.value = d.lifetime;
   }
 });
-gatewaysCard.append(gatewaysStatus);
 
 section({id: 'gateways', group: 'sales', title: 'Способы оплаты', icon: 'card', cards: [gatewaysCard], load: async () => {
   const failed = (await Promise.allSettled([loadGateway('yookassa'), loadGateway('cryptobot')])).some(r => r.status === 'rejected');
@@ -185,15 +190,14 @@ section({id: 'gateways', group: 'sales', title: 'Способы оплаты', i
     ymFields[key].autocomplete = 'new-password';
   }
   const ymType = h('select', {}, option('AC', t('Банковская карта')), option('PC', t('Кошелёк ЮMoney')));
-  ym.body.append(field(t('Способ оплаты'), ymType));
+  ym.grid.append(field(t('Способ оплаты'), ymType));
   const ymState = muted('');
   const ymSave = button(t('Сохранить'), null, 'btn');
   const ymAuth = button(t('Получить ссылку авторизации'), null, 'btn sec');
   const ymVerify = button(t('Проверить токен'), null, 'btn sec');
   const ymAuthResult = h('div');
   ym.body.append(ymState, h('div', {class: 'actions'}, ymSave, ymAuth, ymVerify), ymAuthResult);
-  gatewaysCard.append(gatewaysStatus);
-  let ymOriginal = {};
+    let ymOriginal = {};
   const loadYooMoney = gatedLoad('loadYooMoney', async () => {
     const d = await request('/api/admin/yoomoney');
     ymOriginal = d;
@@ -241,14 +245,15 @@ section({id: 'gateways', group: 'sales', title: 'Способы оплаты', i
 
 {
   // Доступность способов оплаты по местам.
-  const payAccessList = h('div', {class: 'list'});
+  const payAccessList = h('div', {class: 'subs'});
   const payAccessCard = card('', muted(t('Настройка действует на новые счета. Stars доступны только в Telegram.')), payAccessList);
   async function loadPayAccess() {
     const parts = [];
     for (const [place, label] of [['tg', 'Telegram и мини-приложение'], ['web', 'Сайт']]) {
-      parts.push(text('h3', t(label)));
+      const list = h('div', {class: 'list'});
+      parts.push(h('div', {}, text('h3', t(label)), list));
       const data = await request('/api/admin/pay-access?place=' + place);
-      if (!data.items.length) parts.push(muted(t('Нет включённых способов оплаты.')));
+      if (!data.items.length) list.append(muted(t('Нет включённых способов оплаты.')));
       for (const item of data.items) {
         const toggle = button(item.enabled ? t('Выключить') : t('Включить'), null, 'btn sec sm');
         toggle.onclick = async () => {
@@ -261,7 +266,7 @@ section({id: 'gateways', group: 'sales', title: 'Способы оплаты', i
             toggle.disabled = false;
           }
         };
-        parts.push(h('div', {class: 'row'}, h('div', {class: 'row-main'}, h('b', {text: item.method}),
+        list.append(h('div', {class: 'row'}, h('div', {class: 'row-main'}, h('b', {text: item.method}),
           h('span', {class: item.enabled ? 'pill good' : 'pill mut', text: item.enabled ? t('доступен') : t('скрыт')})), toggle));
       }
     }
@@ -274,18 +279,18 @@ section({id: 'gateways', group: 'sales', title: 'Способы оплаты', i
 {
   // Подписки Tribute и тарифы.
   const tributeLinksList = h('div', {class: 'list'});
-  const tributePlan = h('select', {'aria-label': t('Тариф')});
-  const tributeSub = h('input', {placeholder: t('ID подписки Tribute'), 'aria-label': t('ID подписки Tribute')});
-  const tributeURL = h('input', {placeholder: t('Ссылка оплаты тарифа'), 'aria-label': t('Ссылка оплаты Tribute')});
+  const tributePlan = h('select');
+  const tributeSub = h('input', {inputMode: 'numeric'});
+  const tributeURL = h('input', {placeholder: t('Ссылка оплаты тарифа')});
   const tributeBind = button(t('Привязать подписку'), null, 'btn');
   const tributeSetURL = button(t('Сохранить ссылку'), null, 'btn sec');
   const tributeSubsRefresh = button(t('Получить подписки Tribute'), null, 'btn sec');
-  const tributeSubsSelect = h('select', {'aria-label': t('Выберите подписку')});
+  const tributeSubsSelect = h('select');
   const tributeInfo = statusLine();
-  const tributeCard = card(t('Подписки Tribute и тарифы'),
-    muted(t('После отвязки прежние подписки продолжают выдавать тариф. Удаляйте привязку только если это больше не нужно.')),
-    tributeLinksList, field(t('Тариф'), tributePlan), h('div', {class: 'inline-form'}, tributeSubsRefresh, tributeSubsSelect),
-    h('div', {class: 'inline-form'}, tributeSub, tributeBind), h('div', {class: 'inline-form'}, tributeURL, tributeSetURL), tributeInfo);
+  const tributeCard = group(t('Подписки Tribute и тарифы'),
+    t('После отвязки прежние подписки продолжают выдавать тариф. Удаляйте привязку только если это больше не нужно.'),
+    tributeLinksList, h('div', {class: 'sub'}, field(t('Тариф'), tributePlan), h('div', {class: 'inline-form'}, field(t('Выберите подписку'), tributeSubsSelect), tributeSubsRefresh),
+      h('div', {class: 'inline-form'}, field(t('ID подписки Tribute'), tributeSub), tributeBind), h('div', {class: 'inline-form'}, field(t('Ссылка оплаты Tribute'), tributeURL), tributeSetURL)), tributeInfo);
   async function tributeAction(action, plan, value) {
     await request('/api/admin/tribute/links', {action, plan, value, confirm: true});
     await loadTributeLinks();
@@ -373,7 +378,7 @@ section({id: 'gateways', group: 'sales', title: 'Способы оплаты', i
   const starsEnabled = checkbox(t('Включить Telegram Stars'));
   const starsSave = button(t('Сохранить'), null, 'btn');
   const starsStatus = statusLine();
-  const starsCard = card(t('Telegram Stars'), starsEnabled.wrap, muted(t('Цены Stars задаются в настройках сроков тарифа.')), h('div', {class: 'actions'}, starsSave), starsStatus);
+  const starsCard = group(t('Telegram Stars'), t('Цены Stars задаются в настройках сроков тарифа.'), starsEnabled.wrap, starsStatus, h('div', {class: 'actions'}, starsSave));
   const loadStars = gatedLoad('loadStars', async () => {
     const d = await request('/api/admin/stars');
     starsEnabled.input.checked = d.enabled;
@@ -402,7 +407,7 @@ section({id: 'gateways', group: 'sales', title: 'Способы оплаты', i
   const starsRefundList = h('div', {class: 'list'});
   const starsRefundStatus = statusLine();
   const starsRefundPanel = h('details', {class: 'group'}, text('summary', t('Возвраты Stars')), h('div', {class: 'actions'}, refreshStarsRefunds), starsRefundStatus, starsRefundList);
-  starsCard.append(starsRefundPanel);
+  starsCard.insertBefore(starsRefundPanel, starsStatus);
   async function loadStarsRefunds() {
     refreshStarsRefunds.disabled = true;
     starsRefundList.replaceChildren();
@@ -441,6 +446,6 @@ section({id: 'gateways', group: 'sales', title: 'Способы оплаты', i
   }
   refreshStarsRefunds.onclick = loadStarsRefunds;
   starsRefundPanel.ontoggle = () => { if (starsRefundPanel.open) loadStarsRefunds(); };
-  extendSection('gateways', starsCard, () => loadStars().catch(() => { starsStatus.textContent = t('Не удалось загрузить настройку.'); }));
-  extendSection('gateways', tributeCard, () => loadTributeLinks().catch(() => { tributeInfo.textContent = t('Не удалось загрузить привязки.'); }));
+  extendSection('gateways', columns([starsCard], [tributeCard]), () => loadStars().catch(() => { starsStatus.textContent = t('Не удалось загрузить настройку.'); }));
+  extendSection('gateways', null, () => loadTributeLinks().catch(() => { tributeInfo.textContent = t('Не удалось загрузить привязки.'); }));
 }

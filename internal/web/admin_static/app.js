@@ -125,7 +125,7 @@ function buildNavigation() {
   bottom.append(more);
   const content = el('content');
   for (const s of adminSections) {
-    const pane = h('section', {class: 'pane', 'aria-label': t(s.title), hidden: true, dataset: {section: s.id}}, ...s.cards);
+    const pane = h('section', {class: s.narrow ? 'pane narrow' : 'pane', 'aria-label': t(s.title), hidden: true, dataset: {section: s.id}}, ...s.cards);
     sectionPanes.set(s.id, pane);
     content.append(pane);
   }

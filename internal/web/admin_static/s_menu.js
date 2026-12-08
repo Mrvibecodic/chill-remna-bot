@@ -5,8 +5,10 @@
   const menuButtonsTop = checkbox(t('Блок своих кнопок над стандартными'));
   menuButtonsTop.input.disabled = true;
   const menuButtonsList = h('div', {class: 'list'});
-  const menuButtonsAdd = h('form', {class: 'sub', hidden: true});
-  const menuButtonsCard = card('', muted(t('Ссылки на канал, инструкцию, сайт или чужой мини-апп в главном меню пользователя.')), menuButtonsTop.wrap, menuButtonsList, menuButtonsAdd);
+  const menuButtonsAdd = h('form', {class: 'card', hidden: true});
+  const menuButtonsCard = h('div', {class: 'cols with-aside'},
+    h('div', {class: 'col'}, group(t('Расположение'), null, menuButtonsTop.wrap), menuButtonsAdd),
+    h('div', {class: 'col'}, card('', muted(t('Ссылки на канал, инструкцию, сайт или чужой мини-апп в главном меню пользователя.')), menuButtonsList)));
   const menuKinds = [['url', 'Ссылка'], ['webapp', 'Мини-апп (только https)']];
   const menuAudiences = [['', 'Всем'], ['sub', 'Только с подпиской'], ['nosub', 'Только без подписки']];
   const menuStyles = [['', 'Цвет Telegram'], ['primary', 'Синий'], ['success', 'Зелёный'], ['danger', 'Красный']];
@@ -116,10 +118,10 @@
   };
   {
     const kind = menuSelect(menuKinds, 'url');
-    const label = h('input', {maxLength: 256, placeholder: t('Подпись'), 'aria-label': t('Подпись')});
-    const url = h('input', {maxLength: 2048, placeholder: t('https://… , @канал или t.me/…'), 'aria-label': t('Адрес')});
+    const label = h('input', {maxLength: 256});
+    const url = h('input', {maxLength: 2048, placeholder: t('https://… , @канал или t.me/…')});
     const add = h('button', {class: 'btn', type: 'submit', text: t('Добавить кнопку')});
-    menuButtonsAdd.append(text('h3', t('Новая кнопка')), h('div', {class: 'grid2'}, field(t('Вид'), kind), field(t('Подпись'), label)), field(t('Адрес'), url), h('div', {class: 'actions'}, add));
+    menuButtonsAdd.append(h('div', {class: 'card-head'}, text('h2', t('Новая кнопка'))), h('div', {class: 'grid2'}, field(t('Вид'), kind), field(t('Подпись'), label)), field(t('Адрес'), url), h('div', {class: 'actions'}, add));
     menuButtonsAdd.onsubmit = async event => {
       event.preventDefault();
       add.disabled = true;

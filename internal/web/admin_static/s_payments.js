@@ -331,7 +331,7 @@ userCardPart('payments', 0, (id, area) => {
   const taxPass = h('input', {type: 'password', autocomplete: 'new-password', placeholder: t('Оставьте пустым, чтобы сохранить пароль')});
   const taxInfo = statusLine();
   const taxSave = button(t('Сохранить'), null, 'btn');
-  const taxCard = card('', taxEnabled.wrap, field(t('Логин'), taxLogin), field(t('Название услуги'), taxName), field(t('Новый пароль'), taxPass), taxInfo, h('div', {class: 'actions'}, taxSave));
+  const taxCard = card('', taxEnabled.wrap, fields(field(t('Логин'), taxLogin), field(t('Новый пароль'), taxPass), field(t('Название услуги'), taxName)), taxInfo, h('div', {class: 'actions'}, taxSave));
   const loadTax = gatedLoad('loadTax', async () => {
     const d = await request('/api/admin/moynalog');
     taxEnabled.input.checked = d.enabled;
@@ -362,6 +362,6 @@ userCardPart('payments', 0, (id, area) => {
       taxSave.disabled = false;
     }
   };
-  section({id: 'tax', group: 'sales', title: 'Мой налог', icon: 'doc', cards: [taxCard],
+  section({id: 'tax', narrow: true, group: 'sales', title: 'Мой налог', icon: 'doc', cards: [taxCard],
     load: () => loadTax().catch(() => { taxInfo.textContent = t('Не удалось загрузить настройки.'); })});
 }

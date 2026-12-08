@@ -259,5 +259,5 @@
     if (reconfigurePanel.open) loadReconfigure();
     else discardReconfigure();
   };
-  section({id: 'database', group: 'system', title: 'База данных', icon: 'db', cards: [databaseCard], load: loadAdminDatabase, reloadOnOpen: true});
+  section({id: 'database', narrow: true, group: 'system', title: 'База данных', icon: 'db', cards: [databaseCard], load: loadAdminDatabase, reloadOnOpen: true});
 }

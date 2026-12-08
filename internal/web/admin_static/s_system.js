@@ -126,7 +126,7 @@ async function downloadPost(path, filename) {
     }
   }, 'btn sec');
   updatesCheck.after(updatesStart);
-  section({id: 'updates', group: 'system', title: 'Обновления', icon: 'refresh', cards: [updatesCard],
+  section({id: 'updates', narrow: true, group: 'system', title: 'Обновления', icon: 'refresh', cards: [updatesCard],
     load: () => loadUpdates().catch(() => { updatesMessage.textContent = t('Не удалось загрузить настройки.'); })});
 }
 
@@ -135,7 +135,7 @@ async function downloadPost(path, filename) {
   const miniAdminEnabled = checkbox(t('Показывать Mini App в боте'));
   const miniAdminStatus = statusLine();
   const miniAdminSave = button(t('Сохранить'), null, 'btn');
-  const miniAdminCard = card(t('Mini App'), miniAdminEnabled.wrap, miniAdminStatus, h('div', {class: 'actions'}, miniAdminSave));
+  const miniAdminCard = group(t('Mini App'), null, miniAdminEnabled.wrap, miniAdminStatus, h('div', {class: 'actions'}, miniAdminSave));
   const loadMiniAdmin = gatedLoad('loadMiniAdmin', async () => {
     const d = await request('/api/admin/miniapp');
     miniAdminEnabled.input.checked = d.enabled;
@@ -149,25 +149,26 @@ async function downloadPost(path, filename) {
   };
 
   const userCabFields = {};
-  const userCabCard = card(t('Кабинет пользователей'));
+  const userCabCard = group(t('Кабинет пользователей'), null);
+  const userCabSwitches = switches();
   for (const [key, label] of [['enabled', 'Включён'], ['anti_fp', 'Антифингерпринт'], ['tg_login_new', 'Новый вход Telegram'], ['chat_all', 'Показывать чат до входа']]) {
     const c = checkbox(t(label));
-    userCabCard.append(c.wrap);
+    userCabSwitches.append(c.wrap);
     userCabFields[key] = c.input;
   }
   const approval = h('select');
   for (const [v, label] of [['off', 'Не требуется'], ['tg', 'Только Telegram'], ['email', 'Только почта'], ['all', 'Telegram и почта']]) approval.append(option(v, t(label)));
-  userCabCard.append(field(t('Одобрение новых входов'), approval));
+  const userCabGrid = fields(field(t('Одобрение новых входов'), approval));
   userCabFields.approval = approval;
   for (const [key, label] of [['path', 'Путь кабинета'], ['title', 'Название страницы'], ['description', 'Описание'], ['favicon', 'Адрес иконки'], ['chat_src', 'Адрес скрипта чата поддержки']]) {
     const i = h('input', {type: 'text'});
-    userCabCard.append(field(t(label), i));
+    userCabGrid.append(field(t(label), i));
     userCabFields[key] = i;
   }
   const userCabStatus = statusLine();
   const userCabSave = button(t('Сохранить'), null, 'btn');
   const userCabRevoke = button(t('Завершить все сеансы клиентов'), null, 'btn sec danger-text');
-  userCabCard.append(userCabStatus, h('div', {class: 'actions'}, userCabSave, userCabRevoke));
+  userCabCard.append(userCabSwitches, userCabGrid, userCabStatus, h('div', {class: 'actions'}, userCabSave, userCabRevoke));
   const loadUserCab = gatedLoad('loadUserCab', async () => {
     const d = await request('/api/admin/user-cabinet');
     for (const [k, i] of Object.entries(userCabFields)) {
@@ -209,25 +210,26 @@ async function downloadPost(path, filename) {
       userCabRevoke.disabled = false;
     }
   };
-  section({id: 'client-apps', group: 'system', title: 'Мини-приложение и кабинет', icon: 'phone', cards: [miniAdminCard, userCabCard], loads: [
+  section({id: 'client-apps', group: 'system', title: 'Мини-приложение и кабинет', icon: 'phone', cards: [columns([userCabCard], [miniAdminCard])], loads: [
     () => loadMiniAdmin().catch(() => { miniAdminStatus.textContent = t('Не удалось загрузить настройки.'); }),
     () => loadUserCab().catch(() => { userCabStatus.textContent = t('Не удалось загрузить настройки.'); }),
   ]});
 }
 
 // Резервные копии: расписание, пароль, скачивание, восстановление.
-const backupCard = card('');
+const backupCard = group(t('Резервные копии'), null);
 const backupMessage = statusLine();
 {
   const backupState = muted('');
   const backupInterval = h('select');
   for (const hours of [0, 1, 2, 4, 6, 12, 24]) backupInterval.append(option(String(hours), hours ? t('Каждые ') + hours + t(' ч') : t('Выключено')));
   const backupSave = button(t('Сохранить расписание'), null, 'btn');
-  const backupPassword = h('input', {type: 'password', autocomplete: 'new-password', placeholder: t('Новый пароль (8–128 символов)'), 'aria-label': t('Новый пароль резервных копий')});
+  const backupPassword = h('input', {type: 'password', autocomplete: 'new-password', placeholder: t('Новый пароль (8–128 символов)')});
   const backupPasswordSave = button(t('Изменить пароль'), null, 'btn sec');
   const backupDownload = button(t('Скачать зашифрованную копию'), null, 'btn sec');
-  backupCard.append(backupState, h('div', {class: 'inline-form'}, field(t('Расписание'), backupInterval), backupSave),
-    h('div', {class: 'inline-form'}, backupPassword, backupPasswordSave), h('div', {class: 'actions'}, backupDownload), backupMessage);
+  const backupPasswordCard = group(t('Пароль резервных копий'), t('Старые копии сохраняют прежний пароль.'),
+    h('div', {class: 'inline-form'}, field(t('Новый пароль резервных копий'), backupPassword), backupPasswordSave));
+  backupCard.append(backupState, h('div', {class: 'inline-form'}, field(t('Расписание'), backupInterval), backupSave), backupMessage, h('div', {class: 'actions'}, backupDownload));
   const loadBackup = gatedLoad('loadBackup', async () => {
     const d = await request('/api/admin/backup');
     backupInterval.value = String(d.hours);
@@ -281,7 +283,7 @@ const backupMessage = statusLine();
   };
   // Автопродление после восстановления.
   const restoreAutoPayBox = h('div');
-  backupCard.append(restoreAutoPayBox);
+  backupCard.insertBefore(restoreAutoPayBox, backupMessage);
   on('backup-loaded', d => {
     restoreAutoPayBox.replaceChildren();
     if (!d.autopay_held) return;
@@ -309,15 +311,15 @@ const backupMessage = statusLine();
     };
   });
   // Получатель копий по расписанию и отправка копии.
-  const backupChat = h('input', {placeholder: t('ID группы или канала; 0 — администратор'), 'aria-label': t('Получатель резервных копий')});
-  const backupBot = h('input', {type: 'password', autocomplete: 'new-password', placeholder: t('Новый токен отдельного бота (необязательно)'), 'aria-label': t('Новый токен отдельного бота (необязательно)')});
+  const backupChat = h('input', {placeholder: t('ID группы или канала; 0 — администратор')});
+  const backupBot = h('input', {type: 'password', autocomplete: 'new-password'});
   const backupUseMain = checkbox(t('Использовать текущего бота вместо отдельного'));
   const backupDestSave = button(t('Сохранить получателя'), null, 'btn');
   const backupDestStatus = statusLine();
   const backupSend = button(t('Создать и отправить копию'), null, 'btn sec');
   backupDownload.after(backupSend);
-  backupCard.append(h('div', {class: 'sub'}, text('h3', t('Получатель по расписанию')), muted(t('При изменении получателя бот отправит проверочное сообщение.')),
-    h('div', {class: 'grid2'}, backupChat, backupBot), backupUseMain.wrap, h('div', {class: 'actions'}, backupDestSave), backupDestStatus));
+  const backupDestCard = group(t('Получатель по расписанию'), t('При изменении получателя бот отправит проверочное сообщение.'),
+    fields(field(t('Получатель резервных копий'), backupChat), field(t('Новый токен отдельного бота (необязательно)'), backupBot)), backupUseMain.wrap, backupDestStatus, h('div', {class: 'actions'}, backupDestSave));
   on('backup-loaded', d => { backupChat.value = d.chat_id; });
   needsLoad('loadBackup', backupDestSave);
   backupDestSave.onclick = async () => {
@@ -362,14 +364,13 @@ const backupMessage = statusLine();
       backupSend.disabled = false;
     }
   };
-  const restoreFile = h('input', {type: 'file', accept: '.bak', 'aria-label': t('Архив для восстановления')});
-  const restorePass = h('input', {type: 'password', autocomplete: 'off', placeholder: t('Пароль архива'), 'aria-label': t('Пароль архива')});
+  const restoreFile = h('input', {type: 'file', accept: '.bak'});
+  const restorePass = h('input', {type: 'password', autocomplete: 'off'});
   const restorePreview = button(t('Проверить архив'), null, 'btn sec');
   const restoreResult = h('div');
-  const restoreBox = h('details', {class: 'group'}, text('summary', t('Восстановление из копии')),
+  const restoreBox = h('details', {class: 'card fold'}, text('summary', t('Восстановление из копии')),
     muted(t('Перед заменой базы бот отправит защитную копию администратору в Telegram. После успешного восстановления потребуется перезапуск; автоплатежи будут приостановлены.')),
-    h('div', {class: 'form'}, restoreFile, restorePass, h('div', {class: 'actions'}, restorePreview)), restoreResult);
-  backupCard.append(restoreBox);
+    h('div', {class: 'form'}, field(t('Архив для восстановления'), restoreFile), field(t('Пароль архива'), restorePass), h('div', {class: 'actions'}, restorePreview)), restoreResult);
   restoreFile.onchange = () => restoreResult.replaceChildren();
   restorePreview.onclick = async () => {
     const file = restoreFile.files[0];
@@ -413,7 +414,7 @@ const backupMessage = statusLine();
       restorePreview.disabled = false;
     }
   };
-  section({id: 'backup', group: 'system', title: 'Бэкапы', icon: 'upload', cards: [backupCard],
+  section({id: 'backup', group: 'system', title: 'Бэкапы', icon: 'upload', cards: [columns([backupCard, backupDestCard], [backupPasswordCard, restoreBox])],
     load: () => loadBackup().catch(() => { backupState.textContent = t('Не удалось загрузить настройки резервных копий.'); })});
 }
 
@@ -431,18 +432,23 @@ const backupMessage = statusLine();
   const torText = h('textarea', {rows: 5, maxLength: 4096, 'aria-label': t('Текст о снятии блокировки')});
   const torTextSave = button(t('Сохранить текст'), null, 'btn');
   const torTextInfo = statusLine();
-  const torIP = h('input', {placeholder: t('IP-адрес'), 'aria-label': t('IP для разблокировки')});
+  const torIP = h('input', {placeholder: t('IP-адрес')});
   const torUnblock = button(t('Разблокировать IP'), null, 'btn sec');
   const torPanelIDHelp = muted(t('Для исключения скопируйте числовой ID из карточки пользователя в Remnawave.'));
   torPanelIDHelp.id = 'torrent-panel-id-help';
-  const torPanelUserID = h('input', {placeholder: t('Числовой ID пользователя Remnawave'), 'aria-label': t('Числовой ID пользователя Remnawave'), inputMode: 'numeric', 'aria-describedby': torPanelIDHelp.id});
+  const torPanelUserID = h('input', {inputMode: 'numeric', 'aria-describedby': torPanelIDHelp.id});
   const torIgnore = button(t('Добавить пользователя в исключения'), null, 'btn sec');
   const torActionStatus = statusLine();
-  const torrentCard = card('', torAdmin.wrap, torUser.wrap, field(t('Автоблокировка после нарушений за 30 дней (0 — выключена)'), torLimit), torStatus, h('div', {class: 'actions'}, torSave),
-    h('div', {class: 'sub'}, text('h3', t('Журнал нарушений')), torrentCounts, torList, h('div', {class: 'pager'}, torPageText, h('div', {class: 'pager-buttons'}, torPrev, torNext))),
-    h('div', {class: 'sub'}, text('h3', t('Действия')), h('div', {class: 'inline-form'}, torIP, torUnblock), torPanelIDHelp, h('div', {class: 'inline-form'}, torPanelUserID, torIgnore), torActionStatus),
-    h('div', {class: 'sub'}, text('h3', t('Сообщение о снятии блокировки')), muted(t('Пустое поле возвращает стандартный текст. При сохранении из веба форматирование Telegram будет снято.')),
-      torText, h('div', {class: 'actions'}, torTextSave), torTextInfo));
+  const torrentCard = h('div', {},
+    columns([
+      group(t('Настройки'), null, switches(torAdmin.wrap, torUser.wrap), field(t('Автоблокировка после нарушений за 30 дней (0 — выключена)'), torLimit), torStatus, h('div', {class: 'actions'}, torSave)),
+      group(t('Сообщение о снятии блокировки'), t('Пустое поле возвращает стандартный текст. При сохранении из веба форматирование Telegram будет снято.'),
+        torText, torTextInfo, h('div', {class: 'actions'}, torTextSave)),
+    ], [
+      group(t('Действия'), null, h('div', {class: 'inline-form'}, field(t('IP для разблокировки'), torIP), torUnblock),
+        h('div', {class: 'inline-form'}, field(t('Числовой ID пользователя Remnawave'), torPanelUserID), torIgnore), torPanelIDHelp, torActionStatus),
+    ]),
+    group(t('Журнал нарушений'), null, torrentCounts, torList, h('div', {class: 'pager'}, torPageText, h('div', {class: 'pager-buttons'}, torPrev, torNext))));
   let torPage = 0;
   const torSeq = sequence();
   const loadTorrent = gatedLoad('loadTorrent', async () => {
@@ -592,34 +598,47 @@ const backupMessage = statusLine();
 {
   // Почта пользовательского кабинета.
   const mailFields = {};
-  const mailCard = card('');
-  for (const [key, label, choices] of [['mode', 'Способ доставки', [['smtp', 'SMTP'], ['api', 'HTTPS API']]], ['tls', 'Шифрование SMTP', [['starttls', 'STARTTLS'], ['tls', 'TLS'], ['none', 'Без TLS']]]]) {
+  const mailCard = group(t('Отправка писем'), null);
+  const select = (key, choices) => {
     const i = h('select');
     for (const [v, n] of choices) i.append(option(v, t(n)));
-    mailCard.append(field(t(label), i));
     mailFields[key] = i;
-  }
-  const mailEnabled = checkbox(t('Включить отправку писем'));
-  mailCard.append(mailEnabled.wrap);
-  mailFields.enabled = mailEnabled.input;
-  const grid = h('div', {class: 'grid2'});
-  for (const [key, label] of [['from', 'Адрес отправителя'], ['from_name', 'Имя отправителя'], ['host', 'SMTP-сервер'], ['port', 'SMTP-порт'], ['user', 'SMTP-пользователь'], ['api_url', 'HTTPS API URL']]) {
+    return i;
+  };
+  const input = key => {
     const i = h('input');
     if (key === 'port') Object.assign(i, {type: 'number', min: '1', max: '65535', inputMode: 'numeric'});
-    grid.append(field(t(label), i));
     mailFields[key] = i;
-  }
-  const mailPass = h('input', {type: 'password', autocomplete: 'new-password', placeholder: t('Новый пароль SMTP (необязательно)'), 'aria-label': t('Новый пароль SMTP (необязательно)')});
-  const mailKey = h('input', {type: 'password', autocomplete: 'new-password', placeholder: t('Новый ключ API (необязательно)'), 'aria-label': t('Новый ключ API (необязательно)')});
+    return i;
+  };
+  const mailEnabled = checkbox(t('Включить отправку писем'));
+  mailFields.enabled = mailEnabled.input;
+  const mailMode = select('mode', [['smtp', 'SMTP'], ['api', 'HTTPS API']]);
+  const mailPass = h('input', {type: 'password', autocomplete: 'new-password'});
+  const mailKey = h('input', {type: 'password', autocomplete: 'new-password'});
+  const smtpGroup = h('div', {class: 'sub'}, text('h3', t('SMTP')), fields(
+    field(t('SMTP-сервер'), input('host')), field(t('SMTP-порт'), input('port')),
+    field(t('Шифрование SMTP'), select('tls', [['starttls', 'STARTTLS'], ['tls', 'TLS'], ['none', 'Без TLS']])),
+    field(t('SMTP-пользователь'), input('user')), field(t('Новый пароль SMTP (необязательно)'), mailPass)));
+  const apiGroup = h('div', {class: 'sub'}, text('h3', t('HTTPS API')), fields(field(t('HTTPS API URL'), input('api_url')), field(t('Новый ключ API (необязательно)'), mailKey)));
+  // Показываются настройки только выбранного способа; значения второго
+  // сохраняются как были.
+  const showMailMode = () => {
+    smtpGroup.hidden = mailMode.value === 'api';
+    apiGroup.hidden = mailMode.value !== 'api';
+  };
+  mailMode.onchange = showMailMode;
   const mailInfo = statusLine();
   const mailSave = button(t('Сохранить'), null, 'btn');
-  mailCard.append(grid, h('div', {class: 'grid2'}, mailPass, mailKey), mailInfo, h('div', {class: 'actions'}, mailSave));
+  mailCard.append(mailEnabled.wrap, fields(field(t('Способ доставки'), mailMode), field(t('Адрес отправителя'), input('from')), field(t('Имя отправителя'), input('from_name'))),
+    smtpGroup, apiGroup, mailInfo, h('div', {class: 'actions'}, mailSave));
   const loadMail = gatedLoad('loadMail', async () => {
     const d = await request('/api/admin/mail');
     for (const [k, i] of Object.entries(mailFields)) {
       if (i.type === 'checkbox') i.checked = !!d[k];
       else i.value = String(d[k] ?? '');
     }
+    showMailMode();
     mailInfo.textContent = t('Пароль SMTP: ') + (d.password_set ? t('задан') : t('нет')) + t(' · ключ API: ') + (d.api_key_set ? t('задан') : t('нет')) + ' · ' + (d.ready ? t('настроено') : t('настройка неполная'));
   });
   needsLoad('loadMail', mailSave);
@@ -661,7 +680,7 @@ const backupMessage = statusLine();
     }
   }, 'btn sec');
   mailSave.after(mailTest);
-  section({id: 'mail', group: 'system', title: 'Почта', icon: 'mail', cards: [mailCard],
+  section({id: 'mail', narrow: true, group: 'system', title: 'Почта', icon: 'mail', cards: [mailCard],
     load: () => loadMail().catch(() => { mailInfo.textContent = t('Не удалось загрузить настройки почты.'); })});
 }
 
@@ -700,10 +719,10 @@ userCardPart('panel', 50, (id, area) => {
 
 {
   // Импорт Remnashop.
-  const rsFile = h('input', {type: 'file', 'aria-label': t('Дамп Remnashop')});
+  const rsFile = h('input', {type: 'file'});
   const rsPreview = button(t('Проверить дамп'), null, 'btn sec');
   const rsResult = h('div', {class: 'form'});
-  const rsCard = card('', muted(t('Дамп проверяется до запуска. Импорт дополняет текущую базу; отчёт придёт администратору в Telegram.')), h('div', {class: 'inline-form'}, rsFile, rsPreview), rsResult);
+  const rsCard = card('', muted(t('Дамп проверяется до запуска. Импорт дополняет текущую базу; отчёт придёт администратору в Telegram.')), h('div', {class: 'inline-form'}, field(t('Дамп Remnashop'), rsFile), rsPreview), rsResult);
   rsFile.onchange = () => rsResult.replaceChildren();
   rsPreview.onclick = async () => {
     const file = rsFile.files[0];
@@ -761,7 +780,7 @@ userCardPart('panel', 50, (id, area) => {
       rsPreview.disabled = false;
     }
   };
-  section({id: 'rsimport', group: 'system', title: 'Импорт Remnashop', icon: 'upload', cards: [rsCard]});
+  section({id: 'rsimport', narrow: true, group: 'system', title: 'Импорт Remnashop', icon: 'upload', cards: [rsCard]});
 }
 
 {

@@ -8,8 +8,10 @@
   const panelMessage = statusLine();
   const subdomainInput = h('input');
   const subdomainSave = button(t('Сохранить домен подписки'), null, 'btn sec');
-  const panelCard = card('', panelInfo, h('div', {class: 'actions'}, panelCheck), panelMessage, panelFields,
-    h('div', {class: 'sub'}, h('div', {class: 'inline-form'}, field(t('Домен ссылок подписки'), subdomainInput), subdomainSave)));
+  const panelCard = columns([
+    group(t('Состояние подключения'), null, panelInfo, panelMessage, h('div', {class: 'actions'}, panelCheck)),
+    group(t('Домен подписки'), null, h('div', {class: 'inline-form'}, field(t('Домен ссылок подписки'), subdomainInput), subdomainSave)),
+  ], [group(t('Изменить подключение'), null, panelFields)]);
   const loadPanel = gatedLoad('loadPanel', async () => {
     const d = await request('/api/admin/panel');
     panelInfo.textContent = t('Адрес: ') + (d.local ? t('локальная панель') : d.url || t('не задан')) + t(' · токен: ') + (d.token_set ? t('задан') : t('нет')) +
@@ -21,6 +23,7 @@
       if (secret) input.autocomplete = 'new-password';
       const save = button(t('Сохранить'), null, 'btn sec');
       const group = h('div', {class: 'sub'}, field(t(label), input));
+      if (fieldKey === 'url') group.classList.add('first');
       const tokenInput = h('input', {type: 'password', autocomplete: 'new-password'});
       if (fieldKey === 'url') group.append(field(t('API-токен новой панели (при смене сервера)'), tokenInput));
       const actions = h('div', {class: 'actions'}, save);
@@ -125,16 +128,23 @@
   // Вебхуки и публичный адрес.
   const webhookBase = h('input'), webhookDomain = h('input');
   const webhookTLS = checkbox(t('Встроенный HTTPS'));
-  const webhookSecret = h('input', {type: 'password', autocomplete: 'new-password', placeholder: t('Новый секрет панели (необязательно)'), 'aria-label': t('Новый секрет панели (необязательно)')});
+  const webhookSecret = h('input', {type: 'password', autocomplete: 'new-password'});
   const webhookClear = checkbox(t('Удалить секрет панели'));
   const webhookInfo = statusLine();
   const webhookSave = button(t('Сохранить'), null, 'btn');
   const webhookPort = h('input');
   const webhookPortApply = button(t('Применить порт'), null, 'btn sec');
   const webhookPublicApply = button(t('Применить встроенный HTTPS'), null, 'btn sec');
-  const webhookCard = card('', h('div', {class: 'grid2'}, field(t('Публичный адрес'), webhookBase), field(t('Домен встроенного HTTPS'), webhookDomain)),
-    webhookTLS.wrap, webhookSecret, webhookClear.wrap, webhookInfo, h('div', {class: 'actions'}, webhookSave),
-    h('div', {class: 'sub'}, h('div', {class: 'inline-form'}, field(t('Адрес прослушивания или порт'), webhookPort), webhookPortApply), h('div', {class: 'actions'}, webhookPublicApply)));
+  const webhookAddresses = h('div');
+  const webhookGuideButton = button(t('Инструкция для прокси'), null, 'btn sec');
+  const webhookGuide = h('div');
+  const webhookCard = columns([
+    group(t('Публичный адрес'), null, fields(field(t('Публичный адрес'), webhookBase), field(t('Домен встроенного HTTPS'), webhookDomain)),
+      switches(webhookTLS.wrap, webhookClear.wrap), field(t('Новый секрет панели (необязательно)'), webhookSecret), webhookInfo, h('div', {class: 'actions'}, webhookSave)),
+    group(t('Адреса вебхуков'), null, webhookAddresses, h('div', {class: 'actions'}, webhookGuideButton), webhookGuide),
+  ], [
+    group(t('Порт и HTTPS'), null, h('div', {class: 'inline-form'}, field(t('Адрес прослушивания или порт'), webhookPort), webhookPortApply), h('div', {class: 'actions'}, webhookPublicApply)),
+  ]);
   const loadWebhook = gatedLoad('loadWebhook', async () => {
     const d = await request('/api/admin/webhook');
     webhookBase.value = d.public_base_url;
@@ -198,17 +208,12 @@
     }
   };
   // Адреса вебхуков и инструкция для прокси.
-  const webhookAddresses = h('div', {class: 'sub'});
-  const webhookGuideButton = button(t('Инструкция для прокси'), null, 'btn sec');
-  const webhookGuide = h('div');
-  webhookCard.append(webhookAddresses, h('div', {class: 'actions'}, webhookGuideButton), webhookGuide);
   on('webhook-loaded', d => {
     webhookAddresses.replaceChildren();
     if (!d.effective_base_url) {
       webhookAddresses.append(muted(t('Публичный адрес не задан.')));
       return;
     }
-    webhookAddresses.append(text('h3', t('Адреса вебхуков')));
     const kv = h('dl', {class: 'kv'});
     for (const name of ['yookassa', 'cryptobot', 'platega', 'heleket', 'tribute', 'yoomoney']) kv.append(h('dt', {text: name}), h('dd', {class: 'mono', text: d.effective_base_url + '/webhook/' + name}));
     webhookAddresses.append(kv);

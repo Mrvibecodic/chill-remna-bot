@@ -3,12 +3,14 @@
 
 {
   // Промокоды.
-  const promoInput = h('input', {'aria-label': t('Данные промокода'), placeholder: 'SALE days 7 100 30'});
+  const promoInput = h('input', {placeholder: 'SALE days 7 100 30'});
   const promoCreate = button(t('Создать или обновить'), null, 'btn');
   const promoItems = h('div', {class: 'list'});
-  const promoCard = card('',
-    muted(t('Формат: КОД balance|days|traffic|traffic_period значение [число применений] [срок в днях]. Код — до 40 байт.')),
-    h('div', {class: 'inline-form'}, promoInput, promoCreate), promoItems);
+  const promoCard = h('div', {class: 'cols with-aside'},
+    h('div', {class: 'col'}, group(t('Создать или обновить'), null,
+      field(t('Данные промокода'), promoInput, t('Формат: КОД balance|days|traffic|traffic_period значение [число применений] [срок в днях]. Код — до 40 байт.')),
+      h('div', {class: 'actions'}, promoCreate))),
+    h('div', {class: 'col'}, card('', promoItems)));
   async function loadPromos() {
     const data = await request('/api/admin/promos');
     promoItems.replaceChildren();
@@ -74,14 +76,15 @@
 
 {
   // Рассылка.
-  const broadcastText = h('textarea', {rows: 5, maxLength: 4096, 'aria-label': t('Текст рассылки'), placeholder: t('Текст сообщения. Переменные: {name}, {username}, {id}, {balance}, {expire}')});
+  const broadcastText = h('textarea', {rows: 8, maxLength: 4096, placeholder: t('Текст сообщения. Переменные: {name}, {username}, {id}, {balance}, {expire}')});
   const broadcastSegments = h('div', {class: 'checks'});
   const broadcastState = statusLine();
   const broadcastPreview = button(t('Предварительный просмотр'), null, 'btn');
   const broadcastStop = button(t('Остановить'), null, 'btn sec');
   broadcastStop.disabled = true;
-  const broadcastCard = card('', broadcastText, muted(t('Получатели: если ничего не выбрано, сообщение получат все.')), broadcastSegments,
-    h('div', {class: 'actions'}, broadcastPreview, broadcastStop), broadcastState);
+  const broadcastCard = card('', field(t('Текст рассылки'), broadcastText), h('div', {class: 'sub'}, text('h3', t('Получатели')),
+    muted(t('Получатели: если ничего не выбрано, сообщение получат все.')), broadcastSegments), broadcastState,
+    h('div', {class: 'actions'}, broadcastPreview, broadcastStop));
   function segmentCheckbox(key, label) {
     const box = checkbox(label);
     box.input.value = key;
@@ -142,7 +145,7 @@
   setInterval(() => {
     if (broadcastCard.getClientRects().length > 0) broadcastStatus().catch(() => {});
   }, 5000);
-  section({id: 'broadcast', group: 'marketing', title: 'Рассылка', icon: 'mega', cards: [broadcastCard], load: async () => {
+  section({id: 'broadcast', narrow: true, group: 'marketing', title: 'Рассылка', icon: 'mega', cards: [broadcastCard], load: async () => {
     try {
       await prepareBroadcastSegments();
       await broadcastStatus();
@@ -156,28 +159,32 @@
   // Реферальная программа.
   const refFields = {};
   const referralCard = card('');
+  let target = referralCard;
   function refSelect(key, label, options) {
     const input = h('select');
     for (const [v, name] of options) input.append(option(v, t(name)));
-    referralCard.append(field(t(label), input));
+    target.append(field(t(label), input));
     refFields[key] = input;
   }
   function refNumber(key, label, max) {
     const input = h('input', {type: 'number', min: '0', inputMode: 'numeric'});
     if (max) input.max = String(max);
-    referralCard.append(field(t(label), input));
+    target.append(field(t(label), input));
     refFields[key] = input;
   }
   refSelect('enabled', 'Программа', [['true', 'Включена'], ['false', 'Выключена']]);
+  const inviter = h('div', {}, text('h3', t('Пригласившему'))), invitee = h('div', {}, text('h3', t('Приглашённому')));
+  target = inviter;
   refSelect('bonus_kind', 'Награда пригласившему', [['balance', 'Баланс'], ['days', 'Дни']]);
   refNumber('bonus_value', 'Размер награды');
   refSelect('on_first_pay', 'Когда начислять', [['true', 'После первой оплаты'], ['false', 'При регистрации']]);
+  refNumber('percent', 'Процент с платежей', 100);
+  target = invitee;
   refSelect('invitee_kind', 'Награда приглашённому', [['', 'Выключена'], ['balance', 'Баланс'], ['days', 'Дни']]);
   refNumber('invitee_value', 'Размер награды приглашённому');
-  refNumber('percent', 'Процент с платежей', 100);
   const refSave = button(t('Сохранить'), null, 'btn');
   const refStatus = statusLine();
-  referralCard.append(h('div', {class: 'actions'}, refSave), refStatus);
+  referralCard.append(h('div', {class: 'sub subs'}, inviter, invitee), refStatus, h('div', {class: 'actions'}, refSave));
   const loadReferral = gatedLoad('loadReferral', async () => {
     const d = await request('/api/admin/referral');
     for (const k of Object.keys(refFields)) refFields[k].value = String(d[k] ?? '');
@@ -198,26 +205,29 @@
     await saveThenReload(() => request('/api/admin/referral', payload), loadReferral, t('Не удалось сохранить настройки.'));
     refSave.disabled = false;
   };
-  section({id: 'referral', group: 'marketing', title: 'Рефералы', icon: 'users', cards: [referralCard],
+  section({id: 'referral', narrow: true, group: 'marketing', title: 'Рефералы', icon: 'users', cards: [referralCard],
     load: () => loadReferral().catch(() => { refStatus.textContent = t('Не удалось загрузить настройки.'); })});
 }
 
 {
   // Уведомления о сроке подписки.
   const reminderCard = card('');
-  const bool = label => {
+  const trialPart = h('div', {}, text('h3', t('Пробный период'))), subPart = h('div', {}, text('h3', t('Подписка')));
+  const bool = (label, parent) => {
     const box = checkbox(label);
-    reminderCard.append(box.wrap);
+    parent.append(box.wrap);
     return box.input;
   };
-  const reminderTrial = bool(t('Уведомления о пробной подписке')), reminderSub = bool(t('Уведомления о подписке'));
+  const reminderTrial = bool(t('Уведомления о пробной подписке'), trialPart), reminderSub = bool(t('Уведомления о подписке'), subPart);
   const reminderTrialDays = h('input', {type: 'number', min: '0', inputMode: 'numeric'});
-  reminderCard.append(field(t('Напомнить о пробном периоде за дней'), reminderTrialDays));
+  trialPart.append(field(t('Напомнить о пробном периоде за дней'), reminderTrialDays));
   const reminderDays = {};
-  for (const n of [7, 3, 1]) reminderDays[n] = bool(t('Напомнить за ') + n + t(' дн.'));
+  const dayChecks = h('div', {class: 'checks'});
+  subPart.append(dayChecks);
+  for (const n of [7, 3, 1]) reminderDays[n] = bool(t('Напомнить за ') + n + t(' дн.'), dayChecks);
   const reminderSave = button(t('Сохранить'), null, 'btn');
   const reminderStatus = statusLine();
-  reminderCard.append(h('div', {class: 'actions'}, reminderSave), reminderStatus);
+  reminderCard.append(h('div', {class: 'subs'}, trialPart, subPart), reminderStatus, h('div', {class: 'actions'}, reminderSave));
   const loadReminders = gatedLoad('loadReminders', async () => {
     const d = await request('/api/admin/reminders');
     reminderTrial.checked = d.trial_enabled;
@@ -238,6 +248,6 @@
     await saveThenReload(() => request('/api/admin/reminders', payload), loadReminders, t('Не удалось сохранить уведомления.'));
     reminderSave.disabled = false;
   };
-  section({id: 'reminders', group: 'marketing', title: 'Напоминания', icon: 'bell', cards: [reminderCard],
+  section({id: 'reminders', narrow: true, group: 'marketing', title: 'Напоминания', icon: 'bell', cards: [reminderCard],
     load: () => loadReminders().catch(() => { reminderStatus.textContent = t('Не удалось загрузить уведомления.'); })});
 }

@@ -4,14 +4,14 @@
   --text: #121826; --muted: #667085; --accent: #4f7cff; --accent-soft: #eaf0ff; --accent-text: #fff;
   --good: #12a36b; --good-soft: #e3f6ee; --bad: #d93f47; --bad-soft: #fdecec; --warn: #b77d00; --warn-soft: #fdf3dc;
   --radius: 16px; --radius-sm: 10px; --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 4px 16px rgba(16, 24, 40, .04);
-  --scrim: rgba(10, 14, 24, .45);
+  --scrim: rgba(10, 14, 24, .45); --field: #fff; --stroke-hover: #b9c0ce; --pane-max: 1760px;
   color-scheme: light;
 }
 :root[data-theme=dark] {
   --bg: #0b0f17; --surface: #121826; --surface-2: #182033; --stroke: rgba(255, 255, 255, .08); --stroke-strong: rgba(255, 255, 255, .16);
   --text: #eef2f8; --muted: #8e97aa; --accent: #5b8cff; --accent-soft: rgba(91, 140, 255, .15);
   --good: #34d399; --good-soft: rgba(52, 211, 153, .13); --bad: #f87171; --bad-soft: rgba(248, 113, 113, .13); --warn: #f0b429; --warn-soft: rgba(240, 180, 41, .13);
-  --shadow: none; --scrim: rgba(0, 0, 0, .6);
+  --shadow: none; --scrim: rgba(0, 0, 0, .6); --field: #0e1420; --stroke-hover: rgba(255, 255, 255, .26);
   color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -19,7 +19,7 @@
     --bg: #0b0f17; --surface: #121826; --surface-2: #182033; --stroke: rgba(255, 255, 255, .08); --stroke-strong: rgba(255, 255, 255, .16);
     --text: #eef2f8; --muted: #8e97aa; --accent: #5b8cff; --accent-soft: rgba(91, 140, 255, .15);
     --good: #34d399; --good-soft: rgba(52, 211, 153, .13); --bad: #f87171; --bad-soft: rgba(248, 113, 113, .13); --warn: #f0b429; --warn-soft: rgba(240, 180, 41, .13);
-    --shadow: none; --scrim: rgba(0, 0, 0, .6);
+    --shadow: none; --scrim: rgba(0, 0, 0, .6); --field: #0e1420; --stroke-hover: rgba(255, 255, 255, .26);
     color-scheme: dark;
   }
 }
@@ -52,24 +52,59 @@ small { color: var(--muted); font-size: 12.5px; }
 /* Поля */
 input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea {
   width: 100%; min-height: 42px; padding: 9px 12px; border: 1px solid var(--stroke-strong); border-radius: var(--radius-sm);
-  background: var(--surface); outline: none; transition: border-color .15s, box-shadow .15s;
+  background: var(--field); outline: none; transition: border-color .15s, box-shadow .15s, background .15s;
 }
-textarea { resize: vertical; line-height: 1.45; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .75; }
+input:not([type=checkbox]):not([type=radio]):not([type=file]):hover, select:hover, textarea:hover { border-color: var(--stroke-hover); }
+textarea { resize: vertical; line-height: 1.45; min-height: 96px; }
+input[type=number] { font-variant-numeric: tabular-nums; }
+/* Стрелка списка рисуется градиентами: CSP страницы не пускает data:-картинки. */
+select { appearance: none; -webkit-appearance: none; padding-right: 38px; cursor: pointer; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 19px) 50%, calc(100% - 14px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+select[multiple] { background-image: none; padding-right: 12px; }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-input:disabled, select:disabled, textarea:disabled { opacity: .6; }
-input[type=file] { max-width: 100%; font-size: 14px; }
-input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; flex: none; }
+input:disabled, select:disabled, textarea:disabled { opacity: .6; cursor: not-allowed; }
+input[type=file] { width: 100%; max-width: 100%; font-size: 14px; padding: 8px; border: 1.5px dashed var(--stroke-strong); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--muted); cursor: pointer; }
+input[type=file]:hover { border-color: var(--accent); }
+input[type=file]::file-selector-button { font: inherit; font-weight: 600; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid var(--stroke-strong); border-radius: 8px; padding: 7px 14px; margin-right: 12px; cursor: pointer; }
+input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; flex: none; cursor: pointer; }
+input[type=radio] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; flex: none; }
 .field { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; min-width: 0; }
-.field-label { font-weight: 600; font-size: 14px; }
-.field small { margin-top: -2px; }
-.check { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }
-.checks { display: flex; flex-wrap: wrap; gap: 0 20px; margin: 6px 0; }
+.field-label { font-weight: 600; font-size: 13.5px; }
+.field small { line-height: 1.4; }
+/* Переключатель: одиночный флажок настройки. */
+.check { display: flex; align-items: center; gap: 12px; min-height: 40px; cursor: pointer; line-height: 1.35; }
+.check > input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 38px; height: 22px; border-radius: 22px; background: var(--stroke-strong); position: relative; transition: background .15s; }
+.check > input[type=checkbox]::before { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .15s; }
+.check > input[type=checkbox]:checked { background: var(--accent); }
+.check > input[type=checkbox]:checked::before { transform: translateX(16px); }
+.check > input[type=checkbox]:disabled { opacity: .5; }
+.check:has(input:disabled) { cursor: default; }
+/* Список переключателей настройки: строки с разделителями. */
+.switches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 0 24px; margin: 4px 0 8px; }
+/* Набор флажков-вариантов (сквады, сегменты): чипы. */
+.checks { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.checks .check { min-height: 36px; padding: 0 12px 0 10px; border: 1px solid var(--stroke-strong); border-radius: 20px; gap: 8px; font-size: 14px; background: var(--surface); }
+.checks .check:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.checks .check > input[type=checkbox] { appearance: auto; -webkit-appearance: checkbox; width: 16px; height: 16px; background: none; border-radius: 4px; }
+.checks .check > input[type=checkbox]::before { content: none; }
 .form > .field:first-child { margin-top: 4px; }
-.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
-.field-row { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
-.field-row .field { flex: 1 1 260px; margin: 8px 0; }
-.field-row .btn { margin-bottom: 8px; }
-.field-row [role=status] { margin-bottom: 18px; font-size: 13.5px; }
+/* Поля в сетке: число колонок подстраивается под ширину карточки. */
+.grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 0 16px; }
+.grid2 > .field { margin: 8px 0; }
+/* Подписи в две строки не сдвигают поля ряда: поле прижато к низу ячейки. */
+.grid2 > .field > .field-label { flex: 1 0 auto; display: flex; align-items: flex-end; }
+.grid2 > .full { grid-column: 1 / -1; }
+/* Поле с отдельной кнопкой сохранения: подпись сверху, кнопка рядом с полем,
+   пояснение и итог — под ним. */
+.field-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; row-gap: 6px; align-items: center; margin: 10px 0; }
+.field-row > .field { display: contents; }
+.field-row .field-label { grid-column: 1 / -1; }
+.field-row > .field > :is(input, select, textarea) { grid-column: 1; grid-row: 2; }
+.field-row > .btn { grid-column: 2; grid-row: 2; }
+.field-row > .field > small { grid-column: 1 / -1; grid-row: 3; }
+.field-row > [role=status] { grid-column: 1 / -1; font-size: 13.5px; }
 .inline-form { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin: 10px 0; }
 .inline-form > * { flex: 1 1 200px; min-width: 0; }
 .inline-form > .btn, .inline-form > button { flex: 0 0 auto; }
@@ -108,6 +143,34 @@ fieldset.bare { border: 0; padding: 0; margin: 0; min-width: 0; }
 .card { background: var(--surface); border: 1px solid var(--stroke); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; margin-bottom: 16px; min-width: 0; overflow-wrap: anywhere; }
 .card > h2 { margin-bottom: 12px; }
 .card > .muted:first-child { margin-top: 0; }
+/* Шапка группы: заголовок и пояснение. */
+.card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 14px; }
+.card-head > h2 { flex: 1 1 auto; }
+.card-head > .muted { flex: 1 0 100%; margin: 0; font-size: 13.5px; }
+.card-head > .pill, .card-head > .btn { flex: none; }
+/* Кнопки в конце карточки — отдельной полосой, как подвал формы. */
+.card > .actions:last-child, .card > form:last-child > .actions:last-child, .card .actions.foot { border-top: 1px solid var(--stroke); margin: 18px -20px -20px; padding: 14px 20px; background: var(--surface-2); border-radius: 0 0 var(--radius) var(--radius); }
+.card .actions.foot [role=status], .card > .actions:last-child [role=status], .card > .actions:last-child .muted { margin: 0; font-size: 13.5px; }
+[role=status]:empty { display: none; }
+/* Подгруппы внутри карточки рядом друг с другом, если хватает ширины. */
+.subs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 0 28px; }
+.subs > * { min-width: 0; }
+.subs h3 { margin-top: 2px; }
+/* Сворачиваемая карточка. */
+details.card.fold { padding: 0 20px; }
+details.card.fold > summary { color: var(--text); min-height: 60px; display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 650; font-size: 17px; list-style: none; }
+details.card.fold > summary::-webkit-details-marker { display: none; }
+details.card.fold > summary::after { content: ''; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); margin: 0 4px 4px auto; transition: transform .15s; }
+details.card.fold[open] > summary::after { transform: rotate(-135deg); margin-bottom: -4px; }
+details.card.fold[open] { padding-bottom: 20px; }
+details.card.fold > summary + .muted { margin-top: -6px; font-size: 13.5px; }
+/* Колонки карточек: на широком экране рядом, на узком — по порядку. */
+.cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.col > .card, .cols > .card { margin: 0; }
+.pane { display: flex; flex-direction: column; gap: 16px; }
+.pane > * { margin-top: 0; margin-bottom: 0; }
+.pane > div:not([class]):empty, .pane > [role=status]:empty { display: none; }
 .ch { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .ch h2, .ch h3 { margin: 0; }
 .sp { flex: 1; }
@@ -179,6 +242,18 @@ details:not(.group) > summary { cursor: pointer; min-height: 36px; display: flex
 .tg-btn { flex: 1 1 0; min-height: 40px; display: grid; place-items: center; padding: 6px 10px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--stroke); font-size: 14px; text-align: center; }
 button.tg-btn { cursor: pointer; color: var(--accent); font-weight: 600; }
 
+/* Тарифы: карточки в сетке. */
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px; margin-bottom: 8px; }
+.plan-row { border: 1px solid var(--stroke); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; background: var(--surface); }
+.plan-head { display: flex; align-items: center; gap: 10px; }
+.plan-head b { font-weight: 650; font-size: 15.5px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plan-meta { display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; }
+.plan-row .actions { margin: auto 0 0; gap: 6px; padding-top: 10px; border-top: 1px solid var(--stroke); }
+.plan-row .actions .danger-text { margin-left: auto; }
+.row-forms { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 0 28px; }
+.period-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); gap: 0 14px; align-items: start; }
+.periods-title { margin-top: 18px; }
+
 /* Вход */
 .login { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; }
 .login-box { width: 100%; max-width: 400px; }
@@ -208,15 +283,28 @@ button.tg-btn { cursor: pointer; color: var(--accent); font-weight: 600; }
 .cnt { margin-left: auto; background: var(--bad); color: #fff; font-size: 11.5px; font-weight: 650; border-radius: 20px; padding: 1px 7px; line-height: 18px; }
 .side-foot { margin-top: auto; padding: 14px 10px 4px; border-top: 1px solid var(--stroke); display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
 .side-foot span { flex: 1; min-width: 0; }
-.main { min-width: 0; padding: 20px 32px 48px; }
-.top { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+.main { min-width: 0; padding: 20px 32px 48px; container: main / inline-size; }
+.top { display: flex; align-items: center; gap: 10px; margin: 0 auto 20px; max-width: var(--pane-max); }
 .top h1 { font-size: 24px; font-weight: 650; outline: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top .ib.burger { display: none; }
 .lang { display: flex; border: 1px solid var(--stroke); border-radius: var(--radius-sm); overflow: hidden; background: var(--surface); flex: none; }
 .lang a { padding: 0 11px; min-height: 38px; display: grid; place-items: center; color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 650; }
 .lang a[aria-current] { background: var(--accent-soft); color: var(--accent); }
 .drawer-scrim, .bottom { display: none; }
-.pane { max-width: 1280px; }
+.pane { max-width: var(--pane-max); margin: 0 auto; }
+/* В одну колонку карточки идут в исходном порядке (order), а не по колонкам. */
+@container main (max-width: 959.98px) {
+  .cols.interleave > .col { display: contents; }
+}
+/* Раздел из одной небольшой формы не растягивается на весь экран. */
+.pane.narrow > .card { max-width: 920px; }
+@container main (min-width: 960px) {
+  .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cols.wide-left { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+  /* Боковая панель (форма создания, фильтры) справа от списка; на узком экране — над ним. */
+  .cols.with-aside { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); }
+  .cols.with-aside > .col:first-child { order: 2; position: sticky; top: 16px; }
+}
 
 /* Обзор */
 .overview-head { display: flex; align-items: center; gap: 12px; margin: -6px 0 14px; }
@@ -241,7 +329,7 @@ button.tg-btn { cursor: pointer; color: var(--accent); font-weight: 600; }
 
 /* Пользователи */
 .users-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-.users-split.user-open { grid-template-columns: minmax(0, 1fr) minmax(380px, 440px); }
+.users-split.user-open { grid-template-columns: minmax(0, 1fr) clamp(380px, 36%, 600px); }
 .user-detail { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; margin: 0; overscroll-behavior: contain; }
 .users-list { margin: 0; }
 .ulist { display: flex; flex-direction: column; }
@@ -299,6 +387,7 @@ dialog.dlg::backdrop { background: var(--scrim); }
   .main { padding: 0 14px calc(84px + env(safe-area-inset-bottom)); }
   .top { position: sticky; top: 0; z-index: 20; background: var(--bg); margin: 0 -14px 14px; padding: calc(10px + env(safe-area-inset-top)) 14px 10px; border-bottom: 1px solid var(--stroke); }
   .top h1 { font-size: 19px; flex: 1; }
+  .top .sp { display: none; }
   .top .ib.burger { display: inline-grid; }
   .top .lang { display: none; }
   .side .lang { display: flex; margin: 12px 10px 0; align-self: flex-start; }
@@ -308,6 +397,10 @@ dialog.dlg::backdrop { background: var(--scrim); }
   input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea { min-height: 46px; font-size: 16px; }
   .check { min-height: 46px; }
   .card { padding: 16px; border-radius: 14px; margin-bottom: 12px; }
+  .card > .actions:last-child, .card > form:last-child > .actions:last-child, .card .actions.foot { margin: 16px -16px -16px; padding: 12px 16px; border-radius: 0 0 14px 14px; }
+  .card > .actions:last-child .btn, .card .actions.foot .btn { flex: 1 1 auto; }
+  .cols, .col { gap: 12px; }
+  .pane { gap: 12px; }
   .tabs { margin: 0 -16px 14px; padding: 0 16px; }
   .grid2 { grid-template-columns: 1fr; }
   .two { grid-template-columns: 1fr; gap: 12px; margin-top: 12px; }

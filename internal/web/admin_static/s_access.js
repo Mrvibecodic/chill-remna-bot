@@ -10,8 +10,8 @@
   ref.input.disabled = true;
   const refAccessNote = h('small', {class: 'muted'});
   const accessStatus = statusLine();
-  const accessCard = card('', field(t('Режим'), accessSelect), keep.wrap, h('div', {class: 'actions'}, accessSave),
-    h('div', {class: 'sub'}, ref.wrap, refAccessNote), accessStatus);
+  const accessCard = columns([group(t('Режим доступа'), null, field(t('Режим'), accessSelect), keep.wrap, accessStatus, h('div', {class: 'actions'}, accessSave))],
+    [group(t('Рефералы'), null, ref.wrap, refAccessNote)]);
   function showRefAccessNote(d) {
     refAccessNote.textContent = d.ref_access && !d.referral_enabled
       ? t('Рефералка выключена — настройка не действует, пока её не включить.')
@@ -66,8 +66,10 @@
   const inviteUses = h('input', {type: 'number', min: '0', value: '0', inputMode: 'numeric', 'aria-label': t('Число использований')});
   const inviteCreate = button(t('Создать приглашение'), null, 'btn');
   const inviteList = h('div', {class: 'list'});
-  const invitesCard = card('', h('div', {class: 'grid2'}, field(t('Срок в днях (0 — без ограничения)'), inviteDays), field(t('Число использований (0 — без ограничения)'), inviteUses)),
-    h('div', {class: 'actions'}, inviteCreate), inviteList);
+  const invitesCard = h('div', {class: 'cols with-aside'},
+    h('div', {class: 'col'}, group(t('Создать приглашение'), null, fields(field(t('Срок в днях (0 — без ограничения)'), inviteDays), field(t('Число использований (0 — без ограничения)'), inviteUses)),
+      h('div', {class: 'actions'}, inviteCreate))),
+    h('div', {class: 'col'}, card('', inviteList)));
   async function loadInvites() {
     const d = await request('/api/admin/invites');
     inviteList.replaceChildren();
@@ -128,14 +130,15 @@
 
 {
   // Белый список.
-  const whiteInput = h('textarea', {rows: 3, placeholder: t('ID через пробел или запятую'), 'aria-label': t('ID через пробел или запятую')});
+  const whiteInput = h('textarea', {rows: 4, placeholder: t('ID через пробел или запятую')});
   const whiteAdd = button(t('Добавить ID'), null, 'btn');
   const whiteClear = button(t('Очистить весь список'), null, 'btn sec danger-text');
   const whiteItems = h('div', {class: 'list'});
   const whitePrev = button(t('Назад'), null, 'btn sec sm'), whiteNext = button(t('Вперёд'), null, 'btn sec sm');
   const whitePage = h('span');
-  const whiteCard = card('', whiteInput, h('div', {class: 'actions'}, whiteAdd, whiteClear), whiteItems,
-    h('div', {class: 'pager'}, whitePage, h('div', {class: 'pager-buttons'}, whitePrev, whiteNext)));
+  const whiteCard = h('div', {class: 'cols with-aside'},
+    h('div', {class: 'col'}, group(t('Добавить ID'), null, field(t('ID через пробел или запятую'), whiteInput), h('div', {class: 'actions'}, whiteAdd, h('div', {class: 'sp'}), whiteClear))),
+    h('div', {class: 'col'}, card('', whiteItems, h('div', {class: 'pager'}, whitePage, h('div', {class: 'pager-buttons'}, whitePrev, whiteNext)))));
   let whitePageNo = 0, whiteTotal = 0;
   const whiteSeq = sequence();
   async function loadWhitelist() {

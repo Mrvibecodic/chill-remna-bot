@@ -1,4 +1,7 @@
 'use strict';
+
+// Колонка настроек рядом со списком заявок.
+const p2pSideColumn = h('div', {class: 'col'});
 // Ручные платежи на проверке: чек, сумма пополнения, решение.
 
 {
@@ -58,18 +61,19 @@
   }
   const reloadP2P = () => loadP2P().catch(() => { p2pList.textContent = t('Не удалось загрузить заявки.'); });
   p2pRefresh.onclick = reloadP2P;
-  section({id: 'p2p', group: 'sales', title: 'Ручные платежи', icon: 'hand', cards: [p2pCard], load: reloadP2P});
+  section({id: 'p2p', group: 'sales', title: 'Ручные платежи', icon: 'hand', cards: [h('div', {class: 'cols with-aside'}, p2pSideColumn, h('div', {class: 'col'}, p2pCard))], load: reloadP2P});
 }
 
 {
   // Настройки переводов.
   const p2pEnabled = checkbox(t('Включить переводы')), p2pOpen = checkbox(t('Показывать реквизиты всем')), p2pRotate = checkbox(t('Чередовать реквизиты'));
   const p2pCurrency = h('input');
-  const p2pCards = h('textarea', {rows: 4, 'aria-label': t('Реквизиты для переводов, по одной строке'), placeholder: t('По одному реквизиту на строку')});
+  const p2pCards = h('textarea', {rows: 4, placeholder: t('По одному реквизиту на строку')});
   const p2pSettingsSave = button(t('Сохранить настройки'), null, 'btn');
   const p2pSettingsInfo = statusLine();
-  const p2pSettingsCard = card(t('Настройки переводов'), p2pEnabled.wrap, p2pOpen.wrap, p2pRotate.wrap, field(t('Валюта переводов (пусто — по умолчанию)'), p2pCurrency),
-    p2pCards, h('div', {class: 'actions'}, p2pSettingsSave), p2pSettingsInfo);
+  const p2pSettingsCard = group(t('Настройки переводов'), null, switches(p2pEnabled.wrap, p2pOpen.wrap, p2pRotate.wrap), field(t('Валюта переводов (пусто — по умолчанию)'), p2pCurrency),
+    field(t('Реквизиты для переводов, по одной строке'), p2pCards), p2pSettingsInfo, h('div', {class: 'actions'}, p2pSettingsSave));
+  p2pSideColumn.append(p2pSettingsCard);
   const loadP2PSettings = gatedLoad('loadP2PSettings', async () => {
     const d = await request('/api/admin/p2p/settings');
     p2pEnabled.input.checked = d.enabled;
@@ -101,5 +105,5 @@
       p2pSettingsSave.disabled = false;
     }
   };
-  extendSection('p2p', p2pSettingsCard, () => loadP2PSettings().catch(() => { p2pSettingsInfo.textContent = t('Не удалось загрузить настройки.'); }));
+  extendSection('p2p', null, () => loadP2PSettings().catch(() => { p2pSettingsInfo.textContent = t('Не удалось загрузить настройки.'); }));
 }

@@ -3,32 +3,40 @@
 
 {
   const trialFields = {};
-  const trialForm = h('div', {class: 'form'});
-  for (const [k, label] of [['enabled', 'Включён'], ['allow_buy', 'Разрешить покупку во время триала'], ['email', 'Разрешить для почтовых аккаунтов'], ['reset_unused', 'Возвращать неиспользованный триал']]) {
+  const trialSwitches = switches();
+  for (const [k, label] of [['enabled', 'Включён'], ['allow_buy', 'Разрешить покупку во время триала'], ['email', 'Разрешить для почтовых аккаунтов']]) {
     const c = checkbox(t(label));
-    trialForm.append(c.wrap);
+    trialSwitches.append(c.wrap);
     trialFields[k] = c.input;
   }
-  const numbers = h('div', {class: 'grid2'});
-  for (const [k, label, max] of [['days', 'Длительность, дней', null], ['traffic_gb', 'Трафик, ГБ (0 — безлимит)', null], ['device_limit', 'Лимит устройств (0 — по умолчанию)', null],
-    ['reset_unused_pct', 'Порог использованного трафика, %', 99], ['reset_unused_max', 'Максимум возвратов', 10]]) {
+  const numberInput = (k, max) => {
     const i = h('input', {type: 'number', min: '0', inputMode: 'numeric'});
     if (max !== null) i.max = String(max);
-    numbers.append(field(t(label), i));
     trialFields[k] = i;
+    return i;
+  };
+  const numbers = fields();
+  for (const [k, label, max] of [['days', 'Длительность, дней', null], ['traffic_gb', 'Трафик, ГБ (0 — безлимит)', null], ['device_limit', 'Лимит устройств (0 — по умолчанию)', null]]) {
+    numbers.append(field(t(label), numberInput(k, max)));
   }
   const trialStrategy = h('select');
   for (const v of ['', 'MONTH', 'WEEK', 'MONTH_ROLLING', 'DAY', 'NO_RESET']) trialStrategy.append(option(v, v || t('Как у базового тарифа')));
   numbers.append(field(t('Стратегия сброса трафика'), trialStrategy));
   trialFields.strategy = trialStrategy;
+  const resetUnused = checkbox(t('Возвращать неиспользованный триал'));
+  trialFields.reset_unused = resetUnused.input;
+  const resetFields = fields(field(t('Порог использованного трафика, %'), numberInput('reset_unused_pct', 99)), field(t('Максимум возвратов'), numberInput('reset_unused_max', 10)));
   const trialSquads = muted('');
   const trialSave = button(t('Сохранить'), null, 'btn');
-  trialForm.append(numbers, trialSquads, h('div', {class: 'actions'}, trialSave));
+  const trialForm = group(t('Настройки триала'), null, trialSwitches, numbers,
+    h('div', {class: 'sub'}, text('h3', t('Возврат неиспользованного триала')), resetUnused.wrap, resetFields),
+    trialSquads, h('div', {class: 'actions'}, trialSave));
 
   // Быстрая настройка: длительность, трафик, устройства и включение одним запросом.
   const quickTrialForm = h('form', {class: 'form'});
   const quickTrialStatus = statusLine();
-  const quickTrial = h('details', {class: 'group'}, text('summary', t('Быстрая настройка триала')), quickTrialForm, quickTrialStatus);
+  const quickTrial = h('details', {class: 'card fold'}, text('summary', t('Быстрая настройка триала')),
+    muted(t('Длительность, трафик и устройства одним сохранением; триал сразу включается.')), quickTrialForm, quickTrialStatus);
   const quickTrialInputs = {};
   const quickTrialTouched = new Set();
   const quickGrid = h('div', {class: 'grid2'});
@@ -100,7 +108,7 @@
   // Сквады триала.
   const trialSquadContent = h('div');
   const trialSquadReload = button(t('Обновить сквады'), null, 'btn sec sm');
-  const trialSquadEditor = h('div', {class: 'sub'}, h('div', {class: 'ch'}, text('h3', t('Сквады триала')), h('div', {class: 'sp'}), trialSquadReload), trialSquadContent);
+  const trialSquadEditor = h('section', {class: 'card'}, h('div', {class: 'card-head'}, text('h2', t('Сквады триала')), trialSquadReload), trialSquadContent);
   async function loadTrialSquads() {
     const [available, current] = await Promise.all([request('/api/admin/trial/squads'), request('/api/admin/trial')]);
     trialSquadContent.replaceChildren();
@@ -114,7 +122,7 @@
     const checks = squadChecks(trialSquadContent, available.internal, current.internal_squads || []);
     const select = squadSelect(available.external, current.external_squad_uuid || '', t('Нет'));
     const save = button(t('Сохранить сквады'), null, 'btn');
-    trialSquadContent.append(field(t('Внешний сквад'), select), h('div', {class: 'actions'}, save));
+    trialSquadContent.append(field(t('Внешний сквад'), select), h('div', {class: 'actions foot'}, save));
     save.onclick = async () => {
       save.disabled = true;
       try {
@@ -131,7 +139,7 @@
   const reloadTrialSquads = () => loadTrialSquads().catch(() => { trialSquadContent.textContent = t('Не удалось загрузить сквады.'); });
   trialSquadReload.onclick = reloadTrialSquads;
 
-  const trialCard = card('', quickTrial, trialForm, trialSquadEditor);
+  const trialCard = columns([trialForm], [quickTrial, trialSquadEditor]);
   section({id: 'trial', group: 'sales', title: 'Пробный период', icon: 'gift', cards: [trialCard], load: async () => {
     await loadTrial().catch(() => { trialSquads.textContent = t('Не удалось загрузить настройки триала.'); });
     await reloadTrialSquads();

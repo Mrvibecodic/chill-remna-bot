@@ -312,11 +312,28 @@ function statusLine() {
   p.setAttribute('role', 'status');
   return p;
 }
+// Поле с подписью; пояснение — под полем.
 function field(label, control, hint) {
-  const wrap = h('label', {class: 'field'}, h('span', {class: 'field-label', text: label}));
-  if (hint) wrap.append(h('small', {text: hint}));
-  wrap.append(control);
+  const wrap = h('label', {class: 'field'}, h('span', {class: 'field-label', text: label}), control);
+  if (hint) wrap.append(h('small', {class: 'muted', text: hint}));
   return wrap;
+}
+// Группа настроек: карточка с заголовком, пояснением и содержимым.
+function group(title, hint, ...children) {
+  return h('section', {class: 'card'}, h('div', {class: 'card-head'}, text('h2', title), hint ? muted(hint) : null), ...children);
+}
+// Колонки карточек: на широком экране рядом, на узком — одна под другой
+// в порядке колонок. columns([a, b], [c]) — a и b слева, c справа.
+function columns(...cols) {
+  return h('div', {class: 'cols'}, ...cols.map(list => h('div', {class: 'col'}, ...list)));
+}
+// Поля в сетке, число колонок зависит от ширины карточки.
+function fields(...children) {
+  return h('div', {class: 'grid2'}, ...children);
+}
+// Список переключателей настройки.
+function switches(...children) {
+  return h('div', {class: 'switches'}, ...children);
 }
 function checkbox(label, checked) {
   const input = h('input', {type: 'checkbox'});

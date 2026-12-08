@@ -3,7 +3,7 @@
 
 {
   const welcomeEditor = h('fieldset', {class: 'bare', disabled: true});
-  const welcomeText = h('textarea', {rows: 6, 'aria-label': t('Текст приветствия')});
+  const welcomeText = h('textarea', {rows: 8, 'aria-label': t('Текст приветствия')});
   const welcomeStyle = h('select');
   const welcomeStyleNames = new Map([['bold', 'Полужирный'], ['italic', 'Курсив'], ['underline', 'Подчёркивание'], ['strikethrough', 'Зачёркивание'], ['spoiler', 'Спойлер'],
     ['code', 'Моноширинный'], ['text_link', 'Ссылка'], ['pre', 'Блок кода'], ['blockquote', 'Цитата'], ['expandable_blockquote', 'Сворачиваемая цитата'],
@@ -28,16 +28,18 @@
   const welcomeTextInfo = statusLine();
   welcomeEditor.append(welcomeText, h('div', {class: 'grid2'}, field(t('Формат выделенного текста'), welcomeStyle), welcomeLinkLabel),
     h('div', {class: 'actions'}, welcomeFormat), welcomeFormattingList, welcomePreviewPanel, h('div', {class: 'actions'}, welcomeTextSave));
-  const welcomeURL = h('input', {placeholder: t('Ссылка на изображение; пусто — стандартное'), 'aria-label': t('Ссылка на изображение приветствия')});
+  const welcomeURL = h('input', {placeholder: t('Ссылка на изображение; пусто — стандартное')});
   const welcomeImageSave = button(t('Сохранить ссылку'), null, 'btn sec');
   const welcomeInfo = statusLine();
-  const welcomeFile = h('input', {type: 'file', accept: 'image/png,image/jpeg,image/webp', 'aria-label': t('Изображение приветствия')});
+  const welcomeFile = h('input', {type: 'file', accept: 'image/png,image/jpeg,image/webp'});
   const welcomeUpload = button(t('Загрузить изображение'), null, 'btn sec');
   const welcomePreview = h('img', {alt: t('Предпросмотр изображения приветствия'), class: 'logo-preview', hidden: true});
-  const welcomeCard = card('', muted(t('Выделите текст и выберите формат. Форматирование из Telegram сохраняется на неизменённых фрагментах.')),
-    welcomeEditor, h('div', {class: 'actions'}, welcomeTextReload), welcomeTextInfo,
-    h('div', {class: 'sub'}, text('h3', t('Изображение')), muted(t('Пустая ссылка возвращает стандартное изображение.')), h('div', {class: 'inline-form'}, welcomeURL, welcomeImageSave),
-      muted(t('Изображение отправляется боту в Telegram для сохранения.')), h('div', {class: 'inline-form'}, welcomeFile, welcomeUpload), welcomePreview, welcomeInfo));
+  const welcomeCard = h('div', {class: 'cols wide-left'},
+    h('div', {class: 'col'}, group(t('Текст приветствия'), t('Выделите текст и выберите формат. Форматирование из Telegram сохраняется на неизменённых фрагментах.'),
+      welcomeEditor, welcomeTextInfo, h('div', {class: 'actions'}, welcomeTextReload))),
+    h('div', {class: 'col'}, group(t('Изображение'), t('Пустая ссылка возвращает стандартное изображение.'),
+      h('div', {class: 'inline-form'}, field(t('Ссылка на изображение приветствия'), welcomeURL), welcomeImageSave),
+      h('div', {class: 'inline-form'}, field(t('Изображение приветствия'), welcomeFile, t('Изображение отправляется боту в Telegram для сохранения.')), welcomeUpload), welcomePreview, welcomeInfo)));
 
   let welcomeRevision = '', welcomeOriginalText = '', welcomeOriginalRanges = [], welcomePreviousText = '', welcomeRanges = [], welcomeDirty = false;
   const welcomeTextSeq = sequence(), welcomeImageSeq = sequence();

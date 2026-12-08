@@ -6,8 +6,8 @@
   const addSubSyncState = muted('');
   const addSubSyncRefresh = button(t('Обновить состояние'), null, 'btn sec sm');
   const syncButtons = h('div', {class: 'actions'});
-  const addSubCard = card('', addSubBody,
-    h('div', {class: 'sub'}, h('div', {class: 'ch'}, text('h3', t('Массовая синхронизация')), h('div', {class: 'sp'}), addSubSyncRefresh), addSubSyncState, syncButtons));
+  const addSubCard = columns([group(t('Настройки доп-подписки'), null, addSubBody)],
+    [h('section', {class: 'card'}, h('div', {class: 'card-head'}, text('h2', t('Массовая синхронизация')), addSubSyncRefresh), addSubSyncState, syncButtons)]);
   async function loadAddSub() {
     const d = await request('/api/admin/addsub');
     addSubBody.replaceChildren();
@@ -16,12 +16,12 @@
     const name = h('input', {value: d.name});
     const description = h('textarea', {rows: 3});
     description.value = d.description;
-    addSubBody.append(enabled.wrap, field(t('Трафик, ГБ (0 — безлимит)'), traffic), field(t('Название'), name), field(t('Описание'), description));
+    addSubBody.append(enabled.wrap, fields(field(t('Название'), name), field(t('Трафик, ГБ (0 — безлимит)'), traffic)), field(t('Описание'), description));
     let checks = null;
     try {
       const live = await request('/api/admin/trial/squads');
       if (live.internal_known) {
-        addSubBody.append(muted(t('Внутренние сквады')));
+        addSubBody.append(h('span', {class: 'field-label', text: t('Внутренние сквады')}));
         checks = squadChecks(addSubBody, live.internal, d.squads || []);
         const gone = (d.squads || []).filter(id => !(id in (live.internal || {})));
         if (gone.length) addSubBody.append(muted(t('Удалённые в панели сквады будут сняты: ') + gone.join(', ')));
@@ -50,7 +50,7 @@
         save.disabled = false;
       }
     };
-    addSubBody.append(h('div', {class: 'actions'}, save));
+    addSubBody.append(h('div', {class: 'actions foot'}, save));
   }
   for (const [only, label] of [[true, 'Обновить существующие'], [false, 'Создать или обновить для всех']]) {
     const b = button(t(label), null, 'btn sec');
@@ -93,9 +93,11 @@
       h('div', {class: 'tile'}, h('span', {text: t('Остаток на балансах')}), h('b', {text: (k < 0n ? '-' : '') + abs / 100n + ',' + String(abs % 100n).padStart(2, '0') + ' ₽'})),
       h('div', {class: 'tile'}, h('span', {text: t('Пользователей с балансом')}), h('b', {text: String(d.holders)}))));
     const inputs = {};
+    const list = switches();
+    walletBody.append(list);
     for (const [key, label] of [['topup', 'Разрешить пополнение'], ['hide_forecast', 'Скрыть прогноз расхода баланса']]) {
       const c = checkbox(t(label), d[key]);
-      walletBody.append(c.wrap);
+      list.append(c.wrap);
       inputs[key] = c.input;
     }
     const save = button(t('Сохранить'), null, 'btn');
@@ -116,8 +118,8 @@
         save.disabled = false;
       }
     };
-    walletBody.append(h('div', {class: 'actions'}, save));
+    walletBody.append(h('div', {class: 'actions foot'}, save));
   }
-  section({id: 'wallet', group: 'sales', title: 'Кошелёк', icon: 'wallet', cards: [walletCard],
+  section({id: 'wallet', narrow: true, group: 'sales', title: 'Кошелёк', icon: 'wallet', cards: [walletCard],
     load: () => loadWallet().catch(() => { walletBody.textContent = t('Не удалось загрузить кошелёк.'); })});
 }

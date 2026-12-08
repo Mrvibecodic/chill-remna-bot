@@ -4,7 +4,7 @@
 // добавляют свои кнопки в строку тарифа через planRowAction().
 
 const plansCard = card('');
-const planItems = h('div', {class: 'list'});
+const planItems = h('div', {class: 'plan-grid'});
 const planPricingCard = h('section', {class: 'card', hidden: true});
 const planRowActions = [];
 // action(code, plan) возвращает кнопку или null; order — место среди кнопок.
@@ -19,9 +19,10 @@ async function loadPlans() {
   planItems.replaceChildren();
   const actions = [...planRowActions].sort((a, b) => a.order - b.order);
   for (const p of data.items || []) {
-    const row = h('div', {class: 'row plan-row', dataset: {planCode: p.Code}},
-      h('div', {class: 'row-main'}, h('b', {text: p.Name || p.Code}),
-        h('span', {class: p.Enabled ? 'pill good' : 'pill mut', text: p.Enabled ? t('включён') : t('выключен')})));
+    const row = h('div', {class: 'plan-row', dataset: {planCode: p.Code}},
+      h('div', {class: 'plan-head'}, h('b', {text: p.Name || p.Code}),
+        h('span', {class: p.Enabled ? 'pill good' : 'pill mut', text: p.Enabled ? t('включён') : t('выключен')})),
+      planSummary(p));
     const buttons = h('div', {class: 'actions'});
     for (const {action} of actions) {
       const b = action(p.Code, p, row);
@@ -31,6 +32,13 @@ async function loadPlans() {
     planItems.append(row);
   }
   emit('plans-loaded', data.items || []);
+}
+// Кратко о тарифе в карточке списка: сроки с базовой ценой и лимиты.
+function planSummary(p) {
+  const prices = (p.Durations || []).filter(d => d.base !== undefined && d.base !== '').map(d => d.months + t(' мес.') + ' — ' + d.base + ' ' + (p.Currency || '₽'));
+  const limits = [p.Kind === 'traffic' ? t('Пакет трафика') : '', t('трафик: ') + (p.TrafficGB ? p.TrafficGB + t(' ГБ') : t('безлимит')),
+    p.DeviceLimit ? t('устройств: ') + p.DeviceLimit : ''].filter(Boolean);
+  return h('div', {class: 'plan-meta'}, prices.length ? h('span', {text: prices.join(' · ')}) : null, h('span', {class: 'muted', text: limits.join(' · ')}));
 }
 function reloadPlans() {
   return loadPlans().catch(() => { planItems.textContent = t('Не удалось загрузить тарифы.'); });
@@ -109,7 +117,7 @@ newPlan.onclick = async () => {
   }
   await loadPlans().catch(() => uiAlert(t('Тариф создан, но список не обновился. Обновите страницу, прежде чем создавать ещё один.')));
 };
-const plansToolbar = h('div', {class: 'actions'}, newPlan);
+const plansToolbar = h('div', {class: 'card-head'}, text('h2', t('Тарифы')), newPlan);
 plansCard.append(plansToolbar, planItems);
 
 // Карточка «Цены и лимиты» открывается под списком.
@@ -123,6 +131,8 @@ async function openPlanPricing(code) {
   if (!plan) throw Error('plan missing');
   planPricingCard.replaceChildren(planPanelHeader(planPricingCard, t('Цены и лимиты: ') + (plan.Name || code)));
   planPricingCard.hidden = false;
+  const general = h('div', {class: 'row-forms'});
+  planPricingCard.append(general);
   const url = '/api/admin/plans/' + encodeURIComponent(code) + '/pricing';
   function addField(container, label, fieldKey, value, options = {}) {
     const {months = 0, hint = '', choices, numeric = false} = options;
@@ -153,15 +163,17 @@ async function openPlanPricing(code) {
       }
     };
   }
-  addField(planPricingCard, t('Валюта'), 'currency', plan.Currency, {hint: t('Пустое поле — валюта по умолчанию.')});
-  addField(planPricingCard, t('Лимит устройств тарифа'), 'device_limit', plan.DeviceLimit || 0, {numeric: true, hint: t('0 — настройка панели.')});
+  addField(general, t('Валюта'), 'currency', plan.Currency, {hint: t('Пустое поле — валюта по умолчанию.')});
+  addField(general, t('Лимит устройств тарифа'), 'device_limit', plan.DeviceLimit || 0, {numeric: true, hint: t('0 — настройка панели.')});
   if (plan.Kind !== 'traffic') {
-    if (code === 'base') planPricingCard.append(quickBasePlanForm(plan));
-    addField(planPricingCard, t('Сброс трафика'), 'strategy', plan.Strategy, {choices: ['MONTH', 'WEEK', 'MONTH_ROLLING', 'DAY', 'NO_RESET']});
-    addField(planPricingCard, t('Трафик тарифа на период сброса, ГБ'), 'plan_traffic', plan.TrafficGB || 0, {numeric: true, hint: t('0 — безлимит. Его берут сроки без своего лимита.')});
+    if (code === 'base') planPricingCard.insertBefore(quickBasePlanForm(plan), general);
+    addField(general, t('Сброс трафика'), 'strategy', plan.Strategy, {choices: ['MONTH', 'WEEK', 'MONTH_ROLLING', 'DAY', 'NO_RESET']});
+    addField(general, t('Трафик тарифа на период сброса, ГБ'), 'plan_traffic', plan.TrafficGB || 0, {numeric: true, hint: t('0 — безлимит. Его берут сроки без своего лимита.')});
+    const periods = h('div', {class: 'period-grid'});
+    planPricingCard.append(h('h3', {class: 'periods-title', text: t('Сроки')}), periods);
     for (const months of [1, 3, 6, 12]) {
       const duration = (plan.Durations || []).find(item => item.months === months) || {};
-      const group = h('details', {class: 'group'}, text('summary', months + t(' мес.')));
+      const group = h('details', {class: 'group'}, text('summary', months + t(' мес.') + (duration.base ? ' · ' + duration.base + ' ' + (plan.Currency || '₽') : '')));
       const inherit = {months, numeric: true, hint: t('0 — наследовать настройку тарифа.')};
       addField(group, t('Базовая цена'), 'base', duration.base, {months, hint: t('Пустая цена снимает период с продажи.')});
       addField(group, t('Цена перевода'), 'p2p', duration.p2p, {months, hint: t('Пустая цена — базовая цена.')});
@@ -169,7 +181,7 @@ async function openPlanPricing(code) {
       addField(group, t('Цена Stars'), 'stars', duration.stars || 0, {months, numeric: true, hint: t('0 выключает оплату Stars для этого периода.')});
       addField(group, t('Трафик, ГБ'), 'traffic', duration.traffic_gb ?? '-', {months, hint: t('«-» — как у тарифа, 0 — безлимит.')});
       addField(group, t('Лимит устройств'), 'devices', duration.device_limit || 0, inherit);
-      planPricingCard.append(group);
+      periods.append(group);
     }
   }
   planPricingCard.scrollIntoView({behavior: 'smooth', block: 'start'});
@@ -520,10 +532,10 @@ planRowAction(85, (code, p) => p.Kind === 'traffic' ? button(t('Трафик и 
 // Экспорт и импорт тарифа.
 planRowAction(95, code => h('a', {class: 'btn sec sm', href: '/api/admin/plans/' + encodeURIComponent(code) + '/export', text: t('Экспорт')}));
 {
-  const planImportFile = h('input', {type: 'file', accept: '.json,application/json', 'aria-label': t('Импорт тарифа')});
+  const planImportFile = h('input', {type: 'file', accept: '.json,application/json'});
   const planImportPreview = button(t('Проверить файл'), null, 'btn sec');
   const planImportInfo = h('div');
-  plansCard.append(h('details', {class: 'group'}, text('summary', t('Импорт тарифа')), h('div', {class: 'inline-form'}, planImportFile, planImportPreview), planImportInfo));
+  plansCard.append(h('details', {class: 'group'}, text('summary', t('Импорт тарифа')), h('div', {class: 'inline-form'}, field(t('Файл тарифа (JSON)'), planImportFile), planImportPreview), planImportInfo));
   planImportFile.onchange = () => planImportInfo.replaceChildren();
   planImportPreview.onclick = async () => {
     const file = planImportFile.files[0];
