@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -435,6 +436,16 @@ func TestYooMoney_OAuthFlow(t *testing.T) {
 	if msg := a.HandleYooMoneyOAuth(ctx, a.ymAuthState, "c0de", ""); !strings.Contains(msg, "сохранён") || a.ymConfig().Token != "tok-ok" {
 		t.Fatalf("токен не сохранён: %q token=%q", msg, a.ymConfig().Token)
 	}
+	saved := a.store
+	a.mu.Lock()
+	a.botCfg.YooMoney.Token = "old"
+	a.mu.Unlock()
+	a.store = &adminConfigStore{Storage: saved, err: errors.New("write failed")}
+	a.handleCallback(ctx, cb(100, "ym:auth"))
+	if msg := a.HandleYooMoneyOAuth(ctx, a.ymAuthState, "c0de", ""); !strings.Contains(msg, "не удалась") || a.ymConfig().Token != "old" {
+		t.Fatalf("сбой записи выдан за успех: %q token=%q", msg, a.ymConfig().Token)
+	}
+	a.store = saved
 	// Отказ пользователя на стороне ЮMoney.
 	a.handleCallback(ctx, cb(100, "ym:auth"))
 	if msg := a.HandleYooMoneyOAuth(ctx, a.ymAuthState, "", "access_denied"); !strings.Contains(msg, "access_denied") {

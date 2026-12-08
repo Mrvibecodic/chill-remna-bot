@@ -425,17 +425,18 @@ func (a *App) showUserPayment(ctx context.Context, chatID, pid int64, page int, 
 	rows := [][]models.InlineKeyboardButton{
 		{btn(i18n.T(lang, "upay.btn_list"), "usr:pays:"+uid+":"+strconv.Itoa(page)), btn(i18n.T(lang, "btn.home"), "menu:home")},
 	}
+	noticeRows := paymentNoticeRows(lang, p, page, all)
 	if all {
 		// Из общей истории — тем же видом, что и история: закрытой и с
 		// картинкой «Продаж», чтобы переход правил сообщение на месте. Номер
 		// платежа для копирования — в карточке из платежей пользователя.
-		a.sendPayKB(withAdminClosed(ctx), chatID, strings.Join(lines, "\n"), [][]models.InlineKeyboardButton{
+		a.sendPayKB(withAdminClosed(ctx), chatID, strings.Join(lines, "\n"), append(noticeRows, [][]models.InlineKeyboardButton{
 			{btn(i18n.T(lang, "paylog.btn_user"), "usr:pays:"+uid+":0")},
 			{btn(i18n.T(lang, "upay.btn_history"), "pay:page:"+strconv.Itoa(page)), btn(i18n.T(lang, "btn.home"), "menu:home")},
-		})
+		}...))
 		return
 	}
-	a.sendUsrKB(ctx, chatID, strings.Join(lines, "\n"), rows)
+	a.sendUsrKB(ctx, chatID, strings.Join(lines, "\n"), append(noticeRows, rows...))
 }
 
 func payStatusKey(status string) string {

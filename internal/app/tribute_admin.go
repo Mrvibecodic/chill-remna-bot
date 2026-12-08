@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"html"
 	"strconv"
 	"strings"
@@ -50,13 +51,12 @@ func (a *App) onTributeAdmin(ctx context.Context, chatID int64, val string) {
 	action, arg, _ := strings.Cut(val, ":")
 	switch action {
 	case "toggle":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.Tribute.Enabled = !a.botCfg.Tribute.Enabled
+		err := a.editGatewayConfig(ctx, model.PayMethodTribute, func(cfg *model.BotConfig) {
+			cfg.Tribute.Enabled = !cfg.Tribute.Enabled
+		})
+		if a.telegramGatewaySaved(ctx, chatID, err) {
+			a.showTributeAdmin(ctx, chatID)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showTributeAdmin(ctx, chatID)
 	case "key":
 		a.getUI(chatID).adminInput = "trb_key"
 		a.askInput(ctx, chatID, i18n.T(lang, "trb.ask_key"), "menu:tribute")
@@ -73,6 +73,7 @@ func (a *App) onTributeAdmin(ctx context.Context, chatID int64, val string) {
 		code, idStr, _ := strings.Cut(arg, ":")
 		id, err := strconv.ParseInt(idStr, 10, 64)
 		if err != nil || id <= 0 {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.showTributePlan(ctx, chatID, code)
 			return
 		}
@@ -98,17 +99,20 @@ func (a *App) onTributeAdmin(ctx context.Context, chatID int64, val string) {
 		ui.planCode = p.Code
 		a.askInput(ctx, chatID, i18n.T(lang, "trb.ask_plurl", planTitleHTML(lang, p)), "trb:pl:"+p.Code)
 	case "rm":
-		a.unbindTribute(ctx, arg)
-		a.showTributePlan(ctx, chatID, arg)
+		if a.telegramTributeLinkSaved(ctx, chatID, a.unbindTribute(ctx, arg)) {
+			a.showTributePlan(ctx, chatID, arg)
+		}
 	case "fg", "fgy":
 		id, err := strconv.ParseInt(arg, 10, 64)
 		if err != nil || id <= 0 {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.showTributePlans(ctx, chatID)
 			return
 		}
 		if action == "fgy" {
-			a.forgetTribute(ctx, id)
-			a.showTributePlans(ctx, chatID)
+			if a.telegramTributeLinkSaved(ctx, chatID, a.forgetTribute(ctx, id)) {
+				a.showTributePlans(ctx, chatID)
+			}
 			return
 		}
 		a.askForgetTribute(ctx, chatID, id)
@@ -123,21 +127,36 @@ func (a *App) setTributeField(ctx context.Context, chatID int64, field, text str
 	// ВСЕМ сообщением, и человек, нажавший «оплатить через Tribute», не
 	// получает ничего.
 	if field == "trb_url" && text != "" && !validButtonURL(text) {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.sendHome(ctx, chatID, i18n.T(a.lang(chatID), "trb.url_bad"))
 		return
 	}
-	a.mu.Lock()
-	if a.botCfg != nil {
-		switch field {
-		case "trb_key":
-			a.botCfg.Tribute.APIKey = text
-		case "trb_url":
-			a.botCfg.Tribute.PayURL = text
-		}
+	var update model.AdminGatewayUpdate
+	switch field {
+	case "trb_key":
+		update.Secret = &text
+	case "trb_url":
+		update.ReturnURL = &text
+	default:
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+		return
 	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
-	a.showTributeAdmin(ctx, chatID)
+	err := a.editGatewayConfig(ctx, model.PayMethodTribute, func(cfg *model.BotConfig) {
+		applyGatewayUpdate(cfg, model.PayMethodTribute, update)
+	})
+	if a.telegramGatewaySaved(ctx, chatID, err) {
+		a.showTributeAdmin(ctx, chatID)
+	}
+}
+
+func (a *App) telegramTributeLinkSaved(ctx context.Context, chatID int64, err error) bool {
+	if errors.Is(err, errTributeLinkMissing) {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+		a.sendPayKB(ctx, chatID, i18n.T(a.lang(chatID), "trb.sub_gone"),
+			[][]models.InlineKeyboardButton{navBack(a.lang(chatID), "trb:plans")})
+		return false
+	}
+	return a.telegramGatewaySaved(ctx, chatID, err)
 }
 
 // tributePlanRow — тариф для экранов привязки. «Базовый» без строки (сбой
@@ -444,6 +463,7 @@ func (a *App) pickTributeSub(ctx context.Context, chatID int64, code string, id 
 	lang := a.lang(chatID)
 	subs, err := a.tributeSubs(ctx)
 	if err != nil {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.sendPayKB(ctx, chatID, i18n.T(lang, "trb.list_fail", shortErr(err)),
 			[][]models.InlineKeyboardButton{navBack(lang, "trb:pl:"+code)})
 		return
@@ -454,6 +474,7 @@ func (a *App) pickTributeSub(ctx context.Context, chatID int64, code string, id 
 			return
 		}
 	}
+	setTelegramAuditStatus(ctx, telegramAuditFailed)
 	a.sendPayKB(ctx, chatID, i18n.T(lang, "trb.sub_gone"), [][]models.InlineKeyboardButton{navBack(lang, "trb:ls:"+code)})
 }
 
@@ -464,129 +485,28 @@ func (a *App) bindTribute(ctx context.Context, chatID int64, code string, s trib
 	lang := a.lang(chatID)
 	p := a.tributePlanRow(ctx, code)
 	if p == nil {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.showTributePlans(ctx, chatID)
 		return
 	}
-	var pers []string
-	for _, per := range s.Periods {
-		if per.Period != "" {
-			pers = append(pers, per.Period)
-		}
-	}
-	a.mu.Lock()
-	if a.botCfg == nil {
-		a.mu.Unlock()
-		return
-	}
-	cur := a.botCfg.Tribute
-	if other := cur.LinkBySub(s.ID); other != nil && other.Plan != p.Code {
-		taken, old := other.Plan, other.Old
-		a.mu.Unlock()
-		name := html.EscapeString(taken)
-		if op := a.tributePlanRow(ctx, taken); op != nil {
+	err := a.editTribute(ctx, func(c *model.TributeConfig) error { return tributeBind(c, p.Code, s) })
+	var taken *tributeSubscriptionTaken
+	if errors.As(err, &taken) {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+		name := html.EscapeString(taken.plan)
+		if op := a.tributePlanRow(ctx, taken.plan); op != nil {
 			name = planTitleHTML(lang, op)
 		}
 		key := "trb.sub_taken"
-		if old {
+		if taken.old {
 			key = "trb.sub_taken_old"
 		}
 		a.sendPayKB(ctx, chatID, i18n.T(lang, key, name), [][]models.InlineKeyboardButton{navBack(lang, "trb:pl:"+p.Code)})
 		return
 	}
-	next := model.TributeLink{Plan: p.Code, SubID: s.ID, Name: s.Name, Periods: pers}
-	// Подписка, на которую вела ссылка тарифа: текущая, а после «Отвязать» —
-	// последняя прежняя.
-	prevSub := int64(0)
-	if l := cur.LinkFor(p.Code); l != nil {
-		prevSub = l.SubID
-	} else {
-		for _, l := range cur.Links {
-			if l.Plan == p.Code && l.Old {
-				prevSub = l.SubID
-			}
-		}
+	if a.telegramGatewaySaved(ctx, chatID, err) {
+		a.showTributePlan(ctx, chatID, p.Code)
 	}
-	// Срез привязок заменяется целиком: копии конфига, снятые раньше, делят
-	// с ним память и читаются без замка.
-	links := make([]model.TributeLink, 0, len(cur.Links)+2)
-	for _, l := range cur.Links {
-		if l.SubID == s.ID && l.SubID != 0 {
-			// Та же подписка (текущая или прежняя) — её заменит next. Без
-			// ответа API имя и периоды остаются прежними.
-			if next.Name == "" && len(next.Periods) == 0 {
-				next.Name, next.Periods = l.Name, l.Periods
-			}
-			if !l.Old {
-				next.URL = l.URL
-			}
-			continue
-		}
-		if l.Plan == p.Code && !l.Old {
-			if l.SubID == 0 {
-				// Была только ссылка, подписки не было — ссылка остаётся.
-				next.URL = l.URL
-				continue
-			}
-			// Другая подписка уходит в прежние; её ссылка — ссылка на ту
-			// подписку, у новой она была бы чужой.
-			l.Old, l.URL = true, ""
-		}
-		links = append(links, l)
-	}
-	links = append(links, next)
-	a.botCfg.Tribute.Links = links
-	if p.Code == model.PlanCodeBase && prevSub != 0 && prevSub != s.ID {
-		// Ссылка «Базового» вела на прежнюю подписку — продавать новую она не
-		// может, как и ссылка любого тарифа после перепривязки.
-		a.botCfg.Tribute.PayURL = ""
-	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
-	a.showTributePlan(ctx, chatID, p.Code)
-}
-
-// unbindTribute снимает текущую подписку тарифа: кнопки Tribute у тарифа
-// больше нет. Подписка остаётся за тарифом прежней — её подписчики платят за
-// него и продолжают его получать; совсем забыть подписку можно отдельной
-// кнопкой. У «Базового» ссылка оплаты живёт отдельно (PayURL) и остаётся.
-func (a *App) unbindTribute(ctx context.Context, code string) {
-	a.mu.Lock()
-	if a.botCfg == nil || a.botCfg.Tribute.LinkFor(code) == nil {
-		a.mu.Unlock()
-		return
-	}
-	links := make([]model.TributeLink, 0, len(a.botCfg.Tribute.Links))
-	for _, l := range a.botCfg.Tribute.Links {
-		if l.Plan == code && !l.Old {
-			if l.SubID == 0 {
-				continue
-			}
-			l.Old, l.URL = true, ""
-		}
-		links = append(links, l)
-	}
-	a.botCfg.Tribute.Links = links
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
-}
-
-// forgetTribute удаляет подписку из привязок совсем: дальше она ведёт себя
-// как непривязанная.
-func (a *App) forgetTribute(ctx context.Context, subID int64) {
-	a.mu.Lock()
-	if a.botCfg == nil || a.botCfg.Tribute.LinkBySub(subID) == nil {
-		a.mu.Unlock()
-		return
-	}
-	links := make([]model.TributeLink, 0, len(a.botCfg.Tribute.Links))
-	for _, l := range a.botCfg.Tribute.Links {
-		if l.SubID != subID {
-			links = append(links, l)
-		}
-	}
-	a.botCfg.Tribute.Links = links
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
 }
 
 // setTributeLinkField — ввод ID подписки или ссылки оплаты для тарифа.
@@ -595,61 +515,29 @@ func (a *App) setTributeLinkField(ctx context.Context, chatID int64, code, field
 	text = strings.TrimSpace(text)
 	p := a.tributePlanRow(ctx, code)
 	if p == nil {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.showTributePlans(ctx, chatID)
 		return
 	}
 	switch field {
 	case "trb_plid":
-		id, err := strconv.ParseInt(strings.TrimPrefix(text, "#"), 10, 64)
-		if err != nil || id <= 0 {
+		id, err := parseTributeSubscriptionID(text)
+		if err != nil {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendPayKB(ctx, chatID, i18n.T(lang, "trb.id_bad"), [][]models.InlineKeyboardButton{navBack(lang, "trb:pl:"+p.Code)})
 			return
 		}
-		// Название и периоды — по возможности из API; без них привязка всё
-		// равно работает, экран лишь не покажет периоды.
-		s := tribute.Subscription{ID: id}
-		if subs, err := a.tributeSubs(ctx); err == nil {
-			for _, x := range subs {
-				if x.ID == id {
-					s = x
-					break
-				}
-			}
-		}
-		a.bindTribute(ctx, chatID, p.Code, s)
+		a.bindTribute(ctx, chatID, p.Code, a.tributeManualSubscription(ctx, id))
 	case "trb_plurl":
 		// Ссылка уходит в кнопку: битый адрес Telegram отвергает вместе со
 		// всем сообщением.
 		if !validButtonURL(text) {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendPayKB(ctx, chatID, i18n.T(lang, "trb.url_bad"), [][]models.InlineKeyboardButton{navBack(lang, "trb:pl:"+p.Code)})
 			return
 		}
-		a.mu.Lock()
-		if a.botCfg == nil {
-			a.mu.Unlock()
-			return
+		if a.telegramGatewaySaved(ctx, chatID, a.setTributePlanURL(ctx, p.Code, text)) {
+			a.showTributePlan(ctx, chatID, p.Code)
 		}
-		if p.Code == model.PlanCodeBase {
-			a.botCfg.Tribute.PayURL = text
-		} else {
-			cur := a.botCfg.Tribute.Links
-			links := make([]model.TributeLink, 0, len(cur)+1)
-			found := false
-			for _, l := range cur {
-				// Только текущая привязка: прежние подписки кнопкой не продаются.
-				if l.Plan == p.Code && !l.Old {
-					l.URL = text
-					found = true
-				}
-				links = append(links, l)
-			}
-			if !found {
-				links = append(links, model.TributeLink{Plan: p.Code, URL: text})
-			}
-			a.botCfg.Tribute.Links = links
-		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showTributePlan(ctx, chatID, p.Code)
 	}
 }

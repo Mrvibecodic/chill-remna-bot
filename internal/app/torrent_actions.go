@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"html"
 	"strconv"
 	"strings"
 
 	"remnabot/internal/i18n"
+	"remnabot/internal/model"
 )
 
 // errMaxLen — предел на текст ошибки панели в сообщении админу. Через
@@ -32,33 +34,40 @@ func (a *App) torrentUnblockIP(ctx context.Context, chatID int64, ip string) {
 	ip = strings.TrimSpace(ip)
 	panel := a.panelClient()
 	if panel == nil {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.notify(ctx, chatID, i18n.T(lang, "torj.no_panel"))
 		return
 	}
-	if err := panel.UnblockIP(ctx, ip); err != nil {
+	err := a.AdminWebTorrentUnblock(ctx, ip)
+	if errors.Is(err, model.ErrTorrentUnblockPartial) {
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
+		a.notify(ctx, chatID, i18n.T(lang, "torj.unb_partial", escapeName(ip)))
+		return
+	}
+	setTelegramAuditError(ctx, err)
+	if err != nil {
 		a.log.Warn("торрент-блокер: снятие блокировки", "ip", ip, "err", err)
 		a.notify(ctx, chatID, i18n.T(lang, "torj.unb_fail", escapeErr(err)))
 		return
 	}
 	a.log.Info("торрент-блокер: блокировка снята вручную", "ip", ip)
-	a.closeTorrentBlocks(ctx, ip)
 	a.notify(ctx, chatID, i18n.T(lang, "torj.unb_ok", escapeName(ip)))
 }
 
 // closeTorrentBlocks закрывает записи журнала по адресу и уведомляет людей —
 // иначе тикер прислал бы «блокировка снята» ещё раз в исходный срок, когда это
 // уже неправда. Решение о самой отправке принимает общий deliverUnblocks.
-func (a *App) closeTorrentBlocks(ctx context.Context, ip string) {
+func (a *App) closeTorrentBlocks(ctx context.Context, ip string) bool {
 	st := a.storeRef()
 	if st == nil {
-		return
+		return false
 	}
 	pending, err := st.PendingTorrentUnblocksByIP(ctx, ip)
 	if err != nil {
 		a.log.Warn("торрент-блокер: выборка записей по IP", "err", err)
-		return
+		return false
 	}
-	a.deliverUnblocks(ctx, st, pending, false)
+	return a.deliverUnblocks(ctx, st, pending, false)
 }
 
 // torrentIgnoreUser добавляет пользователя панели в исключения торрент-блокера
@@ -67,29 +76,36 @@ func (a *App) torrentIgnoreUser(ctx context.Context, chatID int64, arg string) {
 	lang := a.lang(chatID)
 	uid, err := strconv.ParseInt(strings.TrimSpace(arg), 10, 64)
 	if err != nil || uid <= 0 {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.notify(ctx, chatID, i18n.T(lang, "torj.ign_bad_id"))
 		return
 	}
 	panel := a.panelClient()
 	if panel == nil {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.notify(ctx, chatID, i18n.T(lang, "torj.no_panel"))
 		return
 	}
-	changed, already, err := panel.TorrentIgnoreUser(ctx, uid)
+	changed, already, err := a.AdminWebTorrentIgnore(ctx, uid)
 	switch {
 	case err != nil && changed > 0:
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
 		// Часть конфигов уже изменена — молчать об этом нельзя, иначе админ
 		// решит, что не применилось ничего.
 		a.log.Warn("торрент-блокер: исключение применено частично", "user_id", uid, "configs", changed, "err", err)
 		a.notify(ctx, chatID, i18n.T(lang, "torj.ign_partial", changed, escapeErr(err)))
 	case err != nil:
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.log.Warn("торрент-блокер: исключение пользователя", "user_id", uid, "err", err)
 		a.notify(ctx, chatID, i18n.T(lang, "torj.ign_fail", escapeErr(err)))
 	case already:
+		setTelegramAuditStatus(ctx, telegramAuditOK)
 		a.notify(ctx, chatID, i18n.T(lang, "torj.ign_already", uid))
 	case changed == 0:
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.notify(ctx, chatID, i18n.T(lang, "torj.ign_none"))
 	default:
+		setTelegramAuditStatus(ctx, telegramAuditOK)
 		a.log.Info("торрент-блокер: пользователь в исключениях", "user_id", uid, "configs", changed)
 		a.notify(ctx, chatID, i18n.T(lang, "torj.ign_ok", uid, changed))
 	}

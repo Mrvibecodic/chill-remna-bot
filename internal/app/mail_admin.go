@@ -9,6 +9,7 @@ import (
 
 	"remnabot/internal/assets"
 	"remnabot/internal/i18n"
+	"remnabot/internal/mailer"
 	"remnabot/internal/model"
 )
 
@@ -152,6 +153,7 @@ func (a *App) setMailField(ctx context.Context, chatID int64, field, val string)
 	a.mu.Lock()
 	if a.botCfg != nil {
 		m := &a.botCfg.Mail
+		prev := *m
 		switch field {
 		case "from":
 			m.From = val
@@ -174,6 +176,7 @@ func (a *App) setMailField(ctx context.Context, chatID int64, field, val string)
 		case "apikey":
 			m.APIKey = val
 		}
+		dropMovedMailSecrets(prev, m)
 		a.botCfg.NormalizeMail()
 	}
 	a.mu.Unlock()
@@ -193,12 +196,19 @@ func (a *App) sendTestMail(ctx context.Context, chatID int64) {
 		a.sendHome(ctx, chatID, i18n.T(lang, "mail.incomplete"))
 		return
 	}
-	brand := a.cabinetBrand(lang)
-	err := a.sendMail(ctx, m.From, i18n.T(lang, "mail.test_subject", brand),
-		i18n.T(lang, "mail.test_text", brand), mailHTML(brand, i18n.T(lang, "mail.test_text", brand), "", "", ""))
+	err := a.sendMailTest(ctx, m, lang)
 	if err != nil {
 		a.sendHome(ctx, chatID, i18n.T(lang, "mail.test_fail", escapeName(err.Error())))
 		return
 	}
 	a.sendHome(ctx, chatID, i18n.T(lang, "mail.test_ok", escapeName(m.From)))
+}
+
+func (a *App) sendMailTest(ctx context.Context, m model.MailConfig, lang string) error {
+	if !m.MailReady() {
+		return errMailOff
+	}
+	brand := a.cabinetBrand(lang)
+	text := i18n.T(lang, "mail.test_text", brand)
+	return mailer.Send(ctx, mailerConfig(m), mailer.Message{To: m.From, Subject: i18n.T(lang, "mail.test_subject", brand), Text: text, HTML: mailHTML(brand, text, "", "", "")})
 }

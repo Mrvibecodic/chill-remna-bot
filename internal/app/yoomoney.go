@@ -593,14 +593,38 @@ func (a *App) HandleYooMoneyOAuth(ctx context.Context, state, code, errCode stri
 		report(i18n.T(alang, "ym.admin_oauth_other", escapeName(account), escapeName(cfg.Receiver)))
 		return i18n.T(alang, "ym.oauth_mismatch", account, cfg.Receiver)
 	}
-	a.mu.Lock()
-	if a.botCfg != nil {
-		a.botCfg.YooMoney.Token = token
+	if err := a.saveYooMoneyToken(ctx, cfg.Receiver, token); err != nil {
+		a.log.Warn("yoomoney oauth: save token", "err", err)
+		return fail("не удалось сохранить токен")
 	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
 	report(i18n.T(alang, "ym.admin_oauth_ok", escapeName(account)))
 	return i18n.T(alang, "ym.oauth_ok", account)
+}
+
+func (a *App) saveYooMoneyToken(ctx context.Context, receiver, token string) error {
+	a.cfgSaveMu.Lock()
+	defer a.cfgSaveMu.Unlock()
+	if a.restoring.Load() {
+		return errRestoring
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.botCfg == nil || a.store == nil {
+		return errNotConfigured
+	}
+	if ymDigits(a.botCfg.YooMoney.Receiver) != ymDigits(receiver) {
+		return errors.New("receiver changed")
+	}
+	cfg, err := a.botCfg.Clone()
+	if err != nil {
+		return err
+	}
+	cfg.YooMoney.Token = token
+	if err := a.store.SaveConfig(ctx, cfg); err != nil {
+		return err
+	}
+	a.botCfg.YooMoney.Token = token
+	return nil
 }
 
 // ymDigits — номер кошелька без пробелов и прочих разделителей.
@@ -677,6 +701,7 @@ func (a *App) onYooMoneyAdmin(ctx context.Context, chatID int64, val string) {
 		// уведомления не проверить, без токена — оплату, без кошелька —
 		// некуда платить.
 		if !cfg.Enabled && !cfg.Ready() {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendKB(ctx, chatID, i18n.T(lang, "ym.not_ready"), [][]models.InlineKeyboardButton{navBack(lang, "menu:yoomoney")})
 			return
 		}
@@ -685,29 +710,27 @@ func (a *App) onYooMoneyAdmin(ctx context.Context, chatID int64, val string) {
 		// читается у другого, и ни одна оплата не подтвердится — молча.
 		if !cfg.Enabled {
 			if msg := a.ymWalletMismatch(ctx, lang, cfg); msg != "" {
+				setTelegramAuditStatus(ctx, telegramAuditFailed)
 				a.sendKB(ctx, chatID, msg, [][]models.InlineKeyboardButton{navBack(lang, "menu:yoomoney")})
 				return
 			}
 		}
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.YooMoney.Enabled = !a.botCfg.YooMoney.Enabled
+		next := cfg
+		next.Enabled = !cfg.Enabled
+		if a.telegramGatewaySaved(ctx, chatID, a.saveYooMoneyConfig(ctx, cfg, next)) {
+			a.showYooMoneyAdmin(ctx, chatID)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showYooMoneyAdmin(ctx, chatID)
 	case "paytype":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			if yoomoney.PayTypeOrDefault(a.botCfg.YooMoney.PayType) == yoomoney.PayTypeWallet {
-				a.botCfg.YooMoney.PayType = yoomoney.PayTypeCard
-			} else {
-				a.botCfg.YooMoney.PayType = yoomoney.PayTypeWallet
-			}
+		cfg := a.ymConfig()
+		next := cfg
+		if yoomoney.PayTypeOrDefault(cfg.PayType) == yoomoney.PayTypeWallet {
+			next.PayType = yoomoney.PayTypeCard
+		} else {
+			next.PayType = yoomoney.PayTypeWallet
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showYooMoneyAdmin(ctx, chatID)
+		if a.telegramGatewaySaved(ctx, chatID, a.saveYooMoneyConfig(ctx, cfg, next)) {
+			a.showYooMoneyAdmin(ctx, chatID)
+		}
 	case "receiver":
 		a.getUI(chatID).adminInput = "ym_receiver"
 		a.askInput(ctx, chatID, i18n.T(lang, "ym.ask_receiver"), "menu:yoomoney")
@@ -795,60 +818,63 @@ func (a *App) setYooMoneyField(ctx context.Context, chatID int64, field, text st
 	switch field {
 	case "ym_receiver":
 		if !validYMReceiver(text) {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendHome(ctx, chatID, i18n.T(lang, "ym.bad_receiver"))
 			return
 		}
 	case "ym_return":
 		if text != "" && !validGatewayReturnURL(text) {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendHome(ctx, chatID, i18n.T(lang, "pay.return_url_bad"))
 			return
 		}
 	case "ym_secret", "ym_client", "ym_csecret", "ym_token":
 		if text == "" || hasInvisible(text) || strings.ContainsAny(text, " \t\n") || len(text) > 512 {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendHome(ctx, chatID, i18n.T(lang, "ym.bad_value"))
 			return
 		}
 	}
-	a.mu.Lock()
-	if a.botCfg != nil {
-		switch field {
-		case "ym_receiver":
-			a.botCfg.YooMoney.Receiver = text
-		case "ym_secret":
-			a.botCfg.YooMoney.NotifySecret = text
-		case "ym_client":
-			a.botCfg.YooMoney.ClientID = text
-		case "ym_csecret":
-			a.botCfg.YooMoney.ClientSecret = text
-		case "ym_token":
-			a.botCfg.YooMoney.Token = text
-		case "ym_return":
-			a.botCfg.YooMoney.ReturnURL = text
-		}
+	old := a.ymConfig()
+	next := old
+	switch field {
+	case "ym_receiver":
+		next.Receiver = text
+	case "ym_secret":
+		next.NotifySecret = text
+	case "ym_client":
+		next.ClientID = text
+	case "ym_csecret":
+		next.ClientSecret = text
+	case "ym_token":
+		next.Token = text
+	case "ym_return":
+		next.ReturnURL = text
+	default:
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+		return
 	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
-	// Сменили кошелёк или токен — сразу сверяем их между собой: расхождение
+	// Сменили кошелёк или токен — сверяем их перед записью: расхождение
 	// иначе всплывёт только неподтверждёнными оплатами.
 	// Явно чужой кошелёк при включённом способе — выключаем: деньги шли бы
 	// на один кошелёк, а проверялись по другому, и ни одна оплата не
 	// подтвердилась бы. Сбой API (account пуст) способ не трогает.
-	if field == "ym_receiver" || field == "ym_token" {
-		if cfg := a.ymConfig(); cfg.Token != "" {
-			if account, msg := a.ymWalletCheck(ctx, lang, cfg); msg != "" {
-				if account != "" && cfg.Enabled {
-					a.mu.Lock()
-					if a.botCfg != nil {
-						a.botCfg.YooMoney.Enabled = false
-					}
-					a.mu.Unlock()
-					_ = a.saveBotConfig(ctx)
-					msg += "\n\n" + i18n.T(lang, "ym.off_mismatch")
-				}
-				a.sendKB(ctx, chatID, msg, [][]models.InlineKeyboardButton{navBack(lang, "menu:yoomoney")})
-				return
-			}
+	var warning string
+	if (field == "ym_receiver" || field == "ym_token") && next.Token != "" {
+		var account string
+		account, warning = a.ymWalletCheck(ctx, lang, next)
+		if warning != "" && account != "" && next.Enabled {
+			next.Enabled = false
+			warning += "\n\n" + i18n.T(lang, "ym.off_mismatch")
 		}
+	}
+	if !a.telegramGatewaySaved(ctx, chatID, a.saveYooMoneyConfig(ctx, old, next)) {
+		return
+	}
+	if warning != "" {
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
+		a.sendKB(ctx, chatID, warning, [][]models.InlineKeyboardButton{navBack(lang, "menu:yoomoney")})
+		return
 	}
 	a.showYooMoneyAdmin(ctx, chatID)
 }

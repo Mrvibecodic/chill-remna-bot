@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"html"
 	"regexp"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"golang.org/x/net/idna"
 
 	"remnabot/internal/i18n"
+	"remnabot/internal/model"
 )
 
 // showSubdomain рисует экран домена подписки. note — итог последнего действия:
@@ -58,6 +60,7 @@ func (a *App) askSubdomain(ctx context.Context, chatID int64) {
 // subHostRe — имя хоста с необязательным портом. Домен подставляется в ссылку
 // подписки как есть, так что мусор здесь ломал бы ссылки всем пользователям.
 var subHostRe = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*(:([1-9][0-9]{0,4}))?$`)
+var errInvalidSubdomain = errors.New("invalid subscription domain")
 
 // asciiHost переводит кириллический домен в punycode (порт сохраняется):
 // ссылка подписки уходит в клиенты, которые IDN сами не понимают.
@@ -87,6 +90,18 @@ func validPort(host string) bool {
 func (a *App) setSubdomain(ctx context.Context, chatID int64, raw string) {
 	lang := a.lang(chatID)
 	a.getUI(chatID).adminInput = ""
+	if err := a.AdminWebSetSubdomain(ctx, raw); err != nil {
+		note := i18n.T(lang, "panelauth.save_fail", shortErr(err))
+		if errors.Is(err, errInvalidSubdomain) {
+			note = i18n.T(lang, "subdomain.bad")
+		}
+		a.showSubdomain(ctx, chatID, note)
+		return
+	}
+	a.showSubdomain(ctx, chatID, "")
+}
+
+func (a *App) AdminWebSetSubdomain(ctx context.Context, raw string) error {
 	raw = strings.TrimSpace(raw)
 	if raw == "-" || raw == "—" {
 		raw = ""
@@ -94,28 +109,32 @@ func (a *App) setSubdomain(ctx context.Context, chatID int64, raw string) {
 
 	host := asciiHost(extractHost(raw))
 	if raw != "" && (len(host) > 253 || !subHostRe.MatchString(host) || !validPort(host)) {
-		a.showSubdomain(ctx, chatID, i18n.T(lang, "subdomain.bad"))
-		return
+		return errInvalidSubdomain
+	}
+	a.cfgSaveMu.Lock()
+	defer a.cfgSaveMu.Unlock()
+	if a.restoring.Load() {
+		return errRestoring
 	}
 	a.mu.Lock()
-	if a.botCfg == nil {
-		a.mu.Unlock()
-		a.showSubdomain(ctx, chatID, "")
-		return
+	defer a.mu.Unlock()
+	if a.botCfg == nil || a.store == nil {
+		return errors.New("configuration unavailable")
 	}
-	prev := a.botCfg.SubscriptionDomain
+	data, err := a.botCfg.SnapshotJSON()
+	if err != nil {
+		return err
+	}
+	cfg, err := model.ConfigFromJSON(data)
+	if err != nil || cfg == nil {
+		return errors.New("configuration unavailable")
+	}
+	cfg.SubscriptionDomain = host
+	if err := a.store.SaveConfig(ctx, cfg); err != nil {
+		return err
+	}
 	a.botCfg.SubscriptionDomain = host
-	a.mu.Unlock()
-	if err := a.saveBotConfig(ctx); err != nil {
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.SubscriptionDomain = prev
-		}
-		a.mu.Unlock()
-		a.showSubdomain(ctx, chatID, i18n.T(lang, "panelauth.save_fail", shortErr(err)))
-		return
-	}
-	a.showSubdomain(ctx, chatID, "")
+	return nil
 }
 
 func (a *App) onSubdomain(ctx context.Context, chatID int64, val string) {

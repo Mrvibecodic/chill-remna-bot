@@ -565,8 +565,8 @@ func (a *App) topUpCreate(ctx context.Context, chatID int64, k int64, method str
 			return "", "", fmt.Errorf("шлюз ЮKassa: счёт на пополнение: %w", e)
 		}
 		a.payLog(ctx, model.PayMethodYooKassa, pay.ID, chatID, "invoice_created", "topup kopecks=%d", k)
-		if a.store != nil {
-			_ = a.store.AddPendingInvoice(ctx, &model.PendingInvoice{Method: model.PayMethodYooKassa, ExtID: pay.ID, TelegramID: chatID, Purpose: "topup", Kopecks: k})
+		if e := a.savePendingInvoice(ctx, &model.PendingInvoice{Method: model.PayMethodYooKassa, ExtID: pay.ID, TelegramID: chatID, Purpose: "topup", Kopecks: k}); e != nil {
+			return "", "", e
 		}
 		return pay.Confirmation.ConfirmationURL, pay.ID, nil
 	case "cb":
@@ -584,8 +584,8 @@ func (a *App) topUpCreate(ctx context.Context, chatID int64, k int64, method str
 		}
 		extID := "cb:" + strconv.FormatInt(inv.InvoiceID, 10)
 		a.payLog(ctx, model.PayMethodCryptoBot, extID, chatID, "invoice_created", "topup kopecks=%d", k)
-		if a.store != nil {
-			_ = a.store.AddPendingInvoice(ctx, &model.PendingInvoice{Method: model.PayMethodCryptoBot, ExtID: extID, TelegramID: chatID, Purpose: "topup", Kopecks: k})
+		if e := a.savePendingInvoice(ctx, &model.PendingInvoice{Method: model.PayMethodCryptoBot, ExtID: extID, TelegramID: chatID, Purpose: "topup", Kopecks: k}); e != nil {
+			return "", "", e
 		}
 		// Из браузерного кабинета — веб-ссылка: ссылку мини-аппа вне Telegram
 		// открыть нечем. У покупки этот выбор давно есть, у пополнения не было.
@@ -627,6 +627,20 @@ func (a *App) topUpCreate(ctx context.Context, chatID int64, k int64, method str
 		return payURL, uuid, nil
 	}
 	return "", "", errUserText(i18n.T(lang, "topup.unavailable"))
+}
+
+// savePendingInvoice пишет строку счёта. Без неё оплату не находит сверка, а
+// вебхук не знает условий сделки, поэтому ссылку на оплату без строки не
+// отдаём.
+func (a *App) savePendingInvoice(ctx context.Context, pi *model.PendingInvoice) error {
+	if a.store == nil {
+		return nil
+	}
+	if err := a.store.AddPendingInvoice(ctx, pi); err != nil {
+		a.payLog(ctx, pi.Method, pi.ExtID, pi.TelegramID, "invoice_error", "строка счёта не сохранена, ссылка не выдана: %v", err)
+		return fmt.Errorf("строка счёта: %w", err)
+	}
+	return nil
 }
 
 func (a *App) finalizeTopUp(ctx context.Context, chatID int64, kopecks int64, method, amount, extID string) error {

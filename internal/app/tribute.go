@@ -204,9 +204,26 @@ type tributeWebhook struct {
 		ExpiresAt        time.Time `json:"expires_at"`
 		// Поля события digital_product_refunded. По спеке Tribute purchase_id
 		// — ключ, которым возврат сопоставляется с исходной покупкой.
-		PurchaseID   string `json:"purchase_id"`
-		RefundReason string `json:"refund_reason"`
+		PurchaseID   tributePurchaseID `json:"purchase_id"`
+		RefundReason string            `json:"refund_reason"`
 	} `json:"payload"`
+}
+
+type tributePurchaseID string
+
+func (id *tributePurchaseID) UnmarshalJSON(data []byte) error {
+	// Tribute sends an integer. Retain support for earlier string IDs.
+	if data[0] == '"' {
+		return json.Unmarshal(data, (*string)(id))
+	}
+	var number *int64
+	if err := json.Unmarshal(data, &number); err != nil {
+		return err
+	}
+	if number != nil {
+		*id = tributePurchaseID(strconv.FormatInt(*number, 10))
+	}
+	return nil
 }
 
 // who — приписка к журналу, по которой платёж сопоставляется с кабинетом
@@ -266,7 +283,7 @@ func (a *App) HandleTributeWebhook(ctx context.Context, signatureHex string, bod
 	var wh tributeWebhook
 	if err := json.Unmarshal(body, &wh); err != nil {
 		a.payLogThrottled(ctx, "trb-webhook-json", model.PayMethodTribute, "", 0, "error", "тело вебхука не разобрано: %v", err)
-		return false, fmt.Errorf("tribute webhook: bad json: %w", err)
+		return false, fmt.Errorf("tribute webhook: %w: %v", web.ErrBadWebhookPayload, err)
 	}
 	chatID := wh.Payload.TelegramUserID
 	switch wh.Name {
@@ -475,7 +492,7 @@ func (a *App) tributeRejected(ctx context.Context, extID string, chatID int64, a
 // закрывать тарифы «только новым».
 func (a *App) tributeRefunded(ctx context.Context, wh tributeWebhook) {
 	chatID := wh.Payload.TelegramUserID
-	extID := wh.Payload.PurchaseID
+	extID := string(wh.Payload.PurchaseID)
 	amount := tributeAmount(wh.Payload.Amount, wh.Payload.Currency)
 	a.payLog(ctx, model.PayMethodTribute, extID, chatID, "refunded",
 		"возврат %s по покупке %q (причина: %s)%s", amount, extID, wh.Payload.RefundReason, wh.who())

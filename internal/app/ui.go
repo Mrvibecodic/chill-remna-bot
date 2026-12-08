@@ -378,15 +378,10 @@ func (a *App) showBotLang(ctx context.Context, chatID int64) {
 
 // setBotLang меняет язык бота и сразу перерисовывает экран уже на новом.
 func (a *App) setBotLang(ctx context.Context, chatID int64, code string) {
-	if code != "ru" && code != "en" {
+	if err := a.setBotLangCore(ctx, code); err != nil {
+		a.sendHome(ctx, chatID, "Не удалось сохранить язык бота.")
 		return
 	}
-	a.mu.Lock()
-	if a.botCfg != nil {
-		a.botCfg.Language = code
-	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
 	a.showBotLang(ctx, chatID)
 }
 
@@ -572,6 +567,7 @@ func (a *App) showSystem(ctx context.Context, chatID int64) {
 		{btn(i18n.T(lang, "btn.panelauth"), "menu:panelauth")},
 		{btn(i18n.T(lang, "btn.webhooks"), "menu:webhooks"), btn(i18n.T(lang, "btn.mail"), "menu:mail")},
 		{btn(i18n.T(lang, "btn.miniapp"), "menu:miniapp"), btn(i18n.T(lang, "btn.cabinet"), "menu:cabinet")},
+		{btn(i18n.T(lang, "btn.adminweb"), "menu:adminweb")},
 		{btn(i18n.T(lang, "btn.rsimport"), "menu:rsimp")},
 		{btn(i18n.T(lang, "btn.reconfig"), "menu:reconf")},
 		homeRow(lang),
@@ -751,28 +747,7 @@ func (a *App) showMenuNote(ctx context.Context, chatID int64, isAdmin bool, name
 		photo = bannerInputFor(assets.SectionAdminStats)
 		ctx = withAdminClosed(ctx)
 	} else {
-		custom := a.menuButtonRows(ctx, chatID)
-		top := a.menuButtonsCfg().Top
-		if top {
-			rows = append(rows, custom...)
-		}
-		rows = append(rows, a.navRow(ctx, chatID))
-		if row := a.buyTrafficRow(ctx, chatID); row != nil {
-			rows = append(rows, row)
-		}
-		if row := a.miniAppButtonRow(lang); row != nil {
-			rows = append(rows, row)
-		}
-		if a.referralCfg().Enabled {
-			rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "btn.referral"), "menu:ref")})
-		}
-		if row := a.legalMenuRow(lang); row != nil {
-			rows = append(rows, row)
-		}
-		if !top {
-			rows = append(rows, custom...)
-		}
-		rows = append(rows, a.contactRows()...)
+		rows = a.clientMenuRows(ctx, chatID, lang)
 		if a.inPreview(chatID) {
 			caption, ents, rows = a.previewMenu(lang, caption, ents, rows)
 		}
@@ -784,6 +759,32 @@ func (a *App) showMenuNote(ctx context.Context, chatID int64, isAdmin bool, name
 		caption = a.applyPremium(caption)
 	}
 	a.sendBanner(ctx, chatID, photo, caption, ents, models.InlineKeyboardMarkup{InlineKeyboard: rows})
+}
+
+func (a *App) clientMenuRows(ctx context.Context, chatID int64, lang string) [][]models.InlineKeyboardButton {
+	var rows [][]models.InlineKeyboardButton
+	custom := a.menuButtonRows(ctx, chatID)
+	top := a.menuButtonsCfg().Top
+	if top {
+		rows = append(rows, custom...)
+	}
+	rows = append(rows, a.navRow(ctx, chatID))
+	if row := a.buyTrafficRow(ctx, chatID); row != nil {
+		rows = append(rows, row)
+	}
+	if row := a.miniAppButtonRow(lang); row != nil {
+		rows = append(rows, row)
+	}
+	if a.referralCfg().Enabled {
+		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "btn.referral"), "menu:ref")})
+	}
+	if row := a.legalMenuRow(lang); row != nil {
+		rows = append(rows, row)
+	}
+	if !top {
+		rows = append(rows, custom...)
+	}
+	return append(rows, a.contactRows()...)
 }
 
 func (a *App) registerUser(ctx context.Context, chatID int64, firstName, username string) {
@@ -997,6 +998,14 @@ func (a *App) onMenu(ctx context.Context, chatID int64, val string, isAdmin bool
 		if isAdmin {
 			a.showSystem(ctx, chatID)
 		}
+	case "adminweb":
+		if isAdmin {
+			a.showAdminCabinetSettings(ctx, chatID, "")
+		}
+	case "adminwebtoggle", "adminwebtg", "adminweblogin", "adminwebpass", "adminweblogout":
+		if isAdmin {
+			a.adminCabinetAction(ctx, chatID, strings.TrimPrefix(val, "adminweb"))
+		}
 	case "updates":
 		if isAdmin {
 			a.showUpdates(ctx, chatID)
@@ -1175,6 +1184,7 @@ func (a *App) setWelcomeImageURL(ctx context.Context, chatID int64, url string) 
 	if raw != "" && raw != "-" && raw != "—" {
 		norm, ok := normalizeDocURL(raw)
 		if !ok {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			// Ввод не сбрасываем: человек дошлёт правильную ссылку или фото.
 			a.sendKB(ctx, chatID, i18n.T(lang, "welcome.bad_image"), [][]models.InlineKeyboardButton{
 				{btn(i18n.T(lang, "btn.cancel"), "wel:cancel")},
@@ -1186,38 +1196,28 @@ func (a *App) setWelcomeImageURL(ctx context.Context, chatID int64, url string) 
 		raw = ""
 	}
 	a.getUI(chatID).welcomeAwait = ""
-	a.mu.Lock()
-	if a.botCfg != nil {
-		a.botCfg.Welcome.ImageURL = raw
-		a.botCfg.Welcome.ImageFileID = ""
-	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
+	a.interfaceConfigSaved(ctx, chatID, a.AdminWebSetWelcome(ctx, "image_url", raw))
 	a.showWelcomeAdmin(ctx, chatID)
 }
 
 func (a *App) setWelcomeImageFile(ctx context.Context, chatID int64, fileID string) {
 	a.getUI(chatID).welcomeAwait = ""
-	a.mu.Lock()
-	if a.botCfg != nil {
-		a.botCfg.Welcome.ImageFileID = fileID
-		a.botCfg.Welcome.ImageURL = ""
-	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
+	err := a.editWelcome(ctx, func(w *model.WelcomeConfig) error {
+		w.ImageFileID, w.ImageURL = fileID, ""
+		return nil
+	})
+	a.interfaceConfigSaved(ctx, chatID, err)
 	a.showWelcomeAdmin(ctx, chatID)
 }
 
 func (a *App) setWelcomeText(ctx context.Context, chatID int64, m *models.Message) {
 	a.getUI(chatID).welcomeAwait = ""
 	ents, _ := json.Marshal(m.Entities)
-	a.mu.Lock()
-	if a.botCfg != nil {
-		a.botCfg.Welcome.Text = m.Text
-		a.botCfg.Welcome.Entities = ents
-	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
+	err := a.editWelcome(ctx, func(w *model.WelcomeConfig) error {
+		w.Text, w.Entities = m.Text, ents
+		return nil
+	})
+	a.interfaceConfigSaved(ctx, chatID, err)
 	a.showWelcomeAdmin(ctx, chatID)
 }
 
@@ -1281,17 +1281,10 @@ func (a *App) setEmojiFor(ctx context.Context, chatID int64, m *models.Message) 
 		}
 	}
 	if id == "" {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.showEmojiGrid(ctx, chatID)
 		return
 	}
-	a.mu.Lock()
-	if a.botCfg != nil {
-		if a.botCfg.PremiumEmoji == nil {
-			a.botCfg.PremiumEmoji = map[string]string{}
-		}
-		a.botCfg.PremiumEmoji[target] = id
-	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
+	a.interfaceConfigSaved(ctx, chatID, a.AdminWebSetEmoji(ctx, target, id))
 	a.showEmojiGrid(ctx, chatID)
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -9,6 +10,59 @@ import (
 	"remnabot/internal/model"
 	"remnabot/internal/remnawave"
 )
+
+func TestAdminWebPanelConnectionAndStaleCheck(t *testing.T) {
+	a, _, fs := newTestApp(t)
+	a.store = fs
+	a.botCfg = &model.BotConfig{Panel: model.PanelConfig{Mode: model.ModeRemote, BaseURL: "https://old.example", APIToken: "secret", APIKey: "old-key", Cookie: "x=y"}}
+	ctx := context.Background()
+	previous := a.botCfg.Panel
+	if _, err := a.AdminWebPanelConnection(ctx, "url", "https://new.example", "", panelStamp(previous), true); !errors.Is(err, model.ErrPanelTokenRequired) {
+		t.Fatalf("new host accepted without token: %v", err)
+	}
+	if _, err := a.AdminWebPanelConnection(ctx, "url", "https://new.example", "new-secret", "stale", true); !errors.Is(err, model.ErrPanelChanged) {
+		t.Fatalf("force without matching stamp: %v", err)
+	}
+	if _, err := a.AdminWebPanelConnection(ctx, "url", "https://new.example", "new-secret", panelStamp(previous), true); err != nil {
+		t.Fatal(err)
+	}
+	if a.botCfg.Panel.BaseURL != "https://new.example" || a.botCfg.Panel.APIToken != "new-secret" || a.botCfg.Panel.APIKey != "" || a.botCfg.Panel.Cookie != "" {
+		t.Fatalf("panel: %+v", a.botCfg.Panel)
+	}
+	if err := a.commitPanelConnChecked(ctx, "panel_token", "other", &previous); err == nil {
+		t.Fatal("stale change accepted")
+	}
+	if a.botCfg.Panel.APIToken != "new-secret" {
+		t.Fatal("stale change modified token")
+	}
+	broken := &adminConfigStore{err: errors.New("save failed")}
+	a.store = broken
+	if err := a.AdminWebPanelSecret(ctx, "cookie", "new"); err == nil {
+		t.Fatal("expected save error")
+	}
+	if a.botCfg.Panel.Cookie != "" {
+		t.Fatal("failed write changed cookie")
+	}
+}
+
+func TestAdminWebPanelSecretHonorsEnvironment(t *testing.T) {
+	a, _, fs := newTestApp(t)
+	a.cfg = &config.Config{AdminID: 100, CaddyAuthToken: "env-key"}
+	a.store = fs
+	a.botCfg = &model.BotConfig{Panel: model.PanelConfig{Mode: model.ModeRemote, BaseURL: "https://panel.example", APIKey: "old"}}
+	if err := a.AdminWebPanelSecret(context.Background(), "api_key", "new"); err == nil {
+		t.Fatal("environment key overwritten")
+	}
+	if a.botCfg.Panel.APIKey != "old" {
+		t.Fatal("key changed")
+	}
+	if err := a.AdminWebPanelSecret(context.Background(), "api_key", ""); err != nil {
+		t.Fatal(err)
+	}
+	if a.botCfg.Panel.APIKey != "" {
+		t.Fatal("stale key not cleared")
+	}
+}
 
 // Ключ и куку можно поменять после установки: значение сохраняется, клиент
 // панели пересобирается сразу, и бот тут же докладывает о связи.
@@ -237,5 +291,51 @@ func TestPanelAuthKeepsAPILog(t *testing.T) {
 	a.setPanelSecret(ctx, 100, "panel_apikey", "new-key")
 	if got := len(a.panel.Logs()); got < before {
 		t.Fatalf("лог обрезан пересборкой клиента: было %d, стало %d", before, got)
+	}
+}
+
+func TestAdminWebPanelURLRequiresNewToken(t *testing.T) {
+	srv, seen := tokenStub(t, "N", 2)
+	a, _, fs := newTestApp(t)
+	a.store = fs
+	a.botCfg = &model.BotConfig{Panel: model.PanelConfig{Mode: model.ModeRemote, BaseURL: "https://old.example", APIToken: "old-token"}}
+	ctx := context.Background()
+	if _, err := a.AdminWebPanelConnection(ctx, "url", srv.URL, "", "", false); !errors.Is(err, model.ErrPanelTokenRequired) {
+		t.Fatalf("err=%v", err)
+	}
+	stamp, err := a.AdminWebPanelConnection(ctx, "url", srv.URL, "wrong", "", false)
+	if !errors.Is(err, model.ErrPanelVerification) || stamp == "" {
+		t.Fatalf("err=%v stamp=%q", err, stamp)
+	}
+	if _, err := a.AdminWebPanelConnection(ctx, "url", srv.URL, "N", "", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range seen() {
+		if got == "old-token" {
+			t.Fatal("old token sent to the new host")
+		}
+	}
+	if a.botCfg.Panel.BaseURL != srv.URL || a.botCfg.Panel.APIToken != "N" || fs.cfg.Panel.APIToken != "N" {
+		t.Fatalf("panel: %+v", a.botCfg.Panel)
+	}
+}
+
+func TestAdminWebPanelForceUsesCheckedConfig(t *testing.T) {
+	a, _, fs := newTestApp(t)
+	a.store = fs
+	a.botCfg = &model.BotConfig{Panel: model.PanelConfig{Mode: model.ModeRemote, BaseURL: "https://panel.example", APIToken: "first"}}
+	ctx := context.Background()
+	stamp := panelStamp(a.botCfg.Panel)
+	if err := a.commitPanelConnChecked(ctx, "panel_url", "https://panel.example/rw", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.AdminWebPanelConnection(ctx, "token", "second", "", stamp, true); !errors.Is(err, model.ErrPanelChanged) {
+		t.Fatalf("err=%v", err)
+	}
+	if a.botCfg.Panel.APIToken != "first" {
+		t.Fatal("forced save applied to a changed config")
+	}
+	if _, err := a.AdminWebPanelConnection(ctx, "token", "second", "", panelStamp(a.botCfg.Panel), true); err != nil || a.botCfg.Panel.APIToken != "second" {
+		t.Fatalf("err=%v panel=%+v", err, a.botCfg.Panel)
 	}
 }

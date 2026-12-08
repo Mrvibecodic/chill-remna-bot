@@ -12,6 +12,36 @@ import (
 
 const apiLogPageSize = 20
 
+// AdminWebAPILog returns a snapshot in newest-first order. Query strings and
+// transport errors can contain credentials, so browsers only receive a category.
+func (a *App) AdminWebAPILog() ([]map[string]any, bool) {
+	panel := a.panelClient()
+	if panel == nil {
+		return nil, false
+	}
+	logs := panel.Logs()
+	out := make([]map[string]any, 0, len(logs))
+	for i := len(logs) - 1; i >= 0; i-- {
+		ev := logs[i]
+		path, _, _ := strings.Cut(ev.Path, "?")
+		item := map[string]any{"time": ev.Time, "method": ev.Method, "path": path, "status": ev.Status, "duration_ms": ev.DurationMs, "failed": ev.Err != ""}
+		if ev.ErrorKind != "" {
+			item["error_kind"] = string(ev.ErrorKind)
+		}
+		out = append(out, item)
+	}
+	return out, true
+}
+
+func (a *App) AdminWebClearAPILog() bool {
+	panel := a.panelClient()
+	if panel == nil {
+		return false
+	}
+	panel.ClearLogs()
+	return true
+}
+
 func (a *App) showAPILog(ctx context.Context, chatID int64, page int) {
 	lang := a.lang(chatID)
 	panel := a.panelClient()
@@ -111,9 +141,10 @@ func (a *App) onAPILog(ctx context.Context, chatID int64, val string) {
 	case "refresh":
 		a.showAPILog(ctx, chatID, 0)
 	case "clear":
-		panel := a.panelClient()
-		if panel != nil {
-			panel.ClearLogs()
+		if a.AdminWebClearAPILog() {
+			setTelegramAuditStatus(ctx, telegramAuditOK)
+		} else {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 		}
 		a.showAPILog(ctx, chatID, 0)
 	}

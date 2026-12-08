@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -476,6 +477,82 @@ func TestQuickSetupWritesThroughPlan(t *testing.T) {
 	pr := a.pricing()
 	if pr.Base[6] != "650" || pr.Traffic[6] != 120 || pr.Devices[6] != 4 {
 		t.Fatalf("быстрая настройка не доехала до сетки: %+v", pr)
+	}
+}
+
+func TestAdminWebBasePlanQuickWritesOneDurationAtomically(t *testing.T) {
+	ctx := context.Background()
+	a, st := planSyncApp(t, 0)
+	if err := a.syncBasePlan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	initialWrites := st.planWrites()
+	for _, invalid := range []struct {
+		months  int
+		price   string
+		traffic int
+		devices int
+	}{
+		{2, "330", 10, 4},
+		{1, "1.55x", 10, 4},
+		{1, "330", model.PlanTrafficMaxGB + 1, 4},
+		{1, "330", 10, -1},
+	} {
+		if err := a.AdminWebSetBasePlanQuick(ctx, invalid.months, invalid.price, invalid.traffic, invalid.devices); err == nil {
+			t.Errorf("accepted invalid quick setup: %+v", invalid)
+		}
+	}
+	if st.planWrites() != initialWrites {
+		t.Fatal("invalid input attempted to save the plan")
+	}
+	st.failSavePlan = 1
+	if err := a.AdminWebSetBasePlanQuick(ctx, 1, "1 990,50", 25, 4); !errors.Is(err, errTestStore) {
+		t.Fatalf("storage failure: %v", err)
+	}
+	plan, err := st.GetPlan(ctx, model.PlanCodeBase)
+	if err != nil || plan == nil {
+		t.Fatalf("plan after failed save: %+v, %v", plan, err)
+	}
+	if duration := plan.Duration(1); duration == nil || duration.Base != "150" || duration.TrafficGB != nil || duration.DeviceLimit != nil {
+		t.Fatalf("failed save changed the plan: %+v", duration)
+	}
+
+	before := st.planWrites()
+	if err := a.AdminWebSetBasePlanQuick(ctx, 1, "1 990,50", 25, 4); err != nil {
+		t.Fatal(err)
+	}
+	if st.planWrites() != before+1 {
+		t.Fatal("quick setup should write the plan exactly once")
+	}
+	plan, err = st.GetPlan(ctx, model.PlanCodeBase)
+	if err != nil || plan == nil || plan.FromConfig {
+		t.Fatalf("the saved Basic plan should lead the price grid: %+v, %v", plan, err)
+	}
+	duration := plan.Duration(1)
+	if duration == nil || duration.Base != "1990,50" || duration.TrafficGB == nil || *duration.TrafficGB != 25 ||
+		duration.DeviceLimit == nil || *duration.DeviceLimit != 4 || duration.P2P != "140" ||
+		duration.YooKassa != "160" || duration.Stars != 99 {
+		t.Fatalf("saved duration or existing payment terms: %+v", duration)
+	}
+	if duration := plan.Duration(12); duration == nil || duration.Base != "1400" {
+		t.Fatalf("another duration was changed: %+v", duration)
+	}
+	pricing := a.pricing()
+	if pricing.Base[1] != "1990,50" || pricing.Traffic[1] != 25 || pricing.Devices[1] != 4 {
+		t.Fatalf("price grid was not mirrored: %+v", pricing)
+	}
+	if err := a.AdminWebSetBasePlanQuick(ctx, 1, "-", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	plan, err = st.GetPlan(ctx, model.PlanCodeBase)
+	if err != nil || plan == nil {
+		t.Fatalf("plan after clearing overrides: %+v, %v", plan, err)
+	}
+	// Трафик 0 — безлимит, записанный явно, как и в быстрой настройке бота
+	// (setPlanTraffic): иначе срок взял бы трафик тарифа.
+	if duration := plan.Duration(1); duration == nil || duration.Base != "" || duration.TrafficGB == nil || *duration.TrafficGB != 0 || duration.DeviceLimit != nil ||
+		duration.P2P != "140" || duration.Stars != 99 {
+		t.Fatalf("cleared duration: %+v", duration)
 	}
 }
 

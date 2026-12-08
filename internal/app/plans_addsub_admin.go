@@ -110,10 +110,12 @@ func (a *App) showPlanAddSub(ctx context.Context, chatID int64, code string) {
 // setPlanAddSubMode — выбор режима: pln:asm:<режим>:<код>.
 func (a *App) setPlanAddSubMode(ctx context.Context, chatID int64, code, tok string) {
 	mode := addSubModeFromToken(tok)
-	if _, err := a.editPlan(ctx, code, func(p *model.Plan) error {
+	_, err := a.editPlan(ctx, code, func(p *model.Plan) error {
 		p.AddSub = mode
 		return nil
-	}); err != nil {
+	})
+	setTelegramAuditError(ctx, err)
+	if err != nil {
 		a.planEditFailed(ctx, chatID, code, err)
 		return
 	}

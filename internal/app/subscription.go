@@ -18,15 +18,15 @@ func (a *App) subActiveText(ctx context.Context, chatID int64, link, expireAt st
 	return i18n.T(lang, "sub.active", a.displayNameByID(ctx, chatID), formatExpire(expireAt, lang), link, link)
 }
 
-func (a *App) sendSubActive(ctx context.Context, chatID int64, link, expireAt string) {
+func (a *App) sendSubActive(ctx context.Context, chatID int64, link, expireAt string) int {
 	if !hasChat(chatID) {
-		return
+		return 0
 	}
 	var rows [][]models.InlineKeyboardButton
 	if sup := a.supportURL(); sup != "" {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: i18n.T(a.lang(chatID), "btn.support"), URL: sup}})
 	}
-	a.notifyKB(ctx, chatID, a.subActiveText(ctx, chatID, link, expireAt), rows)
+	return a.notifyKB(ctx, chatID, a.subActiveText(ctx, chatID, link, expireAt), rows)
 }
 
 func (a *App) displayNameByID(ctx context.Context, id int64) string {

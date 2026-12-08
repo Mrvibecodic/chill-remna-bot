@@ -287,14 +287,23 @@ func (a *App) askLegal(ctx context.Context, chatID int64) {
 		a.sendKB(ctx, chatID, i18n.T(lang, "cmd.terms_none"), [][]models.InlineKeyboardButton{homeRow(lang)})
 		return
 	}
+	body, rows, inline := a.legalPrompt(lang, docs)
+	if inline {
+		ctx = withKeepCopy(ctx)
+	}
+	a.sendKB(ctx, chatID, body, rows)
+}
+
+func (a *App) legalPrompt(lang string, docs []model.LegalItem) (string, [][]models.InlineKeyboardButton, bool) {
 	body := i18n.T(lang, "legal.accept_intro")
 	var rows [][]models.InlineKeyboardButton
+	var inline bool
 	// Влезет ли всё одним сообщением, решаем по тексту, который реально уйдёт:
 	// подстановка премиум-эмодзи оборачивает каждый значок в <tg-emoji …> и
 	// увеличивает длину в разы.
 	if full, ok := legalInline(lang, docs); ok && len([]rune(a.applyPremium(body+"\n\n"+full))) <= 4000 {
 		body += "\n\n" + full
-		ctx = withKeepCopy(ctx)
+		inline = true
 	} else {
 		body += "\n\n" + i18n.T(lang, "legal.open_hint")
 		rows = legalDocRows(lang, docs)
@@ -303,7 +312,7 @@ func (a *App) askLegal(ctx context.Context, chatID int64) {
 		[]models.InlineKeyboardButton{btn(i18n.T(lang, "terms.btn_accept"), "terms:accept")},
 		[]models.InlineKeyboardButton{btn(i18n.T(lang, "terms.btn_decline"), "terms:decline")},
 	)
-	a.sendKB(ctx, chatID, body, rows)
+	return body, rows, inline
 }
 
 // legalInline собирает все документы в одно сообщение. Не влезли — false, и

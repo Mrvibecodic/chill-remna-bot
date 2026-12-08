@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -114,26 +115,77 @@ func (a *App) showPayPlace(ctx context.Context, chatID int64, place string) {
 }
 
 func (a *App) togglePayAccess(ctx context.Context, chatID int64, place, method string) {
-	web := place == payPlaceWeb
-	if (place != payPlaceTG && !web) || !slices.Contains(payMethodOrder, method) || (web && method == model.PayMethodStars) {
+	if !validPayAccess(place, method) {
 		a.showPayAccess(ctx, chatID)
 		return
 	}
-	a.mu.Lock()
-	if a.botCfg != nil {
-		off := &a.botCfg.PayAccess.TelegramOff
-		if web {
-			off = &a.botCfg.PayAccess.WebOff
-		}
-		if i := slices.Index(*off, method); i >= 0 {
-			*off = slices.Delete(slices.Clone(*off), i, i+1)
-		} else {
-			*off = append(slices.Clone(*off), method)
-		}
-	}
-	a.mu.Unlock()
-	if err := a.saveBotConfig(ctx); err != nil {
+	if err := a.setPayAccess(ctx, place, method, nil); err != nil {
 		a.log.Warn("доступность способов оплаты не сохранена", "err", err)
 	}
 	a.showPayPlace(ctx, chatID, place)
+}
+
+func validPayAccess(place, method string) bool {
+	return (place == payPlaceTG || place == payPlaceWeb) && slices.Contains(payMethodOrder, method) && !(place == payPlaceWeb && method == model.PayMethodStars)
+}
+
+// setPayAccess saves before publishing; nil toggles the current value for Telegram.
+func (a *App) setPayAccess(ctx context.Context, place, method string, enabled *bool) error {
+	if !validPayAccess(place, method) {
+		return errors.New("invalid payment access")
+	}
+	a.cfgSaveMu.Lock()
+	defer a.cfgSaveMu.Unlock()
+	if a.restoring.Load() {
+		return errRestoring
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.botCfg == nil || a.store == nil {
+		return errors.New("storage unavailable")
+	}
+	raw, err := a.botCfg.SnapshotJSON()
+	if err != nil {
+		return err
+	}
+	cfg, err := model.ConfigFromJSON(raw)
+	if err != nil || cfg == nil {
+		return errors.New("configuration unavailable")
+	}
+	off := &cfg.PayAccess.TelegramOff
+	if place == payPlaceWeb {
+		off = &cfg.PayAccess.WebOff
+	}
+	i := slices.Index(*off, method)
+	allow := i >= 0
+	if enabled != nil {
+		allow = *enabled
+	}
+	if allow && i >= 0 {
+		*off = slices.Delete(*off, i, i+1)
+	}
+	if !allow && i < 0 {
+		*off = append(*off, method)
+	}
+	if err := a.store.SaveConfig(ctx, cfg); err != nil {
+		return err
+	}
+	a.botCfg.PayAccess = cfg.PayAccess
+	return nil
+}
+
+func (a *App) AdminWebPayAccess(place string) ([]model.AdminWebPayAccessItem, error) {
+	if place != payPlaceTG && place != payPlaceWeb {
+		return nil, errors.New("invalid place")
+	}
+	web := place == payPlaceWeb
+	items := make([]model.AdminWebPayAccessItem, 0)
+	for _, method := range a.payPlaceMethods(web) {
+		items = append(items, model.AdminWebPayAccessItem{Method: method, Enabled: a.payShown(method, web)})
+	}
+	return items, nil
+}
+
+func (a *App) AdminWebSetPayAccess(ctx context.Context, place, method string, enabled bool) error {
+	return a.setPayAccess(ctx, place, method, &enabled)
 }

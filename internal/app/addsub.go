@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"remnabot/internal/i18n"
@@ -274,17 +275,25 @@ func (a *App) syncAddSubTrial(ctx context.Context, telegramID int64) {
 	a.syncAddSubSnap(ctx, telegramID, false, snap)
 }
 
+// panelUserLock — замок учёток человека в панели (см. App.panelUserLk).
+func (a *App) panelUserLock(telegramID int64) *sync.Mutex {
+	return &a.panelUserLk[extLockIndex(strconv.FormatInt(telegramID, 10))]
+}
+
 // removeAddSub deletes user B (runs regardless of the toggle, to clean up).
 // Must run BEFORE the main user is deleted: B is resolved from A's username, so
-// once A is gone only the legacy name can still be found.
-func (a *App) removeAddSub(ctx context.Context, telegramID int64) {
+// once A is gone only the legacy name can still be found. Ошибка возвращается:
+// после неё основную учётку удалять нельзя, иначе доп-подписку уже не найти.
+func (a *App) removeAddSub(ctx context.Context, telegramID int64) error {
 	panel, _, suffix, _, _ := a.addSubParams()
 	if panel == nil {
-		return
+		return nil
 	}
 	if err := panel.DeleteAddSub(ctx, telegramID, suffix); err != nil {
 		a.log.Warn("addsub: delete", "tg_id", telegramID, "err", err)
+		return err
 	}
+	return nil
 }
 
 // setAddSubEnabledPanel enables/disables user B alongside the main one.
@@ -292,17 +301,19 @@ func (a *App) removeAddSub(ctx context.Context, telegramID int64) {
 // blocked user); enabling only makes sense while the feature is on — и только
 // если опция вообще продана этому пользователю (тариф без опции не должен
 // оживлять B при разблокировке).
-func (a *App) setAddSubEnabledPanel(ctx context.Context, telegramID int64, enable bool) {
+func (a *App) setAddSubEnabledPanel(ctx context.Context, telegramID int64, enable bool) error {
 	panel, enabled, suffix, _, _ := a.addSubParams()
 	if panel == nil || (enable && !enabled) {
-		return
+		return nil
 	}
 	if enable && !a.addSubSoldTo(ctx, telegramID) {
-		return
+		return nil
 	}
 	if err := panel.SetAddSubEnabled(ctx, telegramID, suffix, enable); err != nil {
 		a.log.Warn("addsub: set-enabled", "tg_id", telegramID, "err", err)
+		return err
 	}
+	return nil
 }
 
 // addSubStatus returns B's snapshot for the user-facing screens; ok=false when

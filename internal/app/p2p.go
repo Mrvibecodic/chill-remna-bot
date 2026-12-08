@@ -23,6 +23,7 @@ import (
 
 func (a *App) saveBotConfig(ctx context.Context) error {
 	if err := a.saveConfigOnly(ctx); err != nil {
+		setTelegramAuditConfigStatus(ctx, telegramAuditFailed)
 		return err
 	}
 	// Сохранение конфига — момент, когда тариф и сетка цен могли разойтись,
@@ -32,6 +33,9 @@ func (a *App) saveBotConfig(ctx context.Context) error {
 	// (см. internal/app/plans_sync.go).
 	if _, err := a.syncPlansConfig(ctx); err != nil {
 		a.log.Warn("тариф «Базовый» не синхронизирован", "err", err)
+		setTelegramAuditConfigStatus(ctx, telegramAuditPartial)
+	} else {
+		setTelegramAuditConfigStatus(ctx, telegramAuditOK)
 	}
 	return nil
 }
@@ -565,6 +569,15 @@ func (a *App) notifyAdminUserRequest(ctx context.Context, userID int64) {
 	a.p2pReqNotified[userID] = now
 	a.thrMu.Unlock()
 
+	// Заявка не записалась — ограничитель снимаем: следующая попытка
+	// человека должна поставить её в очередь, а не молча пропасть.
+	if err := a.recordAccessRequest(ctx, model.AdminAccessRequestP2P, userID); err != nil {
+		a.thrMu.Lock()
+		if a.p2pReqNotified[userID] == now {
+			delete(a.p2pReqNotified, userID)
+		}
+		a.thrMu.Unlock()
+	}
 	lang := a.lang(a.cfg.AdminID)
 	id := strconv.FormatInt(userID, 10)
 	a.notifyKB(ctx, a.cfg.AdminID, i18n.T(lang, "admin.user_request", a.userLabelByID(ctx, userID)), [][]models.InlineKeyboardButton{{
@@ -861,11 +874,15 @@ func (a *App) onP2PUser(ctx context.Context, chatID int64, val string) {
 		a.getUI(chatID).awaitShotReq = id
 		a.send(ctx, chatID, i18n.T(a.lang(chatID), "p2p.send_screenshot"))
 	case "cancel":
+		a.p2pAdminMu.Lock()
+		defer a.p2pAdminMu.Unlock()
 		if id != 0 && a.store != nil {
 			if r, e := a.store.GetP2PRequest(ctx, id); e == nil && r != nil && r.TelegramID == chatID &&
 				(r.Status == model.P2PAwaiting || r.Status == model.P2PSubmitted) {
 				r.Status = model.P2PRejected
-				_ = a.store.UpdateP2PRequest(ctx, r)
+				if err := a.store.UpdateP2PRequest(ctx, r); err == nil {
+					a.removeP2PReceipt(id)
+				}
 				a.payLog(ctx, model.PayMethodP2P, p2pExt(id), chatID, "cancelled", "отменено пользователем")
 			}
 		}
@@ -888,17 +905,23 @@ func (a *App) handlePhoto(ctx context.Context, m *models.Message) {
 func (a *App) adminPhoto(ctx context.Context, chatID int64, m *models.Message) bool {
 	ui := a.getUI(chatID)
 	if ui.awaitLogo != "" && chatID == a.cfg.AdminID {
+		ctx, finish := a.beginInterfaceMediaAudit(ctx, m, "input:logo")
+		defer finish()
 		ph := m.Photo[len(m.Photo)-1]
 		a.setWebUILogoFile(ctx, chatID, ph.FileID, int64(ph.FileSize))
 		return true
 	}
 	if ui.awaitSectionBanner != "" {
+		ctx, finish := a.beginInterfaceMediaAudit(ctx, m, "input:banner")
+		defer finish()
 		section := ui.awaitSectionBanner
 		ui.awaitSectionBanner = ""
 		a.setSectionBannerFile(ctx, chatID, section, m.Photo[len(m.Photo)-1].FileID)
 		return true
 	}
 	if ui.welcomeAwait == "img" {
+		ctx, finish := a.beginInterfaceMediaAudit(ctx, m, "input:welcome")
+		defer finish()
 		a.setWelcomeImageFile(ctx, chatID, m.Photo[len(m.Photo)-1].FileID)
 		return true
 	}
@@ -973,6 +996,8 @@ func (a *App) awaitingReceipt(ctx context.Context, chatID int64) bool {
 // отправленной и уводит её админу. asDoc — чек пришёл файлом (PDF или картинка
 // без сжатия), такой отправляем админу документом.
 func (a *App) submitP2PReceipt(ctx context.Context, m *models.Message, fileID string, asDoc bool) {
+	a.p2pAdminMu.Lock()
+	defer a.p2pAdminMu.Unlock()
 	chatID := m.Chat.ID
 	ui := a.getUI(chatID)
 	if ui.awaitShotReq == 0 || a.store == nil {
@@ -1128,30 +1153,20 @@ func (a *App) onAdmin(ctx context.Context, chatID int64, val string, srcMsgID in
 		}
 	}
 	switch action {
-	case "toggle":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.P2P.Enabled = !a.botCfg.P2P.Enabled
+	case "toggle", "openall", "rotate":
+		err := a.editP2PSettings(ctx, func(cfg *model.P2PConfig) {
+			switch action {
+			case "toggle":
+				cfg.Enabled = !cfg.Enabled
+			case "openall":
+				cfg.OpenForAll = !cfg.OpenForAll
+			case "rotate":
+				cfg.Rotate = !cfg.Rotate
+			}
+		})
+		if a.telegramGatewaySaved(ctx, chatID, err) {
+			a.showP2PAdmin(ctx, chatID)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showP2PAdmin(ctx, chatID)
-	case "openall":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.P2P.OpenForAll = !a.botCfg.P2P.OpenForAll
-		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showP2PAdmin(ctx, chatID)
-	case "rotate":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.P2P.Rotate = !a.botCfg.P2P.Rotate
-		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showP2PAdmin(ctx, chatID)
 	case "pending":
 		a.showP2PPending(ctx, chatID)
 	case "cards":
@@ -1183,9 +1198,17 @@ func (a *App) onAdmin(ctx context.Context, chatID int64, val string, srcMsgID in
 	case "pamt":
 		a.adminAskP2PAmount(ctx, chatID, arg, srcMsgID)
 	case "pno":
-		id, _ := strconv.ParseInt(arg, 10, 64)
-		a.getUI(chatID).rejectReq = id
-		a.send(ctx, chatID, i18n.T(a.lang(chatID), "admin.ask_reason"))
+		lang := a.lang(chatID)
+		id, err := strconv.ParseInt(arg, 10, 64)
+		if err != nil || id <= 0 {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.sendHome(ctx, chatID, i18n.T(lang, "admin.not_found"))
+			return
+		}
+		ui := a.getUI(chatID)
+		resetPendingInputs(ui)
+		ui.rejectReq = id
+		a.send(ctx, chatID, i18n.T(lang, "admin.ask_reason"))
 	}
 }
 
@@ -1201,33 +1224,19 @@ func (a *App) adminAskPriceMonth(ctx context.Context, chatID int64) {
 func (a *App) adminApproveUser(ctx context.Context, adminChat int64, arg string, ok bool) {
 	uid, err := strconv.ParseInt(arg, 10, 64)
 	if err != nil {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		return
 	}
-	// Решение принято — снимаем дедупликацию: следующая заявка этого человека
-	// снова дозовётся до админа сразу.
-	a.thrMu.Lock()
-	delete(a.p2pReqNotified, uid)
-	a.thrMu.Unlock()
 	alang := a.lang(adminChat)
-	if !ok {
-		// Отказ обязан СНИМАТЬ доступ, а не только рисовать админу «отклонено».
-		// Раньше здесь стоял ранний выход до всякой записи: одобренный когда-то
-		// человек продолжал получать реквизиты, а отозвать их штатной кнопкой
-		// было нельзя вовсе — работала только полная блокировка.
-		if a.store != nil {
-			if err := a.store.SetP2PApproved(ctx, uid, false); err != nil {
-				a.log.Warn("доступ к переводу не отозван", "err", err, "user", uid)
-			}
-		}
-		a.sendHome(ctx, adminChat, i18n.T(alang, "admin.user_denied"))
-		return
-	}
-	if err := a.store.SetP2PApproved(ctx, uid, true); err != nil {
+	err = a.setP2PApprovalCore(ctx, uid, ok)
+	setTelegramAuditError(ctx, err)
+	if err != nil {
 		a.sendHome(ctx, adminChat, "❌ "+err.Error())
 		return
 	}
-	if hasChat(uid) {
-		a.notify(ctx, uid, i18n.T(a.lang(uid), "p2p.user_approved"))
+	if !ok {
+		a.sendHome(ctx, adminChat, i18n.T(alang, "admin.user_denied"))
+		return
 	}
 	a.sendHome(ctx, adminChat, i18n.T(alang, "admin.user_ok_done"))
 }
@@ -1235,42 +1244,85 @@ func (a *App) adminApproveUser(ctx context.Context, adminChat int64, arg string,
 func (a *App) adminApprovePayment(ctx context.Context, adminChat int64, arg string) {
 	alang := a.lang(adminChat)
 	id, err := strconv.ParseInt(arg, 10, 64)
-	if err != nil {
+	if err != nil || id <= 0 {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+		a.sendHome(ctx, adminChat, i18n.T(alang, "admin.not_found"))
 		return
+	}
+	req, stage, err := a.approveP2PPaymentCore(ctx, id, "")
+	setTelegramP2PDecisionOutcome(ctx, err)
+	switch stage {
+	case "missing":
+		a.sendHome(ctx, adminChat, i18n.T(alang, "admin.not_found"))
+	case "save":
+		a.sendHome(ctx, adminChat, a.clientErr(ctx, adminChat, "одобрение заявки", err))
+		a.resendP2PCard(ctx, req)
+	case "topup":
+		a.sendHome(ctx, adminChat, i18n.T(alang, "admin.topup_fail", err.Error()))
+		a.resendP2PCard(ctx, req)
+	case "provision":
+		a.sendHome(ctx, adminChat, i18n.T(alang, "admin.provision_fail", err.Error()))
+		a.resendP2PCard(ctx, req)
+	case "partial":
+		a.sendHome(ctx, adminChat, i18n.T(alang, "admin.p2p_partial"))
+	default:
+		a.sendHome(ctx, adminChat, i18n.T(alang, "admin.done"))
+	}
+}
+
+func setTelegramP2PDecisionOutcome(ctx context.Context, err error) {
+	if errors.Is(err, model.ErrP2PDecisionPartial) {
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
+		return
+	}
+	setTelegramAuditError(ctx, err)
+}
+
+// approveP2PPaymentCore одобряет заявку. expectPrice — сумма, которую видел
+// администратор ("" — не сверять: карточка в Telegram при смене суммы
+// присылается заново, а старая удаляется).
+func (a *App) approveP2PPaymentCore(ctx context.Context, id int64, expectPrice string) (*model.P2PRequest, string, error) {
+	a.p2pAdminMu.Lock()
+	defer a.p2pAdminMu.Unlock()
+	if a.store == nil || id <= 0 {
+		return nil, "missing", errors.New("storage unavailable")
 	}
 	req, err := a.store.GetP2PRequest(ctx, id)
 	if err != nil || req == nil || req.Status != model.P2PSubmitted {
-		a.sendHome(ctx, adminChat, i18n.T(alang, "admin.not_found"))
-		return
+		return req, "missing", errors.New("request unavailable")
+	}
+	if expectPrice != "" && req.Price != expectPrice {
+		return req, "missing", errP2PAmountChanged
 	}
 	// Пополнение без суммы и покупка без срока — битые заявки: одобрять их
 	// нечем (покупка на 0 месяцев ушла бы в панель как продление «ни на что»).
 	traffic := req.Snapshot.IsTraffic() && (req.Purpose == purposeTraffic || req.Purpose == purposePack)
 	if (req.IsTopUp() && req.Kopecks <= 0) || (!req.IsTopUp() && !traffic && req.Months <= 0) {
-		a.sendHome(ctx, adminChat, i18n.T(alang, "admin.not_found"))
-		return
+		return req, "missing", errors.New("invalid request")
 	}
 	amount := req.Price + curSuffix(a.curFor(model.PayMethodP2P))
+	// Состояние учётки в панели до выдачи: по нему после сбоя видно, дошло ли
+	// продление. Панель не ответила — не начинаем: иначе исход был бы неизвестен
+	// с самого начала.
+	var before string
+	if !req.IsTopUp() {
+		var ok bool
+		if before, ok = a.p2pPanelMark(ctx, req.TelegramID); !ok {
+			return req, "provision", errors.New("панель недоступна")
+		}
+	}
 	req.Status = model.P2PApproved
 	req.DecidedAt = time.Now().UTC().Format(time.RFC3339)
 	if err := a.store.UpdateP2PRequest(ctx, req); err != nil {
-		a.sendHome(ctx, adminChat, a.clientErr(ctx, adminChat, "одобрение заявки", err))
-		a.resendP2PCard(ctx, req)
-		return
+		return req, "save", err
 	}
 	a.payLog(ctx, model.PayMethodP2P, p2pExt(req.ID), req.TelegramID, "approved", "подтверждено администратором")
 	if req.IsTopUp() {
 		if err := a.finalizeTopUp(ctx, req.TelegramID, req.Kopecks, model.PayMethodP2P, amount, p2pExt(req.ID)); err != nil {
-			req.Status = model.P2PSubmitted
-			req.DecidedAt = ""
-			_ = a.store.UpdateP2PRequest(ctx, req)
-			a.sendHome(ctx, adminChat, i18n.T(alang, "admin.topup_fail", err.Error()))
-			a.resendP2PCard(ctx, req)
-			return
+			return a.rollbackP2PApproval(ctx, req, "topup", err)
 		}
 		a.cleanupP2PUser(ctx, req.TelegramID)
-		a.sendHome(ctx, adminChat, i18n.T(alang, "admin.done"))
-		return
+		return a.verifyP2PApprovalRecord(ctx, req, false)
 	}
 	var link, expireAt string
 	var d dealDone
@@ -1282,19 +1334,21 @@ func (a *App) adminApprovePayment(ctx context.Context, adminChat int64, arg stri
 	}
 	if err != nil {
 		if errors.Is(err, storage.ErrDuplicateExtID) {
-			a.sendHome(ctx, adminChat, i18n.T(alang, "admin.done"))
-			return
+			return a.verifyP2PApprovalRecord(ctx, req, false)
 		}
-		req.Status = model.P2PSubmitted
-		req.DecidedAt = ""
-		_ = a.store.UpdateP2PRequest(ctx, req)
-		a.sendHome(ctx, adminChat, i18n.T(alang, "admin.provision_fail", err.Error()))
+		// Ответ панели мог потеряться уже после продления. Вернуть такую заявку
+		// в очередь значит продлить второй раз при повторном решении, поэтому
+		// в очередь она возвращается, только если учётка в панели не изменилась.
+		if after, ok := a.p2pPanelMark(ctx, req.TelegramID); !ok || after != before {
+			a.payLog(ctx, model.PayMethodP2P, p2pExt(req.ID), req.TelegramID, "panel_unknown",
+				"выдача не подтверждена, учётка в панели изменилась или не читается — заявка не возвращена в очередь: %v", err)
+			return req, "partial", errors.Join(model.ErrP2PDecisionPartial, err)
+		}
 		// Кнопки карточки удаляются нажатием, а действие не выполнилось —
 		// одобрить заявку стало бы негде, и она висела бы вечно: клиент при
 		// этом заперт, новую покупку переводом с открытой заявкой не начать.
 		// Возвращаем карточку.
-		a.resendP2PCard(ctx, req)
-		return
+		return a.rollbackP2PApproval(ctx, req, "provision", err)
 	}
 	a.cleanupP2PUser(ctx, req.TelegramID)
 	switch {
@@ -1303,7 +1357,58 @@ func (a *App) adminApprovePayment(ctx context.Context, adminChat int64, arg stri
 	case !traffic:
 		a.sendSubActive(ctx, req.TelegramID, link, expireAt)
 	}
-	a.sendHome(ctx, adminChat, i18n.T(alang, "admin.done"))
+	return a.verifyP2PApprovalRecord(ctx, req, d.refunded)
+}
+
+// errP2PAmountChanged — сумма заявки изменилась после того, как её увидел
+// администратор.
+var errP2PAmountChanged = errors.New("сумма заявки изменилась")
+
+// p2pPanelMark — срок, лимит и сброс трафика учётки в панели: по ним видно,
+// дошла ли выдача. ok=false — панель не ответила.
+func (a *App) p2pPanelMark(ctx context.Context, telegramID int64) (string, bool) {
+	a.mu.Lock()
+	panel := a.panel
+	a.mu.Unlock()
+	if panel == nil {
+		return "no-panel", true
+	}
+	check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	pu, err := panel.FindByTelegramID(check, telegramID)
+	if err != nil {
+		return "", false
+	}
+	if pu == nil {
+		return "absent", true
+	}
+	return fmt.Sprintf("%s|%d|%s|%s", pu.ExpireAt, pu.TrafficLimit, pu.TrafficResetAt, pu.Status), true
+}
+
+func (a *App) rollbackP2PApproval(ctx context.Context, req *model.P2PRequest, stage string, cause error) (*model.P2PRequest, string, error) {
+	pending := *req
+	pending.Status, pending.DecidedAt = model.P2PSubmitted, ""
+	retry, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if err := a.store.UpdateP2PRequest(retry, &pending); err != nil {
+		a.log.Warn("p2p approval rollback failed", "request", req.ID, "err", err)
+		return req, "partial", errors.Join(model.ErrP2PDecisionPartial, cause, err)
+	}
+	return &pending, stage, cause
+}
+
+func (a *App) verifyP2PApprovalRecord(ctx context.Context, req *model.P2PRequest, refunded bool) (*model.P2PRequest, string, error) {
+	paid, err := a.store.PaymentByExtID(ctx, p2pExt(req.ID))
+	if err != nil || !paid {
+		// Settlement may have been deferred after a restore, or the panel
+		// action may have completed before payment history was written.
+		return req, "partial", errors.Join(model.ErrP2PDecisionPartial, err)
+	}
+	a.removeP2PReceipt(req.ID)
+	if refunded {
+		return req, "partial", model.ErrP2PDecisionPartial
+	}
+	return req, "done", nil
 }
 
 func sameTrafficDeal(open *model.PlanSnapshot, s *sale) bool {
@@ -1342,38 +1447,51 @@ func (a *App) applyP2PAmount(ctx context.Context, chatID int64, text string) {
 	ui := a.getUI(chatID)
 	k, ok := parseRubInput(text)
 	if !ok || k <= 0 {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.askInput(ctx, chatID, i18n.T(lang, "admin.p2p_amount_bad"), "")
 		return
 	}
 	id, msgID := ui.p2pAmtReq, ui.p2pAmtMsg
 	ui.adminInput, ui.p2pAmtReq, ui.p2pAmtMsg = "", 0, 0
-	var req *model.P2PRequest
-	if a.store != nil && id != 0 {
-		req, _ = a.store.GetP2PRequest(ctx, id)
-	}
-	if !req.IsTopUp() || (req.Status != model.P2PAwaiting && req.Status != model.P2PSubmitted) {
-		a.sendHome(ctx, chatID, i18n.T(lang, "admin.not_found"))
-		return
-	}
-	old := req.Price
-	changed, err := a.store.SetP2PAmount(ctx, req.ID, kopecksToRub(k), k)
+	req, err := a.setP2PAmountCore(ctx, id, k)
+	setTelegramAuditError(ctx, err)
 	if err != nil {
 		a.sendHome(ctx, chatID, a.clientErr(ctx, chatID, "сумма заявки", err))
 		return
 	}
-	if !changed {
-		a.sendHome(ctx, chatID, i18n.T(lang, "admin.not_found"))
-		return
-	}
-	req.Kopecks = k
-	req.Price = kopecksToRub(k)
-	a.payLog(ctx, model.PayMethodP2P, p2pExt(req.ID), req.TelegramID, "amount_changed", "сумма пополнения изменена админом: %s → %s ₽", old, req.Price)
 	defer a.dropScreen(chatID, []int{msgID})
 	if req.Status == model.P2PSubmitted {
 		a.resendP2PCard(ctx, req)
 		return
 	}
 	a.sendHome(ctx, chatID, i18n.T(lang, "admin.done"))
+}
+
+func (a *App) setP2PAmountCore(ctx context.Context, id, k int64) (*model.P2PRequest, error) {
+	a.p2pAdminMu.Lock()
+	defer a.p2pAdminMu.Unlock()
+	if a.store == nil || id == 0 || k <= 0 {
+		return nil, errors.New("invalid amount")
+	}
+	req, err := a.store.GetP2PRequest(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !req.IsTopUp() || (req.Status != model.P2PAwaiting && req.Status != model.P2PSubmitted) {
+		return nil, errors.New("request unavailable")
+	}
+	old := req.Price
+	changed, err := a.store.SetP2PAmount(ctx, id, kopecksToRub(k), k)
+	if err != nil {
+		return nil, err
+	}
+	if !changed {
+		return nil, errors.New("request unavailable")
+	}
+	req.Kopecks = k
+	req.Price = kopecksToRub(k)
+	a.payLog(ctx, model.PayMethodP2P, p2pExt(req.ID), req.TelegramID, "amount_changed", "сумма пополнения изменена админом: %s → %s ₽", old, req.Price)
+	return req, nil
 }
 
 const finalizeLockShards = 64
@@ -1568,6 +1686,14 @@ func (a *App) lockDeal(ctx context.Context, telegramID int64, method, extID stri
 		ext = &a.finalizeLk[extLockIndex(extID)]
 		ext.Lock()
 		if a.store != nil {
+			if method == model.PayMethodStars {
+				stage, err := a.store.StarsRefundStage(ctx, extID)
+				if err != nil || stage != "" {
+					ext.Unlock()
+					a.payLog(ctx, method, extID, telegramID, "refund_guard", "выдача отложена до проверки возврата")
+					return func() {}, true
+				}
+			}
 			if done, _ := a.store.PaymentByExtID(ctx, extID); done {
 				ext.Unlock()
 				a.payLog(ctx, method, extID, telegramID, "duplicate", "платёж уже финализирован — пропуск")
@@ -1761,35 +1887,25 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 	if ui.rejectReq != 0 {
 		id := ui.rejectReq
 		ui.rejectReq = 0
-		req, err := a.store.GetP2PRequest(ctx, id)
-		// Отклонить можно только нерешённую заявку: вторая карточка той же
-		// заявки (из списка «на рассмотрении») не должна отменять одобрение.
-		if err != nil || req == nil || (req.Status != model.P2PAwaiting && req.Status != model.P2PSubmitted) {
-			a.sendHome(ctx, chatID, i18n.T(lang, "admin.not_found"))
+		err := a.rejectP2PPaymentCore(ctx, id, text)
+		setTelegramP2PDecisionOutcome(ctx, err)
+		if errors.Is(err, model.ErrP2PDecisionPartial) {
+			a.sendHome(ctx, chatID, i18n.T(lang, "admin.p2p_partial"))
 			return
 		}
-		req.Status = model.P2PRejected
-		req.Comment = text
-		req.DecidedAt = time.Now().UTC().Format(time.RFC3339)
-		_ = a.store.UpdateP2PRequest(ctx, req)
-		a.payLog(ctx, model.PayMethodP2P, p2pExt(req.ID), req.TelegramID, "rejected", "%s", text)
-		rejected := &model.Payment{
-			TelegramID: req.TelegramID, Method: model.PayMethodP2P, Months: req.Months,
-			Amount: req.Price + curSuffix(a.curFor(model.PayMethodP2P)), Status: model.PaymentRejected, Comment: text,
-		}
-		if req.Snapshot.IsTraffic() {
-			rejected.Snapshot = req.Snapshot
-		}
-		_ = a.store.AddPayment(ctx, rejected)
-		a.cleanupP2PUser(ctx, req.TelegramID)
-		if hasChat(req.TelegramID) {
-			a.notify(ctx, req.TelegramID, i18n.T(a.lang(req.TelegramID), "p2p.user_paid_rejected", html.EscapeString(text)))
+		if err != nil {
+			a.sendHome(ctx, chatID, i18n.T(lang, "admin.not_found"))
+			return
 		}
 		a.sendHome(ctx, chatID, i18n.T(lang, "admin.done"))
 		return
 	}
 
 	switch ui.adminInput {
+	case "adminweb_login", "adminweb_pass":
+		kind := ui.adminInput
+		ui.adminInput = ""
+		a.setAdminCabinetCredential(ctx, chatID, kind, text)
 	case "bk_pass", "bk_chat", "bk_bot":
 		a.applyBackupInput(ctx, chatID, ui.adminInput, text)
 	case "p2p_amt":
@@ -1809,42 +1925,65 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 	case "cards":
 		ui.adminInput = ""
 		cards := splitTrim(text, ";")
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.P2P.Cards = cards
+		err := a.editP2PSettings(ctx, func(cfg *model.P2PConfig) { cfg.Cards = cards })
+		if a.telegramGatewaySaved(ctx, chatID, err) {
+			a.showP2PAdmin(ctx, chatID)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showP2PAdmin(ctx, chatID)
-	case "price":
-		mo := ui.priceMonths
+	case "price", "baseprice", "ykprice":
+		field, code, mo := ui.adminInput, ui.planCode, ui.priceMonths
 		ui.adminInput = ""
-		ui.priceMonths = 0
-		code := ui.planCode
 		ui.planCode = ""
-		if err := a.setPlanPrice(ctx, code, mo, "p2p", text); err != nil {
+		ui.priceMonths = 0
+		if mo <= 0 {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.sendHome(ctx, chatID, i18n.T(lang, "admin.input_lost"))
+			return
+		}
+		kind := "base"
+		switch field {
+		case "price":
+			kind = "p2p"
+		case "ykprice":
+			kind = "yk"
+		}
+		err := a.setPlanPrice(ctx, code, mo, kind, text)
+		setTelegramAuditError(ctx, err)
+		if err != nil {
 			a.planInputFailed(ctx, chatID, err)
 			return
 		}
-		if code != "" {
+		switch {
+		case field == "baseprice":
+			a.afterPlanPriceEdit(ctx, chatID, code, mo)
+		case code != "":
 			a.showPlanMonth(ctx, chatID, code, mo)
-			return
+		case field == "price":
+			a.showP2PAdmin(ctx, chatID)
+		default:
+			a.showYooKassaAdmin(ctx, chatID)
 		}
-		a.showP2PAdmin(ctx, chatID)
 	case "starprice":
 		mo := ui.priceMonths
 		code := ui.planCode
 		ui.adminInput = ""
 		ui.priceMonths = 0
 		ui.planCode = ""
+		if mo <= 0 {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.sendHome(ctx, chatID, i18n.T(lang, "admin.input_lost"))
+			return
+		}
 		// Строгий разбор: раньше «100 ⭐» молча превращалось в 0 и стирало цену.
 		v, ok := parseStars(text)
 		if !ok {
-			a.sendPayKB(ctx, chatID, i18n.T(a.lang(chatID), "stars.bad_price", text),
-				[][]models.InlineKeyboardButton{navBack(a.lang(chatID), "menu:stars")})
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.sendPayKB(ctx, chatID, i18n.T(lang, "stars.bad_price", text),
+				[][]models.InlineKeyboardButton{navBack(lang, "menu:stars")})
 			return
 		}
-		if err := a.setPlanStars(ctx, code, mo, v); err != nil {
+		err := a.setPlanStars(ctx, code, mo, v)
+		setTelegramAuditError(ctx, err)
+		if err != nil {
 			a.planInputFailed(ctx, chatID, err)
 			return
 		}
@@ -1853,22 +1992,13 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 			return
 		}
 		a.showStarsAdmin(ctx, chatID)
-	case "baseprice":
-		mo := ui.priceMonths
-		code := ui.planCode
-		ui.adminInput = ""
-		ui.priceMonths = 0
-		ui.planCode = ""
-		if err := a.setPlanPrice(ctx, code, mo, "base", text); err != nil {
-			a.planInputFailed(ctx, chatID, err)
-			return
-		}
-		a.afterPlanPriceEdit(ctx, chatID, code, mo)
 	case "currency":
 		code := ui.planCode
 		ui.adminInput = ""
 		ui.planCode = ""
-		if err := a.setPlanCurrency(ctx, code, text); err != nil {
+		err := a.setPlanCurrency(ctx, code, text)
+		setTelegramAuditError(ctx, err)
+		if err != nil {
 			a.planInputFailed(ctx, chatID, err)
 			return
 		}
@@ -1880,94 +2010,55 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 			v = ""
 		}
 		if !validCurrencyInput(v) {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendHome(ctx, chatID, i18n.T(lang, "plans.currency_invalid"))
 			return
 		}
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.P2P.Currency = v
+		err := a.editP2PSettings(ctx, func(cfg *model.P2PConfig) { cfg.Currency = v })
+		if a.telegramGatewaySaved(ctx, chatID, err) {
+			a.showP2PAdmin(ctx, chatID)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showP2PAdmin(ctx, chatID)
-	case "yk_cur":
+	case "yk_shop", "yk_secret", "yk_return", "yk_cur":
+		field := ui.adminInput
 		ui.adminInput = ""
 		v := strings.TrimSpace(text)
-		if v == "-" {
-			v = ""
+		var update model.AdminGatewayUpdate
+		switch field {
+		case "yk_shop":
+			update.Identifier = &v
+		case "yk_secret":
+			update.Secret = &v
+		case "yk_return":
+			if v != "" && !validGatewayReturnURL(v) {
+				setTelegramAuditStatus(ctx, telegramAuditFailed)
+				a.sendHome(ctx, chatID, i18n.T(lang, "pay.return_url_bad"))
+				return
+			}
+			update.ReturnURL = &v
+		case "yk_cur":
+			if v == "-" {
+				v = ""
+			}
+			if !validCurrencyInput(v) {
+				setTelegramAuditStatus(ctx, telegramAuditFailed)
+				a.sendHome(ctx, chatID, i18n.T(lang, "plans.currency_invalid"))
+				return
+			}
+			update.Currency = &v
 		}
-		if !validCurrencyInput(v) {
-			a.sendHome(ctx, chatID, i18n.T(lang, "plans.currency_invalid"))
-			return
+		if a.telegramGatewaySaved(ctx, chatID, a.AdminWebSetGateway(ctx, model.PayMethodYooKassa, update)) {
+			a.showYooKassaAdmin(ctx, chatID)
 		}
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.YooKassa.Currency = v
-		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showYooKassaAdmin(ctx, chatID)
-	case "ykprice":
-		mo := ui.priceMonths
-		ui.adminInput = ""
-		ui.priceMonths = 0
-		code := ui.planCode
-		ui.planCode = ""
-		if err := a.setPlanPrice(ctx, code, mo, "yk", text); err != nil {
-			a.planInputFailed(ctx, chatID, err)
-			return
-		}
-		if code != "" {
-			a.showPlanMonth(ctx, chatID, code, mo)
-			return
-		}
-		a.showYooKassaAdmin(ctx, chatID)
-	case "yk_shop":
-		ui.adminInput = ""
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.YooKassa.ShopID = strings.TrimSpace(text)
-		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showYooKassaAdmin(ctx, chatID)
-	case "yk_secret":
-		ui.adminInput = ""
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.YooKassa.SecretKey = strings.TrimSpace(text)
-		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showYooKassaAdmin(ctx, chatID)
-	case "yk_return":
-		ui.adminInput = ""
-		v := strings.TrimSpace(text)
-		// Адрес уезжает в запрос к ЮKassa: мусор роняет создание платежа на
-		// 400 у шлюза, и покупатель видит отказ без объяснения. У Heleket
-		// такая проверка есть с самого начала.
-		if v != "" && !validGatewayReturnURL(v) {
-			a.sendHome(ctx, chatID, i18n.T(lang, "pay.return_url_bad"))
-			return
-		}
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.YooKassa.ReturnURL = v
-		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showYooKassaAdmin(ctx, chatID)
 	case "yk_autodays":
 		ui.adminInput = ""
 		d, _ := strconv.Atoi(strings.TrimSpace(text))
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.YooKassa.AutoPayDays = d
-			a.botCfg.NormalizeYooKassa()
+		err := a.editGatewayConfig(ctx, model.PayMethodYooKassa, func(cfg *model.BotConfig) {
+			cfg.YooKassa.AutoPayDays = d
+			cfg.NormalizeYooKassa()
+		})
+		if a.telegramGatewaySaved(ctx, chatID, err) {
+			a.showYooKassaAdmin(ctx, chatID)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showYooKassaAdmin(ctx, chatID)
 	case "inv_days":
 		ui.adminInput = ""
 		a.createInviteDays(ctx, chatID, text)
@@ -1984,64 +2075,42 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 		// пытался слушать несуществующий порт, падал, и вебхуки всех платёжек
 		// переставали приходить. Админ при этом видел «сохранено».
 		addr, ok := normalizeListenAddr(text)
+		ui.adminInput = ""
 		if !ok {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendHome(ctx, chatID, i18n.T(lang, "wh.port_bad"))
-			ui.adminInput = ""
 			return
 		}
-		text = addr
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.Webhook.ListenAddr = text
+		if err := a.startWebhookPortChange(ctx, addr, "telegram"); err != nil {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.sendHome(ctx, chatID, saveFailNote(lang, err))
+			return
 		}
-		a.mu.Unlock()
-		ui.adminInput = ""
-		_ = a.saveBotConfig(ctx)
-		// Apply the new port itself: rewrite compose (127.0.0.1:port:port) and
-		// recreate the container, so the admin doesn't touch compose by hand.
-		a.applyBotPort(ctx, chatID)
+		setTelegramAuditStatus(ctx, telegramAuditAccepted)
 	case "wh_base":
 		text = normalizeBaseURL(text)
+		ui.adminInput = ""
 		if !validBaseURL(text) {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendHome(ctx, chatID, i18n.T(lang, "wh.base_bad"))
-			ui.adminInput = ""
 			return
 		}
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.Webhook.PublicBaseURL = text
-		}
-		a.mu.Unlock()
-		ui.adminInput = ""
-		_ = a.saveBotConfig(ctx)
-		a.showWebhooksAdmin(ctx, chatID)
+		a.saveWebhookSetting(ctx, chatID, func(w *model.WebhookConfig) { w.PublicBaseURL = text })
 	case "wh_secret":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.Webhook.RemnawaveSecret = strings.TrimSpace(text)
-		}
-		a.mu.Unlock()
 		ui.adminInput = ""
-		_ = a.saveBotConfig(ctx)
-		a.showWebhooksAdmin(ctx, chatID)
-	case "cb_token":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.CryptoBot.Token = strings.TrimSpace(text)
-		}
-		a.mu.Unlock()
+		a.saveWebhookSetting(ctx, chatID, func(w *model.WebhookConfig) { w.RemnawaveSecret = strings.TrimSpace(text) })
+	case "cb_token", "cb_asset":
+		field := ui.adminInput
 		ui.adminInput = ""
-		_ = a.saveBotConfig(ctx)
-		a.showCryptoBotAdmin(ctx, chatID)
-	case "cb_asset":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.CryptoBot.Asset = strings.ToUpper(strings.TrimSpace(text))
+		var update model.AdminGatewayUpdate
+		if field == "cb_token" {
+			update.Secret = &text
+		} else {
+			update.Asset = &text
 		}
-		a.mu.Unlock()
-		ui.adminInput = ""
-		_ = a.saveBotConfig(ctx)
-		a.showCryptoBotAdmin(ctx, chatID)
+		if a.telegramGatewaySaved(ctx, chatID, a.AdminWebSetGateway(ctx, model.PayMethodCryptoBot, update)) {
+			a.showCryptoBotAdmin(ctx, chatID)
+		}
 	case "ctc_group":
 		a.setContact(ctx, chatID, "group", text)
 	case "ctc_support":
@@ -2156,82 +2225,56 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 		a.applyUserSearch(ctx, chatID, text)
 	case "wl_add":
 		ui.adminInput = ""
-		raw := strings.NewReplacer(",", " ", "\n", " ", ";", " ").Replace(text)
-		for _, f := range strings.Fields(raw) {
-			id, err := strconv.ParseInt(f, 10, 64)
-			if err != nil || id == 0 {
-				continue
-			}
-			if a.store != nil {
-				if u, _ := a.store.GetUser(ctx, id); u != nil {
-					_ = a.store.SetWhitelisted(ctx, id, true)
-				} else {
-					_ = a.store.AddWhitelistID(ctx, id)
-				}
-			}
+		added, skipped, err := a.addWhitelistIDs(ctx, text)
+		switch {
+		case added > 0 && (skipped > 0 || err != nil):
+			setTelegramAuditStatus(ctx, telegramAuditPartial)
+			a.noticeThen(ctx, chatID, i18n.T(lang, "wl.change_partial"), func() { a.showWhitelist(ctx, chatID, 0) })
+		case err != nil:
+			setTelegramAuditError(ctx, err)
+			a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
+		case added == 0:
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.sendHome(ctx, chatID, i18n.T(lang, "wl.ask_ids"))
+		default:
+			setTelegramAuditStatus(ctx, telegramAuditOK)
+			a.showWhitelist(ctx, chatID, 0)
 		}
-		a.showWhitelist(ctx, chatID, 0)
 	case "wh_domain":
 		ui.adminInput = ""
 		d := cleanDomain(text)
 		if d == "" {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendHome(ctx, chatID, i18n.T(lang, "wh.domain_bad"))
 			return
 		}
+		a.saveWebhookSetting(ctx, chatID, func(w *model.WebhookConfig) {
+			w.Domain, w.PublicBaseURL = d, "https://"+d
+		})
+	case "ref_value", "ref_invitee_value", "ref_percent":
+		field := ui.adminInput
+		n, err := strconv.Atoi(strings.TrimSpace(text))
+		if err != nil {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.askInput(ctx, chatID, i18n.T(lang, "admin.invalid_integer"), "menu:refadmin")
+			return
+		}
+		ui.adminInput = ""
+		n = max(n, 0)
 		a.mu.Lock()
 		if a.botCfg != nil {
-			a.botCfg.Webhook.Domain = d
-			if d != "" {
-				a.botCfg.Webhook.PublicBaseURL = "https://" + d
+			a.botCfg.NormalizeReferral()
+			switch field {
+			case "ref_value":
+				a.botCfg.Referral.BonusValue = n
+			case "ref_invitee_value":
+				a.botCfg.Referral.InviteeValue = n
+				if n > 0 && a.botCfg.Referral.InviteeKind == "" {
+					a.botCfg.Referral.InviteeKind = model.ReferralBonusBalance
+				}
+			case "ref_percent":
+				a.botCfg.Referral.Percent = min(n, 100)
 			}
-		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showWebhooksAdmin(ctx, chatID)
-	case "ref_value":
-		ui.adminInput = ""
-		n, _ := strconv.Atoi(strings.TrimSpace(text))
-		if n < 0 {
-			n = 0
-		}
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.NormalizeReferral()
-			a.botCfg.Referral.BonusValue = n
-		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showReferralAdmin(ctx, chatID)
-	case "ref_invitee_value":
-		ui.adminInput = ""
-		n, _ := strconv.Atoi(strings.TrimSpace(text))
-		if n < 0 {
-			n = 0
-		}
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.NormalizeReferral()
-			a.botCfg.Referral.InviteeValue = n
-			if n > 0 && a.botCfg.Referral.InviteeKind == "" {
-				a.botCfg.Referral.InviteeKind = model.ReferralBonusBalance
-			}
-		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showReferralAdmin(ctx, chatID)
-	case "ref_percent":
-		ui.adminInput = ""
-		n, _ := strconv.Atoi(strings.TrimSpace(text))
-		if n < 0 {
-			n = 0
-		}
-		if n > 100 {
-			n = 100
-		}
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.NormalizeReferral()
-			a.botCfg.Referral.Percent = n
 		}
 		a.mu.Unlock()
 		_ = a.saveBotConfig(ctx)
@@ -2296,16 +2339,20 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 		a.setTrialGB(n)
 		_ = a.saveBotConfig(ctx)
 		a.showTrialAdmin(ctx, chatID)
-	case "trial_reset_pct":
+	case "trial_reset_pct", "trial_reset_max":
+		field := ui.adminInput
+		n, err := strconv.Atoi(strings.TrimSpace(text))
+		if err != nil {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.askInput(ctx, chatID, i18n.T(lang, "admin.invalid_integer"), "trial:rules")
+			return
+		}
 		ui.adminInput = ""
-		n, _ := strconv.Atoi(strings.TrimSpace(text))
-		a.setTrialResetPct(n)
-		_ = a.saveBotConfig(ctx)
-		a.showTrialRules(ctx, chatID)
-	case "trial_reset_max":
-		ui.adminInput = ""
-		n, _ := strconv.Atoi(strings.TrimSpace(text))
-		a.setTrialResetMax(n)
+		if field == "trial_reset_pct" {
+			a.setTrialResetPct(n)
+		} else {
+			a.setTrialResetMax(n)
+		}
 		_ = a.saveBotConfig(ctx)
 		a.showTrialRules(ctx, chatID)
 	case "addsub_gb":
@@ -2315,6 +2362,7 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 			n = 0
 		}
 		if n > addSubMaxGB {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendPayKB(ctx, chatID, i18n.T(a.lang(chatID), "addsub.bad_gb", addSubMaxGB),
 				[][]models.InlineKeyboardButton{navBack(a.lang(chatID), "menu:addsub")})
 			return
@@ -2334,6 +2382,7 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 			v = firstLine(v)
 		}
 		if limit := planFieldLimit("plan_" + field); len([]rune(v)) > limit {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.too_long", limit),
 				[][]models.InlineKeyboardButton{navBack(lang, "menu:addsub")})
 			return
@@ -2365,17 +2414,26 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 		a.showTrialAdmin(ctx, chatID)
 	case "trial_q_days":
 		n, _ := strconv.Atoi(strings.TrimSpace(text))
-		a.setTrialDays(n)
+		ui.trialQuick.days = max(0, n)
 		ui.adminInput = "trial_q_gb"
 		a.askInput(ctx, chatID, i18n.T(a.lang(chatID), "trial.q_gb"), "menu:trial")
 	case "trial_q_gb":
 		n, _ := strconv.Atoi(strings.TrimSpace(text))
-		a.setTrialGB(n)
+		ui.trialQuick.trafficGB = max(0, n)
 		ui.adminInput = "trial_q_hwid"
 		a.askInput(ctx, chatID, i18n.T(a.lang(chatID), "trial.q_hwid"), "menu:trial")
 	case "plan_q_price":
 		mo := ui.priceMonths
-		if err := a.setPlanPrice(ctx, "", mo, "base", text); err != nil {
+		if mo <= 0 {
+			ui.adminInput = ""
+			ui.priceMonths = 0
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.sendHome(ctx, chatID, i18n.T(lang, "admin.input_lost"))
+			return
+		}
+		err := a.setPlanPrice(ctx, "", mo, "base", text)
+		setTelegramAuditError(ctx, err)
+		if err != nil {
 			ui.adminInput = ""
 			ui.priceMonths = 0
 			a.planInputFailed(ctx, chatID, err)
@@ -2408,14 +2466,16 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 		a.setTorrentStrikeLimit(ctx, chatID, text)
 	case "trial_q_hwid":
 		n, _ := strconv.Atoi(strings.TrimSpace(text))
-		a.setTrialHWID(n)
 		ui.adminInput = ""
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.Trial.Enabled = true
+		draft := ui.trialQuick
+		ui.trialQuick = trialQuickDraft{}
+		err := a.saveTrialQuick(ctx, draft.days, draft.trafficGB, max(0, n))
+		setTelegramAuditError(ctx, err)
+		if err != nil {
+			a.log.Warn("quick trial settings not saved", "err", err)
+			a.noticeThen(ctx, chatID, i18n.T(lang, "err.storage"), func() { a.showTrialAdmin(ctx, chatID) })
+			return
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
 		a.showTrialAdmin(ctx, chatID)
 	default:
 		// Отличить «админ просто написал боту» от «ожидание не пережило
@@ -2425,6 +2485,44 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 		// получал НИЧЕГО — ни ошибки, ни подсказки.
 		a.sendHome(ctx, chatID, i18n.T(lang, "admin.input_lost"))
 	}
+}
+
+func (a *App) rejectP2PPaymentCore(ctx context.Context, id int64, text string) error {
+	a.p2pAdminMu.Lock()
+	defer a.p2pAdminMu.Unlock()
+	if a.store == nil || id <= 0 || len(text) > 4096 {
+		return errors.New("storage unavailable")
+	}
+	req, err := a.store.GetP2PRequest(ctx, id)
+	if err != nil {
+		return err
+	}
+	if req == nil || (req.Status != model.P2PAwaiting && req.Status != model.P2PSubmitted) {
+		return errors.New("request unavailable")
+	}
+	req.Status = model.P2PRejected
+	req.Comment = text
+	req.DecidedAt = time.Now().UTC().Format(time.RFC3339)
+	if err = a.store.UpdateP2PRequest(ctx, req); err != nil {
+		return err
+	}
+	a.payLog(ctx, model.PayMethodP2P, p2pExt(req.ID), req.TelegramID, "rejected", "%s", text)
+	rejected := &model.Payment{TelegramID: req.TelegramID, Method: model.PayMethodP2P, Months: req.Months, Amount: req.Price + curSuffix(a.curFor(model.PayMethodP2P)), Status: model.PaymentRejected, Comment: text}
+	if req.Snapshot.IsTraffic() {
+		rejected.Snapshot = req.Snapshot
+	}
+	paymentErr := a.store.AddPayment(ctx, rejected)
+	a.cleanupP2PUser(ctx, req.TelegramID)
+	if paymentErr == nil {
+		a.removeP2PReceipt(req.ID)
+	}
+	if hasChat(req.TelegramID) {
+		a.notify(ctx, req.TelegramID, i18n.T(a.lang(req.TelegramID), "p2p.user_paid_rejected", html.EscapeString(text)))
+	}
+	if paymentErr != nil {
+		return errors.Join(model.ErrP2PDecisionPartial, paymentErr)
+	}
+	return nil
 }
 
 func curSuffix(cur string) string {

@@ -460,6 +460,7 @@ func (a *App) deletePack(ctx context.Context, chatID int64, code, id string) {
 		p.Traffic.Packs = out
 		return nil
 	})
+	setTelegramAuditError(ctx, err)
 	if err != nil && !errors.Is(err, errPackGone) {
 		a.trafficEditFailed(ctx, chatID, code, err)
 		return
@@ -499,10 +500,11 @@ func (a *App) showAddSubReset(ctx context.Context, chatID int64, code string) {
 
 func (a *App) setAddSubReset(ctx context.Context, chatID int64, code, strategy string) {
 	if !model.ValidStrategy(strategy) {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.showAddSubReset(ctx, chatID, code)
 		return
 	}
-	if _, err := a.editPlan(ctx, code, func(p *model.Plan) error {
+	_, err := a.editPlan(ctx, code, func(p *model.Plan) error {
 		if !p.IsTraffic() {
 			return errPlanKind
 		}
@@ -511,7 +513,9 @@ func (a *App) setAddSubReset(ctx context.Context, chatID int64, code, strategy s
 		}
 		p.Traffic.AddSubStrategy = strategy
 		return nil
-	}); err != nil {
+	})
+	setTelegramAuditError(ctx, err)
+	if err != nil {
 		a.trafficEditFailed(ctx, chatID, code, err)
 		return
 	}
@@ -567,10 +571,11 @@ func (a *App) showPlanRef(ctx context.Context, chatID int64, code string) {
 func (a *App) setPlanRefTo(ctx context.Context, chatID int64, code, k string) {
 	to, ok := refToCodes[k]
 	if !ok {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.showPlanRef(ctx, chatID, code)
 		return
 	}
-	if _, err := a.editPlan(ctx, code, func(p *model.Plan) error {
+	_, err := a.editPlan(ctx, code, func(p *model.Plan) error {
 		if !p.IsTraffic() {
 			return errPlanKind
 		}
@@ -579,7 +584,9 @@ func (a *App) setPlanRefTo(ctx context.Context, chatID int64, code, k string) {
 		}
 		p.Traffic.RefTo = to
 		return nil
-	}); err != nil {
+	})
+	setTelegramAuditError(ctx, err)
+	if err != nil {
 		a.trafficEditFailed(ctx, chatID, code, err)
 		return
 	}

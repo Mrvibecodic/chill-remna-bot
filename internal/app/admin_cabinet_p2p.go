@@ -1,0 +1,149 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"os"
+	"remnabot/internal/model"
+	"strconv"
+	"strings"
+)
+
+func (a *App) AdminWebP2PSettings() model.AdminWebP2PSettings {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.botCfg == nil {
+		return model.AdminWebP2PSettings{Cards: []string{}}
+	}
+	c := a.botCfg.P2P
+	return model.AdminWebP2PSettings{Enabled: c.Enabled, OpenForAll: c.OpenForAll, Rotate: c.Rotate, Cards: append([]string{}, c.Cards...), Currency: &c.Currency}
+}
+
+func (a *App) AdminWebSetP2PSettings(ctx context.Context, q model.AdminWebP2PSettings) error {
+	if q.Currency != nil {
+		v := strings.TrimSpace(*q.Currency)
+		if v == "-" {
+			v = ""
+		}
+		if !validCurrencyInput(v) {
+			return errors.New("invalid currency")
+		}
+		q.Currency = &v
+	}
+	if len(q.Cards) > 100 {
+		return errors.New("too many cards")
+	}
+	cards := make([]string, 0, len(q.Cards))
+	for _, card := range q.Cards {
+		card = strings.TrimSpace(card)
+		if card == "" || len(card) > 1024 {
+			return errors.New("invalid card")
+		}
+		cards = append(cards, card)
+	}
+	return a.editP2PSettings(ctx, func(cfg *model.P2PConfig) {
+		cfg.Enabled, cfg.OpenForAll, cfg.Rotate, cfg.Cards = q.Enabled, q.OpenForAll, q.Rotate, cards
+		if q.Currency != nil {
+			cfg.Currency = *q.Currency
+		}
+	})
+}
+
+func (a *App) editP2PSettings(ctx context.Context, edit func(*model.P2PConfig)) error {
+	a.cfgSaveMu.Lock()
+	defer a.cfgSaveMu.Unlock()
+	if a.restoring.Load() {
+		return errRestoring
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.botCfg == nil || a.store == nil {
+		return errors.New("configuration unavailable")
+	}
+	raw, err := a.botCfg.SnapshotJSON()
+	if err != nil {
+		return err
+	}
+	cfg, err := model.ConfigFromJSON(raw)
+	if err != nil || cfg == nil {
+		return errors.New("configuration unavailable")
+	}
+	edit(&cfg.P2P)
+	if err := a.store.SaveConfig(ctx, cfg); err != nil {
+		return err
+	}
+	a.botCfg.P2P = cfg.P2P
+	return nil
+}
+
+func (a *App) AdminWebP2PPending(ctx context.Context) ([]model.AdminWebP2PRequest, error) {
+	st := a.storeRef()
+	if st == nil {
+		return nil, errors.New("storage unavailable")
+	}
+	reqs, err := st.ListP2PRequestsByStatus(ctx, model.P2PSubmitted, 20)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.AdminWebP2PRequest, 0, len(reqs))
+	for _, r := range reqs {
+		receipt := "none"
+		if r.Screenshot == "web" {
+			receipt = "telegram_only"
+			if path := a.p2pReceiptPath(r.ID); path != "" {
+				if _, err := os.Stat(path); err == nil && a.crypter != nil {
+					receipt = "available"
+				}
+			}
+		} else if r.Screenshot != "" {
+			receipt = "available"
+		}
+		out = append(out, model.AdminWebP2PRequest{ID: strconv.FormatInt(r.ID, 10), UserID: strconv.FormatInt(r.TelegramID, 10), Price: r.Price, Months: r.Months, Purpose: r.Purpose, Status: r.Status, CreatedAt: r.CreatedAt, Receipt: receipt, IsTopUp: r.IsTopUp()})
+	}
+	return out, nil
+}
+
+func (a *App) AdminWebP2PAmount(ctx context.Context, id int64, value string) error {
+	k, ok := parseRubInput(value)
+	if !ok || k <= 0 {
+		return errors.New("invalid amount")
+	}
+	_, err := a.setP2PAmountCore(ctx, id, k)
+	return err
+}
+
+// AdminWebP2PApprove одобряет заявку, только если её сумма всё ещё та, что
+// видел администратор: зачисляется ровно показанное.
+func (a *App) AdminWebP2PApprove(ctx context.Context, id int64, price string) error {
+	if id <= 0 || strings.TrimSpace(price) == "" {
+		return errors.New("invalid request")
+	}
+	_, _, err := a.approveP2PPaymentCore(ctx, id, price)
+	return err
+}
+func (a *App) AdminWebP2PReject(ctx context.Context, id int64, reason string) error {
+	if id <= 0 || len(reason) > 4096 {
+		return errors.New("invalid request")
+	}
+	return a.rejectP2PPaymentCore(ctx, id, reason)
+}
+func (a *App) AdminWebP2PReceipt(ctx context.Context, id int64) ([]byte, error) {
+	if id <= 0 {
+		return nil, errors.New("invalid request")
+	}
+	st := a.storeRef()
+	if st == nil || a.msg == nil {
+		return nil, errors.New("unavailable")
+	}
+	r, err := st.GetP2PRequest(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if r == nil || r.Screenshot == "" {
+		return nil, errors.New("receipt unavailable")
+	}
+	if r.Screenshot == "web" {
+		return a.readP2PReceipt(id)
+	}
+	return a.msg.Download(ctx, r.Screenshot)
+}

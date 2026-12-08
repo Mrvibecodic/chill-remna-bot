@@ -528,6 +528,11 @@ func (a *App) grantWarnings(ctx context.Context, lang string, u *model.User, p *
 		}
 	}
 	acc := a.grantAccountOf(ctx, u.TelegramID, p)
+	return append(out, acc.warnings(lang)...)
+}
+
+func (acc grantAccount) warnings(lang string) []string {
+	var out []string
 	if acc.cabinet != "" {
 		out = append(out, i18n.T(lang, acc.cabinet))
 	}
@@ -609,37 +614,48 @@ func grantExtID(uid int64, nonce string) string {
 // застанет уже записанную выдачу.
 func (a *App) confirmGrant(ctx context.Context, chatID int64, arg string) {
 	uidStr, nonce, _ := strings.Cut(arg, ":")
-	uid, _ := strconv.ParseInt(uidStr, 10, 64)
+	uid, parseErr := strconv.ParseInt(uidStr, 10, 64)
 	lang := a.lang(chatID)
+	if parseErr != nil || uid == 0 || nonce == "" {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+		a.grantStale(ctx, chatID, uid)
+		return
+	}
 	ext := grantExtID(uid, nonce)
 	g := a.grantSelFor(chatID, uid)
 	if g == nil || g.nonce == "" || g.nonce != nonce {
 		// Кнопка старого экрана. Выдача по ней уже могла пройти — тогда
 		// честнее показать карточку, чем «выбор устарел».
-		if st := a.storeRef(); st != nil && nonce != "" {
+		if st := a.storeRef(); st != nil {
 			if done, _ := st.PaymentByExtID(ctx, ext); done {
+				setTelegramAuditStatus(ctx, telegramAuditOK)
 				a.showUser(ctx, chatID, uid)
 				return
 			}
 		}
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.grantStale(ctx, chatID, uid)
 		return
 	}
 	if msg := a.grantRefusal(ctx, lang, uid); msg != "" {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.sendUsrKB(ctx, chatID, msg, [][]models.InlineKeyboardButton{navBack(lang, "usr:view:"+uidStr)})
 		return
 	}
 	snap, p, err := a.grantSnap(ctx, g)
 	if errors.Is(err, errGrantPlanGone) {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.getUI(chatID).grant = nil
 		a.noticeThen(ctx, chatID, i18n.T(lang, "grant.plan_gone"), func() { a.showGrantPlans(ctx, chatID, uid) })
 		return
 	}
 	if err != nil {
+		setTelegramAuditError(ctx, err)
 		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
 		return
 	}
 	if snap.Fingerprint() != g.fp || snap.PackGB != g.gb {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.showGrantConfirm(ctx, chatID, uid, i18n.T(lang, "grant.changed"))
 		return
 	}
@@ -650,13 +666,20 @@ func (a *App) confirmGrant(ctx context.Context, chatID int64, arg string) {
 	res, err := a.runGrant(ctx, sel, snap, p)
 	switch {
 	case errors.Is(err, storage.ErrDuplicateExtID):
+		setTelegramAuditStatus(ctx, telegramAuditOK)
 		a.showUser(ctx, chatID, uid)
 	case err != nil:
+		setTelegramAuditError(ctx, err)
 		// Панель могла применить продление и не успеть ответить — повтор
 		// вслепую выдал бы срок дважды. Карточка ниже покажет срок из панели.
 		a.log.Warn("выдача подписки", "tg_id", uid, "plan", sel.code, "err", err)
 		a.noticeThen(ctx, chatID, i18n.T(lang, "grant.failed", a.errText(err)), func() { a.showUser(ctx, chatID, uid) })
 	default:
+		if res.partial() {
+			setTelegramAuditStatus(ctx, telegramAuditPartial)
+		} else {
+			setTelegramAuditStatus(ctx, telegramAuditOK)
+		}
 		a.noticeThen(ctx, chatID, grantReport(lang, p, sel, res), func() { a.showUser(ctx, chatID, uid) })
 	}
 }
@@ -664,11 +687,17 @@ func (a *App) confirmGrant(ctx context.Context, chatID int64, arg string) {
 // grantResult — что сделала выдача. Каждый шаг после продления сообщает свой
 // исход, и итог админу собирается из него, а не обещается заранее.
 type grantResult struct {
-	expireAt     string
-	autoPayMoved bool
-	list         grantListState
-	client       grantClientState
-	account      grantAccount
+	expireAt           string
+	autoPayMoved       bool
+	list               grantListState
+	client             grantClientState
+	account            grantAccount
+	historyUnconfirmed bool
+}
+
+func (r grantResult) partial() bool {
+	return r.historyUnconfirmed || r.client == grantClientFailed ||
+		r.list == grantListFailed || r.list == grantListNoEmail
 }
 
 type grantClientState int
@@ -683,18 +712,18 @@ const (
 // списку», сообщение клиенту.
 func (a *App) runGrant(ctx context.Context, sel grantSel, snap *model.PlanSnapshot, p *model.Plan) (grantResult, error) {
 	var r grantResult
-	var d dealDone
-	var err error
-	if snap.IsTraffic() {
-		d, err = a.closeTrafficDeal(ctx, sel.uid, model.PayMethodGrant, "—", grantExtID(sel.uid, sel.nonce), snap, true)
-	} else {
-		d, err = a.closeDeal(ctx, sel.uid, snap.Months, model.PayMethodGrant, "—", grantExtID(sel.uid, sel.nonce), snap, true)
-	}
+	d, err := a.closeGrantDeal(ctx, sel, snap)
 	if err != nil {
 		return r, err
 	}
 	r.expireAt = d.expireAt
 	r.autoPayMoved = d.autoPayMoved
+	if st := a.storeRef(); st != nil {
+		recorded, err := st.PaymentByExtID(ctx, grantExtID(sel.uid, sel.nonce))
+		r.historyUnconfirmed = err != nil || !recorded
+	} else {
+		r.historyUnconfirmed = true
+	}
 	r.list = grantListNone
 	if sel.pack == "" && model.NormalizeAvailability(p.Availability) == model.PlanAvailList {
 		r.list = a.grantListAccess(ctx, sel.uid, p.Code)
@@ -702,6 +731,33 @@ func (a *App) runGrant(ctx context.Context, sel grantSel, snap *model.PlanSnapsh
 	r.client = a.grantNotifyClient(ctx, sel, p, d.expireAt)
 	r.account = a.grantAccountOf(ctx, sel.uid, p)
 	return r, nil
+}
+
+// errGrantUserGone — пользователя удалили, пока админ подтверждал выдачу.
+var errGrantUserGone = errors.New("пользователь удалён")
+
+// closeGrantDeal проводит выдачу, только если пользователь ещё есть в боте.
+// Проверка и выдача идут под тем же замком, что и удаление пользователя:
+// иначе подтверждение, открытое до удаления, заново завело бы удалённому
+// человеку учётку в панели.
+func (a *App) closeGrantDeal(ctx context.Context, sel grantSel, snap *model.PlanSnapshot) (dealDone, error) {
+	a.p2pAdminMu.Lock()
+	defer a.p2pAdminMu.Unlock()
+	st := a.storeRef()
+	if st == nil {
+		return dealDone{}, errStorageUnavailable
+	}
+	u, err := st.GetUser(ctx, sel.uid)
+	if err != nil {
+		return dealDone{}, err
+	}
+	if u == nil {
+		return dealDone{}, errGrantUserGone
+	}
+	if snap.IsTraffic() {
+		return a.closeTrafficDeal(ctx, sel.uid, model.PayMethodGrant, "—", grantExtID(sel.uid, sel.nonce), snap, true)
+	}
+	return a.closeDeal(ctx, sel.uid, snap.Months, model.PayMethodGrant, "—", grantExtID(sel.uid, sel.nonce), snap, true)
 }
 
 // grantNotifyClient — сообщение клиенту о выдаче.
@@ -743,6 +799,9 @@ func grantReport(lang string, p *model.Plan, sel grantSel, r grantResult) string
 		first = i18n.T(lang, "grant.done", planTitleHTML(lang, p), grantTermLabel(lang, sel.months, sel.days), formatExpire(r.expireAt, lang))
 	}
 	lines := []string{first}
+	if r.historyUnconfirmed {
+		lines = append(lines, i18n.T(lang, "grant.res_history_unconfirmed"))
+	}
 	switch r.client {
 	case grantClientSent:
 		lines = append(lines, i18n.T(lang, "grant.res_client_sent"))
@@ -762,12 +821,7 @@ func grantReport(lang string, p *model.Plan, sel grantSel, r grantResult) string
 	if r.autoPayMoved {
 		lines = append(lines, i18n.T(lang, "grant.res_autopay"))
 	}
-	if r.account.cabinet != "" {
-		lines = append(lines, i18n.T(lang, r.account.cabinet))
-	}
-	if line := r.account.unverifiedLine(lang); line != "" {
-		lines = append(lines, line)
-	}
+	lines = append(lines, r.account.warnings(lang)...)
 	return strings.Join(lines, "\n")
 }
 

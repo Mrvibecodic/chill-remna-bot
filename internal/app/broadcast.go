@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"html"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,17 +49,24 @@ func (a *App) onBroadcast(ctx context.Context, chatID int64, val string) {
 		ui := a.getUI(chatID)
 		text := ui.broadcastText
 		segs := ui.bcastSegs.clone()
-		ui.broadcastText = ""
-		ui.bcastSegs = nil
 		if text == "" {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.showBroadcast(ctx, chatID)
 			return
 		}
-		if !a.bcastRunning.CompareAndSwap(false, true) {
+		if a.paused() || a.storeRef() == nil {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.sendHome(ctx, chatID, i18n.T(lang, "bcast.paused"))
+			return
+		}
+		if !a.reserveBroadcast() {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendHome(ctx, chatID, i18n.T(lang, "bcast.already_running"))
 			return
 		}
-		a.bcastStop.Store(false)
+		ui.broadcastText = ""
+		ui.bcastSegs = nil
+		setTelegramAuditStatus(ctx, telegramAuditAccepted)
 		// Текстом, без картинки раздела: итог правит это сообщение на месте, а
 		// подпись под картинкой текстом не правится.
 		a.sendKBText(ctx, chatID, i18n.T(lang, "bcast.started"), [][]models.InlineKeyboardButton{
@@ -65,16 +75,19 @@ func (a *App) onBroadcast(ctx context.Context, chatID int64, val string) {
 		})
 		plans, _ := a.planList(ctx)
 		label := bcastSegsLabel(lang, segs, plans)
-		a.runBroadcast(chatID, text, segs, label, a.screenMsgID(chatID))
+		a.runBroadcast(&bcastJob{
+			Admin: chatID, Text: text, Label: label, Origin: "telegram", StatusID: a.screenMsgID(chatID),
+		}, segs, nil)
 	case "stop":
 		// Флаг на всём боте, а не на экране: рассылка одна, а админов может
 		// быть несколько — остановить обязан любой. Раньше остановить её было
 		// нельзя вообще, только погасив контейнер.
-		if !a.bcastRunning.Load() {
+		if err := a.AdminWebBroadcastStop(); err != nil {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendHome(ctx, chatID, i18n.T(lang, "bcast.not_running"))
 			return
 		}
-		a.bcastStop.Store(true)
+		setTelegramAuditStatus(ctx, telegramAuditAccepted)
 		a.sendHome(ctx, chatID, i18n.T(lang, "bcast.stopping"))
 	default:
 		seg, ok := strings.CutPrefix(val, "sg:")
@@ -167,42 +180,50 @@ func (a *App) expandBroadcastVars(text string, u *model.User, lang string) strin
 	).Replace(text)
 }
 
-func (a *App) runBroadcast(adminChat int64, text string, segs bcastSegs, label string, statusID int) {
-	if a.store == nil {
-		a.bcastRunning.Store(false)
-		return
-	}
-	job := &bcastJob{Admin: adminChat, Text: text, Label: label, StatusID: statusID,
-		Started: time.Now().UTC().Format(time.RFC3339)}
+func (a *App) runBroadcast(job *bcastJob, segs bcastSegs, expected *broadcastAudienceHash) {
+	job.Started = time.Now().UTC().Format(time.RFC3339)
 	ctx := a.bgContext()
 	go func() {
 		defer a.bcastRunning.Store(false)
-		lang := a.lang(adminChat)
+		lang := a.lang(job.Admin)
+		pos := &bcastPos{}
 		if !a.enterWork() {
-			a.bcastFinish(ctx, job, i18n.T(lang, "bcast.paused"))
+			a.bcastFinish(ctx, job, pos, "paused", i18n.T(lang, "bcast.paused"))
 			return
 		}
 		defer a.leaveWork()
-		var alive map[int64]time.Time
-		if len(segs) > 0 {
-			var err error
-			if alive, err = a.panelExpiries(ctx); err != nil {
-				a.log.Warn("рассылка: сверка с панелью", "err", err)
-				a.bcastFinish(ctx, job, i18n.T(lang, "bcast.panel_failed"))
-				return
-			}
-		}
-		ids, err := a.bcastRecipients(ctx, segs, alive)
+		ids, err := a.bcastSendAudience(ctx, segs)
 		if err != nil {
-			a.bcastFinish(ctx, job, i18n.T(lang, "bcast.failed"))
+			if errors.Is(err, errBroadcastPanel) {
+				a.log.Warn("рассылка: сверка с панелью", "err", err)
+				a.bcastFinish(ctx, job, pos, "panel_failed", i18n.T(lang, "bcast.panel_failed"))
+			} else {
+				a.bcastFinish(ctx, job, pos, "failed", i18n.T(lang, "bcast.failed"))
+			}
+			return
+		}
+		if expected != nil && *expected != hashBroadcastAudience(ids) {
+			a.bcastFinish(ctx, job, pos, "audience_changed", i18n.T(lang, "bcast.audience_changed"))
 			return
 		}
 		job.IDs = ids
-		a.saveBcastJob(job)
-		pos := &bcastPos{}
-		a.saveBcastPos(pos)
+		if a.saveBcastPos(pos) != nil || a.saveBcastJob(job) != nil {
+			a.bcastFinish(ctx, job, pos, "checkpoint_failed", i18n.T(lang, "bcast.progress_failed"))
+			return
+		}
 		a.bcastLoop(ctx, job, pos)
 	}()
+}
+
+func (a *App) reserveBroadcast() bool {
+	a.adminBroadcastMu.Lock()
+	defer a.adminBroadcastMu.Unlock()
+	if !a.bcastRunning.CompareAndSwap(false, true) {
+		return false
+	}
+	a.bcastStop.Store(false)
+	a.adminBroadcastLast = model.AdminBroadcastStatus{}
+	return true
 }
 
 // bcastLoop отправляет рассылку с позиции pos. Прогресс пишется на диск после
@@ -257,23 +278,47 @@ func (a *App) bcastLoop(ctx context.Context, job *bcastJob, pos *bcastPos) {
 			pos.Failed++
 		}
 		pos.Next++
-		a.saveBcastPos(pos)
+		if a.saveBcastPos(pos) != nil {
+			a.bcastFinish(ctx, job, pos, "checkpoint_failed", i18n.T(lang, "bcast.progress_failed"))
+			return
+		}
 	}
 	to := html.EscapeString(job.Label)
 	if stopped {
-		a.bcastFinish(ctx, job, i18n.T(lang, "bcast.stopped", to, len(job.IDs), pos.Sent, pos.Failed, pos.Gone, len(job.IDs)-pos.Next))
+		a.bcastFinish(ctx, job, pos, "stopped", i18n.T(lang, "bcast.stopped", to, len(job.IDs), pos.Sent, pos.Failed, pos.Gone, len(job.IDs)-pos.Next))
 		return
 	}
-	a.bcastFinish(ctx, job, i18n.T(lang, "bcast.done", to, len(job.IDs), pos.Sent, pos.Failed, pos.Gone))
+	a.bcastFinish(ctx, job, pos, "done", i18n.T(lang, "bcast.done", to, len(job.IDs), pos.Sent, pos.Failed, pos.Gone))
 }
 
 // bcastFinish — итог на месте статуса «запущена» (иначе под ним осталась бы
 // кнопка остановки уже не идущей рассылки) и уборка файлов задания.
-func (a *App) bcastFinish(ctx context.Context, job *bcastJob, text string) {
+func (a *App) bcastFinish(ctx context.Context, job *bcastJob, pos *bcastPos, stage, text string) {
+	last := model.AdminBroadcastStatus{
+		Total: len(job.IDs), Processed: pos.Next, Sent: pos.Sent, Failed: pos.Failed, Gone: pos.Gone,
+		Started: job.Started, Finished: true, Stage: stage, Message: text,
+	}
+	a.adminBroadcastMu.Lock()
+	a.adminBroadcastLast = last
+	a.adminBroadcastMu.Unlock()
 	a.dropBcastJob()
+	a.auditBroadcastResult(ctx, job, pos, stage)
 	doneText := a.applyPremium(text)
 	doneRows := [][]models.InlineKeyboardButton{navBack(a.lang(job.Admin), "menu:marketing")}
 	a.bcastStatus(ctx, job.Admin, job.StatusID, doneText, doneRows)
+}
+
+func (a *App) auditBroadcastResult(ctx context.Context, job *bcastJob, pos *bcastPos, stage string) {
+	if job.Origin != "telegram" && job.Origin != "web" {
+		return
+	}
+	status := telegramAuditFailed
+	if stage == "done" && pos.Failed+pos.Gone == 0 {
+		status = telegramAuditOK
+	} else if pos.Sent > 0 || stage == "stopped" {
+		status = telegramAuditPartial
+	}
+	a.recordBackgroundAdminAudit(ctx, job.Admin, job.Origin, "bc:result", status)
 }
 
 // bcastStatus — сообщение админу о ходе рассылки: правит прежнее, а если его
@@ -313,6 +358,7 @@ const bcastResumeMaxAge = 24 * time.Hour
 // Хранится в DATA_DIR рядом с базой, чтобы пережить перезапуск бота.
 type bcastJob struct {
 	Admin    int64   `json:"admin"`
+	Origin   string  `json:"origin,omitempty"`
 	Text     string  `json:"text"`
 	Label    string  `json:"label"`
 	IDs      []int64 `json:"ids"`
@@ -341,14 +387,15 @@ func (a *App) bcastPath(name string) string {
 	return filepath.Join(a.cfg.DataDir, name)
 }
 
-func (a *App) writeBcastFile(name string, v any) {
+func (a *App) writeBcastFile(name string, v any) error {
 	path := a.bcastPath(name)
 	if path == "" {
-		return
+		return errors.New("broadcast data directory unavailable")
 	}
 	data, err := json.Marshal(v)
 	if err == nil {
 		tmp := path + ".tmp"
+		defer func() { _ = os.Remove(tmp) }()
 		if err = os.WriteFile(tmp, data, 0o600); err == nil {
 			err = os.Rename(tmp, path)
 		}
@@ -356,10 +403,11 @@ func (a *App) writeBcastFile(name string, v any) {
 	if err != nil {
 		a.log.Warn("рассылка: прогресс не сохранён", "file", name, "err", err)
 	}
+	return err
 }
 
-func (a *App) saveBcastJob(job *bcastJob) { a.writeBcastFile(bcastJobFile, job) }
-func (a *App) saveBcastPos(pos *bcastPos) { a.writeBcastFile(bcastPosFile, pos) }
+func (a *App) saveBcastJob(job *bcastJob) error { return a.writeBcastFile(bcastJobFile, job) }
+func (a *App) saveBcastPos(pos *bcastPos) error { return a.writeBcastFile(bcastPosFile, pos) }
 
 func (a *App) dropBcastJob() {
 	for _, name := range []string{bcastJobFile, bcastPosFile} {
@@ -404,7 +452,7 @@ func (a *App) resumeBroadcast(ctx context.Context) {
 		a.log.Warn("рассылка: прогресс не прочитан", "err", err)
 	}
 	pos.Next = max(0, min(pos.Next, len(job.IDs)))
-	if !a.bcastRunning.CompareAndSwap(false, true) {
+	if !a.reserveBroadcast() {
 		return
 	}
 	lang := a.lang(job.Admin)
@@ -412,17 +460,16 @@ func (a *App) resumeBroadcast(ctx context.Context) {
 	if lost {
 		a.bcastRunning.Store(false)
 		job.StatusID = 0
-		a.bcastFinish(ctx, &job, i18n.T(lang, "bcast.lost", to, len(job.IDs)))
+		a.bcastFinish(ctx, &job, &bcastPos{}, "failed", i18n.T(lang, "bcast.lost", to, len(job.IDs)))
 		return
 	}
 	started, perr := time.Parse(time.RFC3339, job.Started)
 	if perr != nil || time.Since(started) > bcastResumeMaxAge {
 		a.bcastRunning.Store(false)
 		job.StatusID = 0
-		a.bcastFinish(ctx, &job, i18n.T(lang, "bcast.interrupted", to, len(job.IDs), pos.Sent, pos.Failed, pos.Gone, len(job.IDs)-pos.Next))
+		a.bcastFinish(ctx, &job, &pos, "stopped", i18n.T(lang, "bcast.interrupted", to, len(job.IDs), pos.Sent, pos.Failed, pos.Gone, len(job.IDs)-pos.Next))
 		return
 	}
-	a.bcastStop.Store(false)
 	// Статус правится на месте прежнего «запущена»: два сообщения с кнопкой
 	// остановки одной рассылки только путают.
 	resumed := a.applyPremium(i18n.T(lang, "bcast.resumed", to, len(job.IDs)-pos.Next))
@@ -432,12 +479,12 @@ func (a *App) resumeBroadcast(ctx context.Context) {
 	}
 	if id := a.bcastStatus(ctx, job.Admin, job.StatusID, resumed, rows); id != job.StatusID {
 		job.StatusID = id
-		a.saveBcastJob(&job)
+		_ = a.saveBcastJob(&job)
 	}
 	go func() {
 		defer a.bcastRunning.Store(false)
 		if !a.enterWork() {
-			a.bcastFinish(ctx, &job, i18n.T(lang, "bcast.stopped", to, len(job.IDs), pos.Sent, pos.Failed, pos.Gone, len(job.IDs)-pos.Next))
+			a.bcastFinish(ctx, &job, &pos, "stopped", i18n.T(lang, "bcast.stopped", to, len(job.IDs), pos.Sent, pos.Failed, pos.Gone, len(job.IDs)-pos.Next))
 			return
 		}
 		defer a.leaveWork()
@@ -448,7 +495,11 @@ func (a *App) resumeBroadcast(ctx context.Context) {
 // broadcastIDs — получатели рассылки: пользователи с чатом в Telegram.
 // Аккаунты кабинета по почте (отрицательный id) писать некуда.
 func (a *App) broadcastIDs(ctx context.Context) ([]int64, error) {
-	ids, err := a.store.AllUserIDs(ctx)
+	st := a.storeRef()
+	if st == nil {
+		return nil, errStorageUnavailable
+	}
+	ids, err := st.AllUserIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -459,6 +510,33 @@ func (a *App) broadcastIDs(ctx context.Context) ([]int64, error) {
 		}
 	}
 	return out, nil
+}
+
+type broadcastAudienceHash [sha256.Size]byte
+
+func hashBroadcastAudience(ids []int64) broadcastAudienceHash {
+	hash := sha256.New()
+	var buf [8]byte
+	for _, id := range slices.Sorted(slices.Values(ids)) {
+		binary.BigEndian.PutUint64(buf[:], uint64(id))
+		_, _ = hash.Write(buf[:])
+	}
+	var result broadcastAudienceHash
+	copy(result[:], hash.Sum(nil))
+	return result
+}
+
+var errBroadcastPanel = errors.New("broadcast panel check failed")
+
+func (a *App) bcastSendAudience(ctx context.Context, segs bcastSegs) ([]int64, error) {
+	if len(segs) == 0 {
+		return a.broadcastIDs(ctx)
+	}
+	alive, err := a.panelExpiries(ctx)
+	if err != nil {
+		return nil, errors.Join(errBroadcastPanel, err)
+	}
+	return a.bcastRecipients(ctx, segs, alive)
 }
 
 // Группы получателей рассылки. Ключ уходит в callback-данные кнопки
@@ -579,7 +657,11 @@ func (a *App) bcastRecipients(ctx context.Context, segs bcastSegs, panelExp map[
 	if len(segs) == 0 {
 		return a.broadcastIDs(ctx)
 	}
-	users, err := a.store.BroadcastAudience(ctx)
+	st := a.storeRef()
+	if st == nil {
+		return nil, errStorageUnavailable
+	}
+	users, err := st.BroadcastAudience(ctx)
 	if err != nil {
 		return nil, err
 	}

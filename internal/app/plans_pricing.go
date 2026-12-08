@@ -484,19 +484,24 @@ func (a *App) onPlanSquadToggle(ctx context.Context, chatID int64, val string) {
 	a.forgetPlanInput(chatID)
 	parts := strings.SplitN(val, ":", 4)
 	if len(parts) != 4 {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		return
 	}
 	kind, moStr, h, uuid := parts[0], parts[1], parts[2], parts[3]
-	mo, _ := strconv.Atoi(moStr)
+	mo, parseErr := strconv.Atoi(moStr)
 	code := a.getUI(chatID).planEdit
-	if code == "" || planEditHash(code) != h {
+	if parseErr != nil || mo < 0 || uuid == "" || (kind != "i" && kind != "e" && kind != "a") ||
+		(kind == "a" && mo != 0) || code == "" || planEditHash(code) != h {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.sendHome(ctx, chatID, i18n.T(a.lang(chatID), "plans.sq_stale"))
 		return
 	}
 	// Сквады доп-подписки живут вне сетки цен: пишутся через editPlan, как и
 	// режим опции, и не переводят «Базовый» на ведение редактором.
 	if kind == "a" {
-		if err := a.togglePlanAddSubSquad(ctx, code, uuid); err != nil {
+		err := a.togglePlanAddSubSquad(ctx, code, uuid)
+		setTelegramAuditError(ctx, err)
+		if err != nil {
 			a.planEditFailed(ctx, chatID, code, err)
 			return
 		}
@@ -508,11 +513,14 @@ func (a *App) onPlanSquadToggle(ctx context.Context, chatID int64, val string) {
 	if mo != 0 {
 		p, err := a.planByCode(ctx, code)
 		if err != nil || p == nil || !monthEditable(p, mo) {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendHome(ctx, chatID, i18n.T(a.lang(chatID), "plans.sq_stale"))
 			return
 		}
 	}
-	if err := a.togglePlanSquad(ctx, code, mo, uuid, kind == "e"); err != nil {
+	err := a.togglePlanSquad(ctx, code, mo, uuid, kind == "e")
+	setTelegramAuditError(ctx, err)
+	if err != nil {
 		a.planInputFailed(ctx, chatID, err)
 		return
 	}

@@ -92,11 +92,13 @@ func (a *App) onAddSubAdmin(ctx context.Context, chatID int64, val string) {
 		a.showAddSubSquads(ctx, chatID)
 	case "sync":
 		switch arg {
-		case "upd":
-			a.startAddSubBackfill(ctx, chatID, true)
-		case "all", "go":
+		case "upd", "all", "go":
 			// go — кнопка экрана прежних версий: она создавала доп-подписки.
-			a.startAddSubBackfill(ctx, chatID, false)
+			if a.startAddSubBackfill(ctx, chatID, arg == "upd", "telegram") {
+				setTelegramAuditStatus(ctx, telegramAuditAccepted)
+			} else {
+				setTelegramAuditStatus(ctx, telegramAuditFailed)
+			}
 		default:
 			a.sendPayKB(ctx, chatID, i18n.T(a.lang(chatID), "addsub.sync_confirm"), [][]models.InlineKeyboardButton{
 				{btn(i18n.T(a.lang(chatID), "addsub.btn_sync_upd"), "addsub:sync:upd")},
@@ -124,7 +126,7 @@ const (
 // their next purchase — everyone already paid up would stay without B (and so
 // without the merge) until they renew. onlyExisting — режим «обновить тем, у
 // кого есть»: условия пишутся в созданные доп-подписки, новые не создаются.
-func (a *App) startAddSubBackfill(ctx context.Context, chatID int64, onlyExisting bool) {
+func (a *App) startAddSubBackfill(ctx context.Context, chatID int64, onlyExisting bool, source string) bool {
 	lang := a.lang(chatID)
 	panel, enabled, opt := a.addSubOptions(false)
 	opt.OnlyExisting = onlyExisting
@@ -135,13 +137,13 @@ func (a *App) startAddSubBackfill(ctx context.Context, chatID int64, onlyExistin
 		a.sendPayKB(ctx, chatID, i18n.T(lang, "addsub.sync_off"), [][]models.InlineKeyboardButton{
 			{btn(i18n.T(lang, "btn.back"), "menu:addsub")},
 		})
-		return
+		return false
 	}
 	if !a.addSubSyncing.CompareAndSwap(false, true) {
 		a.sendPayKB(ctx, chatID, i18n.T(lang, "addsub.sync_busy"), [][]models.InlineKeyboardButton{
 			{btn(i18n.T(lang, "btn.back"), "menu:addsub")},
 		})
-		return
+		return false
 	}
 	a.sendPayKB(ctx, chatID, i18n.T(lang, "addsub.sync_started"), [][]models.InlineKeyboardButton{
 		{btn(i18n.T(lang, "btn.back"), "menu:addsub")},
@@ -151,7 +153,7 @@ func (a *App) startAddSubBackfill(ctx context.Context, chatID int64, onlyExistin
 		mode = "addsub.btn_sync_upd"
 	}
 	head := "<b>" + i18n.T(lang, mode) + "</b>\n"
-	go func() {
+	a.spawn(func() {
 		defer a.addSubSyncing.Store(false)
 		bg, cancel := context.WithTimeout(a.bgContext(), addSubBackfillBudget)
 		st := a.addSubBackfill(bg, panel, opt)
@@ -160,12 +162,14 @@ func (a *App) startAddSubBackfill(ctx context.Context, chatID int64, onlyExistin
 		// budget expired, bg is already dead and the admin would hear nothing.
 		rep, repCancel := context.WithTimeout(a.bgContext(), 30*time.Second)
 		defer repCancel()
+		a.recordBackgroundAdminAudit(rep, chatID, source, "addsub:sync_result", st.auditStatus())
 		if st.err != nil {
 			a.notify(rep, chatID, head+i18n.T(lang, "addsub.sync_err", html.EscapeString(st.err.Error()), st.ok, st.migrated, st.failed))
 			return
 		}
 		a.notify(rep, chatID, head+i18n.T(lang, "addsub.sync_done", st.ok, st.migrated, st.failed))
-	}()
+	})
+	return true
 }
 
 // addSubStats is what a backfill run has done so far.
@@ -174,6 +178,16 @@ type addSubStats struct {
 	migrated int // add-on moved off the legacy name
 	failed   int
 	err      error
+}
+
+func (st addSubStats) auditStatus() int {
+	if st.err == nil && st.failed == 0 {
+		return telegramAuditOK
+	}
+	if st.ok > 0 || st.migrated > 0 {
+		return telegramAuditPartial
+	}
+	return telegramAuditFailed
 }
 
 // addSubTargets keeps only the panel users the bot may mirror an add-on for:
@@ -385,7 +399,7 @@ func (a *App) addSubBackfillUser(ctx context.Context, panel *remnawave.Client, o
 	if !trial && applyAddSubSnap(&uopt, snap, addSubLiveCached(ctx, panel, snap)) {
 		a.log.Warn("addsub: все сквады тарифа удалены в панели, взяты общие", "user", u.Username, "plan", snap.Code)
 	}
-	res, uerr := panel.UpsertAddSubForUser(ctx, u, uopt)
+	res, uerr := a.addSubBackfillUpsert(ctx, panel, uopt, u)
 	if res.Done && granted {
 		// Опция попадает в снимок только вместе с созданной доп-подпиской:
 		// истёкшей подписке она не создаётся, и считать её проданной рано.
@@ -408,6 +422,30 @@ func (a *App) addSubBackfillUser(ctx context.Context, panel *remnawave.Client, o
 		a.log.Info("addsub: доп-подписка переведена на новое имя",
 			"user", u.Username, "legacy", res.Legacy)
 	}
+}
+
+// addSubBackfillUpsert доводит доп-подписку по свежей основной учётке, а не по
+// списку, прочитанному в начале обхода: за время обхода её могли удалить или
+// заблокировать, и старый снимок вернул бы доп-подписке активный статус или
+// создал бы её заново. Чтение и запись идут под замком учёток человека — тем
+// же, что у удаления и блокировки.
+func (a *App) addSubBackfillUpsert(ctx context.Context, panel *remnawave.Client, opt remnawave.AddSubOptions, listed remnawave.PanelUser) (remnawave.AddSubUpsert, error) {
+	lk := a.panelUserLock(listed.TelegramID)
+	lk.Lock()
+	defer lk.Unlock()
+	fresh, err := panel.FindByTelegramID(ctx, listed.TelegramID)
+	if err != nil {
+		return remnawave.AddSubUpsert{}, err
+	}
+	// Учётки больше нет или под этим номером уже другая — обход её пропускает.
+	if fresh == nil || fresh.Ref.Key() != listed.Ref.Key() {
+		return remnawave.AddSubUpsert{}, nil
+	}
+	if fresh.TelegramID <= 0 {
+		// Учётка аккаунта кабинета: номер аккаунта знает только бот.
+		fresh.TelegramID = listed.TelegramID
+	}
+	return panel.UpsertAddSubForUser(ctx, *fresh, opt)
 }
 
 // addSubByPlan — сделка записана без доп-подписки (так бывает, когда покупка

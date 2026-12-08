@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
 	"remnabot/internal/model"
@@ -96,6 +97,128 @@ func TestStarsRefund_ByAdmin(t *testing.T) {
 	}
 	if paid, _ := fs.HasPaidPayment(ctx, uid); paid {
 		t.Fatal("после возврата платёж всё ещё оплачен")
+	}
+}
+
+func TestAdminWebStarsRefundOnlyRecordedOffers(t *testing.T) {
+	ctx := context.Background()
+	a, messenger, st := planAdminApp(t)
+	const uid int64 = 555
+	const charge = "charge-under-review"
+	a.starsOfferRefund(ctx, uid, charge, 25)
+	offers, err := a.AdminWebStarsRefundOffers(ctx)
+	if err != nil || len(offers) != 1 || offers[0].Amount != 25 || offers[0].Uncertain {
+		t.Fatalf("offers: %+v %v", offers, err)
+	}
+	if err := a.AdminWebRefundStars(ctx, uid+1, charge, 25); err == nil {
+		t.Fatal("payer mismatch was accepted")
+	}
+	if err := a.AdminWebRefundStars(ctx, uid, charge, 24); err == nil {
+		t.Fatal("amount mismatch was accepted")
+	}
+	if err := a.AdminWebRefundStars(ctx, uid, charge, 25); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AdminWebRefundStars(ctx, uid, charge, 25); err == nil || len(messenger.refunds) != 1 {
+		t.Fatalf("refund repeated: %v", messenger.refunds)
+	}
+	a.starsOfferRefund(ctx, uid, "settled-charge", 25)
+	if err := st.AddPayment(ctx, &model.Payment{
+		TelegramID: uid, Method: model.PayMethodStars, Amount: "25 Stars", Status: model.PaymentPaid, ExtID: "settled-charge",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AdminWebRefundStars(ctx, uid, "settled-charge", 25); err == nil || len(messenger.refunds) != 1 {
+		t.Fatal("settled charge was refunded from the exception queue")
+	}
+}
+
+func TestAdminWebStarsRefundUnknownResultBlocksRetryAndIssuance(t *testing.T) {
+	ctx := context.Background()
+	a, messenger, _ := planAdminApp(t)
+	const uid int64 = 555
+	const charge = "ambiguous-refund"
+	a.starsOfferRefund(ctx, uid, charge, 25)
+	messenger.refundErr = context.DeadlineExceeded
+	if err := a.AdminWebRefundStars(ctx, uid, charge, 25); err == nil {
+		t.Fatal("unknown refund reported success")
+	}
+	unlock, duplicate := a.lockDeal(ctx, uid, model.PayMethodStars, charge)
+	defer unlock()
+	if !duplicate {
+		t.Fatal("delayed payment could issue a subscription while the refund is uncertain")
+	}
+	offers, err := a.AdminWebStarsRefundOffers(ctx)
+	if err != nil || len(offers) != 1 || !offers[0].Uncertain {
+		t.Fatalf("offers: %+v %v", offers, err)
+	}
+	if err := a.AdminWebRefundStars(ctx, uid, charge, 25); err == nil || len(messenger.refunds) != 1 {
+		t.Fatalf("refund repeated: %v", messenger.refunds)
+	}
+}
+
+func TestStarsRecon_ClosesRefundWithoutPaymentRecord(t *testing.T) {
+	ctx := context.Background()
+	a, messenger, st := planAdminApp(t)
+	a.botCfg.Stars = model.StarsConfig{Enabled: true}
+	const uid int64 = 555
+	const charge = "refund-confirmed-in-history"
+	a.starsOfferRefund(ctx, uid, charge, 25)
+	messenger.refundErr = context.DeadlineExceeded
+	if err := a.AdminWebRefundStars(ctx, uid, charge, 25); err == nil {
+		t.Fatal("the simulated timeout should fail the request")
+	}
+	messenger.starTx = []models.StarTransaction{{
+		ID: charge, Amount: -25,
+		Receiver: &models.TransactionPartner{User: &models.TransactionPartnerUser{User: models.User{ID: uid}}},
+	}}
+	for range 2 {
+		a.reconcileStars(ctx)
+	}
+	stage, err := st.StarsRefundStage(ctx, charge)
+	if err != nil || stage != model.StarsRefundCompleted {
+		t.Fatalf("charge status after reconciliation: %s, %v", stage, err)
+	}
+	offers, err := a.AdminWebStarsRefundOffers(ctx)
+	if err != nil || len(offers) != 0 {
+		t.Fatalf("completed refund still listed: %+v, %v", offers, err)
+	}
+	logs, err := st.PayLogs(ctx, charge, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := 0
+	for _, entry := range logs {
+		if entry.Stage == model.StarsRefundCompleted {
+			completed++
+		}
+	}
+	if completed != 1 {
+		t.Fatalf("refund was recorded %d times", completed)
+	}
+	if unlock, duplicate := a.lockDeal(ctx, uid, model.PayMethodStars, charge); !duplicate {
+		unlock()
+		t.Fatal("a refunded purchase could issue access after reconciliation")
+	}
+}
+
+func TestAdminWebStarsRefundCanRetryAfterTelegramRateLimit(t *testing.T) {
+	ctx := context.Background()
+	a, messenger, _ := planAdminApp(t)
+	const uid int64 = 555
+	const charge = "rate-limited-refund"
+	a.starsOfferRefund(ctx, uid, charge, 25)
+	messenger.refundErr = &bot.TooManyRequestsError{RetryAfter: 30}
+	if err := a.AdminWebRefundStars(ctx, uid, charge, 25); err == nil {
+		t.Fatal("rate-limited request reported success")
+	}
+	offers, err := a.AdminWebStarsRefundOffers(ctx)
+	if err != nil || len(offers) != 1 || offers[0].Uncertain {
+		t.Fatalf("rate-limited refund cannot be retried: %+v, %v", offers, err)
+	}
+	messenger.refundErr = nil
+	if err := a.AdminWebRefundStars(ctx, uid, charge, 25); err != nil || len(messenger.refunds) != 2 {
+		t.Fatalf("second attempt after rate limit: %v, requests: %v", err, messenger.refunds)
 	}
 }
 

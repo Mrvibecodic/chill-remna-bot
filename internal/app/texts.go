@@ -81,7 +81,7 @@ func textStale(lang, key string, o model.TextOverride) bool {
 // updateTexts меняет свои тексты и пишет конфиг. Если запись не удалась,
 // изменение откатывается: иначе пользователи видели бы текст, который
 // исчезнет после перезапуска.
-func (a *App) updateTexts(ctx context.Context, change func(tc *model.TextsConfig)) error {
+func (a *App) updateTexts(ctx context.Context, expectedLanguage string, change func(tc *model.TextsConfig)) error {
 	// Правка, запись и откат — под одним замком записи конфига: иначе откат
 	// неудачной записи стирал бы правку, успевшую сохраниться в промежутке, а
 	// чужое сохранение увозило бы в базу правку, которую потом откатят.
@@ -90,7 +90,17 @@ func (a *App) updateTexts(ctx context.Context, change func(tc *model.TextsConfig
 	a.mu.Lock()
 	if a.botCfg == nil {
 		a.mu.Unlock()
-		return nil
+		return errNotConfigured
+	}
+	if expectedLanguage != "" {
+		language := a.botCfg.Language
+		if language == "" {
+			language = i18n.Fallback
+		}
+		if language != expectedLanguage {
+			a.mu.Unlock()
+			return model.ErrTextsLanguageChanged
+		}
 	}
 	prev := cloneTexts(a.botCfg.Texts)
 	change(&a.botCfg.Texts)
@@ -125,7 +135,13 @@ func cloneTexts(tc model.TextsConfig) model.TextsConfig {
 
 // setTextOverride сохраняет свой текст (canonical == "" — вернуть стандартный).
 func (a *App) setTextOverride(ctx context.Context, lang, key, canonical string) error {
-	return a.updateTexts(ctx, func(tc *model.TextsConfig) {
+	return a.setTextOverrideFor(ctx, "", lang, key, canonical)
+}
+
+// setTextOverrideFor пишет текст, только если язык бота всё ещё expected
+// (пустой expected — без проверки).
+func (a *App) setTextOverrideFor(ctx context.Context, expected, lang, key, canonical string) error {
+	return a.updateTexts(ctx, expected, func(tc *model.TextsConfig) {
 		if canonical == "" {
 			delete(tc.Overrides[lang], key)
 			if len(tc.Overrides[lang]) == 0 {
@@ -150,7 +166,11 @@ func (a *App) setTextOverride(ctx context.Context, lang, key, canonical string) 
 // hideTextOverride убирает текст совсем (только у текстов с Hideable). Отпечаток
 // стандартного не пишется: от его правок пустой текст не устаревает.
 func (a *App) hideTextOverride(ctx context.Context, lang, key string) error {
-	return a.updateTexts(ctx, func(tc *model.TextsConfig) {
+	return a.hideTextOverrideFor(ctx, "", lang, key)
+}
+
+func (a *App) hideTextOverrideFor(ctx context.Context, expected, lang, key string) error {
+	return a.updateTexts(ctx, expected, func(tc *model.TextsConfig) {
 		if tc.Overrides == nil {
 			tc.Overrides = map[string]map[string]model.TextOverride{}
 		}
@@ -163,7 +183,11 @@ func (a *App) hideTextOverride(ctx context.Context, lang, key string) error {
 
 // keepTextOverride — «оставить мой»: свой текст сверен с новым стандартным.
 func (a *App) keepTextOverride(ctx context.Context, lang, key string) error {
-	return a.updateTexts(ctx, func(tc *model.TextsConfig) {
+	return a.keepTextOverrideFor(ctx, "", lang, key)
+}
+
+func (a *App) keepTextOverrideFor(ctx context.Context, expected, lang, key string) error {
+	return a.updateTexts(ctx, expected, func(tc *model.TextsConfig) {
 		if o, ok := tc.Overrides[lang][key]; ok {
 			o.Base = i18n.DefaultHash(lang, key)
 			tc.Overrides[lang][key] = o
@@ -173,7 +197,7 @@ func (a *App) keepTextOverride(ctx context.Context, lang, key string) error {
 
 // resetAllTexts возвращает стандартные тексты языка.
 func (a *App) resetAllTexts(ctx context.Context, lang string) error {
-	return a.updateTexts(ctx, func(tc *model.TextsConfig) {
+	return a.updateTexts(ctx, lang, func(tc *model.TextsConfig) {
 		delete(tc.Overrides, lang)
 	})
 }

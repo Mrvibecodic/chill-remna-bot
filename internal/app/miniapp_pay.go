@@ -263,6 +263,8 @@ func (a *App) miniOpenP2P(lang string, req *model.P2PRequest) web.MiniActionDTO 
 // MiniP2PCancel отменяет свою незакрытую заявку на перевод из мини-аппа или
 // кабинета — как кнопка «Отмена» под реквизитами в чате.
 func (a *App) MiniP2PCancel(ctx context.Context, tgID, reqID int64) web.MiniActionDTO {
+	a.p2pAdminMu.Lock()
+	defer a.p2pAdminMu.Unlock()
 	if a.store == nil {
 		return web.MiniActionDTO{Error: "хранилище недоступно"}
 	}
@@ -274,6 +276,7 @@ func (a *App) MiniP2PCancel(ctx context.Context, tgID, reqID int64) web.MiniActi
 	if err := a.store.UpdateP2PRequest(ctx, r); err != nil {
 		return web.MiniActionDTO{Error: stripHTMLTags(a.clientErr(ctx, tgID, "мини-апп", err))}
 	}
+	a.removeP2PReceipt(r.ID)
 	a.payLog(ctx, model.PayMethodP2P, p2pExt(r.ID), tgID, "cancelled", "отменено пользователем (%s)", "мини-апп или кабинет")
 	return web.MiniActionDTO{OK: true}
 }

@@ -9,6 +9,7 @@ import (
 
 	"remnabot/internal/assets"
 	"remnabot/internal/i18n"
+	"remnabot/internal/model"
 )
 
 // miniAppURL builds the public URL of the Mini App from the webhook/public
@@ -86,13 +87,10 @@ func (a *App) showMiniAppAdmin(ctx context.Context, chatID int64) {
 }
 
 func (a *App) toggleMiniApp(ctx context.Context, chatID int64) {
-	a.mu.Lock()
-	if a.botCfg != nil {
-		a.botCfg.MiniApp.Enabled = !a.botCfg.MiniApp.Enabled
-		a.botCfg.MiniApp.Init = true
+	if err := a.editMiniApp(ctx, func(c *model.MiniAppConfig) { c.Enabled = !c.Enabled }); err != nil {
+		a.sendHome(ctx, chatID, "Не удалось сохранить настройки Mini App.")
+		return
 	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
 	a.showMiniAppAdmin(ctx, chatID)
 }
 

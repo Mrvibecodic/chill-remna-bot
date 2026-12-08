@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base32"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -50,10 +51,35 @@ func (a *App) accessMode() string {
 // админа (grandfather). Раньше это делалось молча — и на базе, куда только что
 // залили импорт, закрытие бота открывало его сразу всей импортированной базе.
 func (a *App) setAccessMode(ctx context.Context, mode string, grandfather bool) int64 {
+	granted, _ := a.setAccessModeCore(ctx, mode, grandfather)
+	return granted
+}
+
+func (a *App) setAccessModeCore(ctx context.Context, mode string, grandfather bool) (int64, error) {
+	// Смены режима идут по одной: решение «бот был открыт» должно дожить до
+	// записи режима.
+	a.accessModeMu.Lock()
+	defer a.accessModeMu.Unlock()
 	a.mu.Lock()
-	wasPublic := true
+	wasPublic := a.botCfg == nil || !a.botCfg.AccessClosed()
+	a.mu.Unlock()
+
+	// Доступ уже зарегистрированным выдаётся ДО закрытия: закрытый бот без
+	// выданных допусков не пустил бы своих, а повтор уже не увидел бы
+	// открытого бота и выдачу пропустил бы. Не выдали — режим не меняется.
+	var granted int64
+	if grandfather && wasPublic && mode != model.AccessPublic && a.store != nil {
+		n, err := a.store.WhitelistAllUsers(ctx)
+		if err != nil {
+			a.log.Warn("access: выдача доступа существующим пользователям, режим не изменён", "err", err)
+			return 0, err
+		}
+		granted = n
+		a.log.Info("access: доступ сохранён существующим пользователям", "count", n, "mode", mode)
+	}
+
+	a.mu.Lock()
 	if a.botCfg != nil {
-		wasPublic = !a.botCfg.AccessClosed()
 		a.botCfg.AccessMode = mode
 		// Legacy-флаг выставляем явно: NormalizeAccess при расхождении верит
 		// именно ему (расхождение означает, что конфиг писала старая версия).
@@ -61,19 +87,7 @@ func (a *App) setAccessMode(ctx context.Context, mode string, grandfather bool) 
 		a.botCfg.NormalizeAccess()
 	}
 	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
-
-	var granted int64
-	if grandfather && wasPublic && mode != model.AccessPublic && a.store != nil {
-		n, err := a.store.WhitelistAllUsers(ctx)
-		if err != nil {
-			a.log.Warn("access: выдача доступа существующим пользователям", "err", err)
-		} else {
-			granted = n
-			a.log.Info("access: доступ сохранён существующим пользователям", "count", n, "mode", mode)
-		}
-	}
-	return granted
+	return granted, a.saveBotConfig(ctx)
 }
 
 // pendingGrandfather — сколько зарегистрированных останутся без доступа, если
@@ -201,20 +215,19 @@ func (a *App) redeemInvite(ctx context.Context, chatID int64, code string) (stri
 		// Доступ уже есть — приглашение не тратим.
 		return "", true
 	}
-	ok, err := a.store.UseInvite(ctx, code, chatID, false)
+	// Активация и доступ пишутся одной транзакцией: сбой выдачи не съедает
+	// одноразовое приглашение, и человек может просто повторить вход.
+	ok, err := a.store.RedeemInvite(ctx, code, chatID)
 	if err != nil {
-		a.log.Warn("invite: активация", "code", code, "err", err)
-		return i18n.T(lang, "inv.bad"), false
+		a.log.Error("invite: активация и выдача доступа", "code", code, "tg_id", chatID, "err", err)
+		return i18n.T(lang, "inv.grant_failed"), false
 	}
 	if !ok {
 		return i18n.T(lang, "inv.bad"), false
 	}
-	_ = a.newUserRow(ctx, chatID)
-	if err := a.store.SetWhitelisted(ctx, chatID, true); err != nil {
-		// Активация уже списана, но доступа нет — честно говорим об этом и
-		// зовём в поддержку, а не рисуем «добро пожаловать».
-		a.log.Error("invite: выдача доступа", "tg_id", chatID, "err", err)
-		return i18n.T(lang, "inv.grant_failed"), false
+	// Строка пользователя заведена в транзакции; имя из апдейта — как в newUserRow.
+	if n, ok := ctx.Value(tgNameKey{}).(tgName); ok {
+		a.rememberUser(ctx, chatID, n.username, n.firstName)
 	}
 	a.log.Info("invite: доступ выдан", "tg_id", chatID, "code", code)
 	alang := a.lang(a.cfg.AdminID)
@@ -229,14 +242,33 @@ func (a *App) refAccessOn() bool {
 	return a.botCfg != nil && a.botCfg.RefAccess
 }
 
-// setRefAccess переключает настройку и сохраняет конфиг.
-func (a *App) setRefAccess(ctx context.Context, on bool) {
-	a.mu.Lock()
-	if a.botCfg != nil {
-		a.botCfg.RefAccess = on
+// setRefAccess переключает настройку и сохраняет конфиг — общая операция бота
+// и веба. В памяти значение меняется только после успешной записи.
+func (a *App) setRefAccess(ctx context.Context, on bool) error {
+	a.cfgSaveMu.Lock()
+	defer a.cfgSaveMu.Unlock()
+	if a.restoring.Load() {
+		return errRestoring
 	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.botCfg == nil || a.store == nil {
+		return errStorageUnavailable
+	}
+	raw, err := a.botCfg.SnapshotJSON()
+	if err != nil {
+		return err
+	}
+	cfg, err := model.ConfigFromJSON(raw)
+	if err != nil || cfg == nil {
+		return errors.New("configuration unavailable")
+	}
+	cfg.RefAccess = on
+	if err := a.store.SaveConfig(ctx, cfg); err != nil {
+		return err
+	}
+	a.botCfg.RefAccess = on
+	return nil
 }
 
 // referrerHasAccess — может ли пригласивший открывать доступ своей ссылкой:
@@ -603,13 +635,21 @@ func (a *App) onAccess(ctx context.Context, chatID int64, val string) {
 		mode, keep, _ := strings.Cut(arg, ":")
 		switch mode {
 		case model.AccessInvite, model.AccessWhitelist:
-			if n := a.setAccessMode(ctx, mode, keep == "keep"); n > 0 {
+			n, err := a.setAccessModeCore(ctx, mode, keep == "keep")
+			setTelegramAuditError(ctx, err)
+			if err != nil {
+				a.notify(ctx, chatID, i18n.T(lang, "err.storage"))
+			} else if n > 0 {
 				a.notify(ctx, chatID, i18n.T(lang, "access.grandfathered", n))
 			}
 		}
 		a.showAccess(ctx, chatID)
 	case "ref":
-		a.setRefAccess(ctx, !a.refAccessOn())
+		err := a.setRefAccess(ctx, !a.refAccessOn())
+		setTelegramAuditError(ctx, err)
+		if err != nil {
+			a.notify(ctx, chatID, i18n.T(lang, "err.storage"))
+		}
 		a.showAccess(ctx, chatID)
 	case "new":
 		a.getUI(chatID).adminInput = "inv_days"
@@ -619,14 +659,14 @@ func (a *App) onAccess(ctx context.Context, chatID int64, val string) {
 	case "page":
 		p, _ := strconv.Atoi(arg)
 		a.showInvites(ctx, chatID, p)
-	case "revoke":
-		if a.store != nil && arg != "" {
-			_ = a.store.RevokeInvite(ctx, arg)
+	case "revoke", "del":
+		if action == "del" {
+			action = "delete"
 		}
-		a.showInvites(ctx, chatID, 0)
-	case "del":
-		if a.store != nil && arg != "" {
-			_ = a.store.DeleteInvite(ctx, arg)
+		err := a.editInviteCore(ctx, arg, action)
+		setTelegramAuditError(ctx, err)
+		if err != nil {
+			a.notify(ctx, chatID, i18n.T(lang, "err.storage"))
 		}
 		a.showInvites(ctx, chatID, 0)
 	}
@@ -637,6 +677,7 @@ func (a *App) createInviteDays(ctx context.Context, chatID int64, text string) {
 	lang := a.lang(chatID)
 	days, err := strconv.Atoi(strings.TrimSpace(text))
 	if err != nil || days < 0 {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.getUI(chatID).adminInput = "inv_days"
 		a.askInput(ctx, chatID, i18n.T(lang, "inv.ask_days"), "menu:access")
 		return
@@ -644,6 +685,7 @@ func (a *App) createInviteDays(ctx context.Context, chatID int64, text string) {
 	ui := a.getUI(chatID)
 	ui.inviteDays = days
 	ui.adminInput = "inv_uses"
+	setTelegramAuditStatus(ctx, telegramAuditAccepted)
 	a.askInput(ctx, chatID, i18n.T(lang, "inv.ask_uses"), "menu:access")
 }
 
@@ -652,6 +694,7 @@ func (a *App) createInviteUses(ctx context.Context, chatID int64, text string) {
 	lang := a.lang(chatID)
 	uses, err := strconv.Atoi(strings.TrimSpace(text))
 	if err != nil || uses < 0 {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.getUI(chatID).adminInput = "inv_uses"
 		a.askInput(ctx, chatID, i18n.T(lang, "inv.ask_uses"), "menu:access")
 		return
@@ -659,18 +702,48 @@ func (a *App) createInviteUses(ctx context.Context, chatID int64, text string) {
 	ui := a.getUI(chatID)
 	days := ui.inviteDays
 	ui.inviteDays = 0
-	if a.store == nil {
+	inv, err := a.createInviteCore(ctx, days, uses)
+	setTelegramAuditError(ctx, err)
+	if err != nil {
+		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
 		return
+	}
+	a.showInvite(ctx, chatID, inv.Code)
+}
+
+func (a *App) createInviteCore(ctx context.Context, days, uses int) (*model.Invite, error) {
+	if days < 0 || uses < 0 {
+		return nil, errors.New("invalid invite")
+	}
+	st := a.storeRef()
+	if st == nil {
+		return nil, errors.New("storage unavailable")
 	}
 	inv := &model.Invite{Code: newInviteCode(), MaxUses: uses}
 	if days > 0 {
 		inv.ExpiresAt = time.Now().UTC().AddDate(0, 0, days).Format(time.RFC3339)
 	}
-	if err := a.store.CreateInvite(ctx, inv); err != nil {
-		a.sendHome(ctx, chatID, "❌ "+err.Error())
-		return
+	if err := st.CreateInvite(ctx, inv); err != nil {
+		return nil, err
 	}
-	a.showInvite(ctx, chatID, inv.Code)
+	return inv, nil
+}
+
+func (a *App) editInviteCore(ctx context.Context, code, action string) error {
+	st := a.storeRef()
+	if st == nil {
+		return errors.New("storage unavailable")
+	}
+	if code == "" || len(code) > 128 {
+		return errors.New("invalid code")
+	}
+	switch action {
+	case "revoke":
+		return st.RevokeInvite(ctx, code)
+	case "delete":
+		return st.DeleteInvite(ctx, code)
+	}
+	return errors.New("invalid action")
 }
 
 // shortDate печатает дату (без времени) из RFC3339 для компактных кнопок.

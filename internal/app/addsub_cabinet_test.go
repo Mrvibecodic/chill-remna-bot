@@ -54,6 +54,23 @@ func (p *cabinetPanel) byEmail(email string) string {
 	return strings.Join(found, ",")
 }
 
+// byTelegram — учётка с этим telegramId (из пути или из фильтра), "" — нет.
+func (p *cabinetPanel) byTelegram(path, query string) string {
+	id := query
+	if i := strings.Index(path, "/by-telegram-id/"); i >= 0 {
+		id = path[i+len("/by-telegram-id/"):]
+	}
+	if id == "" || strings.HasPrefix(id, "-") {
+		return ""
+	}
+	for _, u := range p.users {
+		if strings.Contains(u, `"telegramId":`+id+`,`) || strings.Contains(u, `"telegramId":`+id+`}`) {
+			return u
+		}
+	}
+	return ""
+}
+
 func (p *cabinetPanel) start(t *testing.T) *remnawave.Client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -65,6 +82,14 @@ func (p *cabinetPanel) start(t *testing.T) *remnawave.Client {
 		case strings.Contains(path, "/by-telegram-id/-") || strings.HasPrefix(r.URL.Query().Get("telegramId"), "-"):
 			p.negTG++
 			w.WriteHeader(http.StatusBadRequest)
+		case p.byTelegram(path, r.URL.Query().Get("telegramId")) != "":
+			// Учётка с telegramId: её перечитывает обход перед записью.
+			u := p.byTelegram(path, r.URL.Query().Get("telegramId"))
+			if p.v3 {
+				_, _ = w.Write([]byte(`{"response":{"users":[` + u + `]}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"response":[` + u + `]}`))
 		case strings.Contains(path, "/by-telegram-id/") || r.URL.Query().Get("telegramId") != "":
 			p.lookups++
 			w.WriteHeader(http.StatusNotFound)

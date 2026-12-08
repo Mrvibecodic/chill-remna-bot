@@ -132,6 +132,21 @@ func (a *App) ykRefunded(ctx context.Context, extID string, chatID int64, pay *y
 		return false
 	}
 	amount := pay.RefundedAmount.Value + " " + pay.RefundedAmount.Currency
+	alang := a.lang(a.cfg.AdminID)
+	if !pay.FullyRefunded() {
+		// Частичный возврат: остаток оплачен, и платёж остаётся в выручке —
+		// пометка «возвращён» сняла бы его целиком. Счёт гасим так же: выдача
+		// по нему не проводится, решает администратор.
+		total := pay.Amount.Value + " " + pay.Amount.Currency
+		a.payLog(ctx, model.PayMethodYooKassa, extID, chatID, "partial_refund",
+			"по платежу возвращено %s из %s — выдача не проводится", amount, total)
+		if a.store != nil {
+			a.resolveExt(ctx, a.store, extID)
+		}
+		a.notify(ctx, a.cfg.AdminID, i18n.T(alang, "admin.refunded_partial",
+			model.PayMethodYooKassa, extID, a.userLabelByID(ctx, chatID), amount, total))
+		return true
+	}
 	a.payLog(ctx, model.PayMethodYooKassa, extID, chatID, "refunded",
 		"по платежу возвращено %s — выдача не проводится", amount)
 	if a.store != nil {
@@ -140,7 +155,6 @@ func (a *App) ykRefunded(ctx context.Context, extID string, chatID int64, pay *y
 			a.log.Warn("платёж не помечен возвращённым", "err", err, "ext_id", extID)
 		}
 	}
-	alang := a.lang(a.cfg.AdminID)
 	a.notify(ctx, a.cfg.AdminID, i18n.T(alang, "admin.refunded",
 		model.PayMethodYooKassa, extID, a.userLabelByID(ctx, chatID), amount))
 	return true
@@ -342,13 +356,12 @@ func (a *App) onYKAdmin(ctx context.Context, chatID int64, val string) {
 	lang := a.lang(chatID)
 	switch action {
 	case "toggle":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.YooKassa.Enabled = !a.botCfg.YooKassa.Enabled
+		err := a.editGatewayConfig(ctx, model.PayMethodYooKassa, func(cfg *model.BotConfig) {
+			cfg.YooKassa.Enabled = !cfg.YooKassa.Enabled
+		})
+		if a.telegramGatewaySaved(ctx, chatID, err) {
+			a.showYooKassaAdmin(ctx, chatID)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showYooKassaAdmin(ctx, chatID)
 	case "shop":
 		a.getUI(chatID).adminInput = "yk_shop"
 		a.askInput(ctx, chatID, i18n.T(lang, "admin.yk_ask_shop"), "menu:yookassa")
@@ -359,14 +372,13 @@ func (a *App) onYKAdmin(ctx context.Context, chatID int64, val string) {
 		a.getUI(chatID).adminInput = "yk_return"
 		a.askInput(ctx, chatID, i18n.T(lang, "admin.yk_ask_return"), "menu:yookassa")
 	case "auto":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.YooKassa.AutoPay = !a.botCfg.YooKassa.AutoPay
-			a.botCfg.NormalizeYooKassa()
+		err := a.editGatewayConfig(ctx, model.PayMethodYooKassa, func(cfg *model.BotConfig) {
+			cfg.YooKassa.AutoPay = !cfg.YooKassa.AutoPay
+			cfg.NormalizeYooKassa()
+		})
+		if a.telegramGatewaySaved(ctx, chatID, err) {
+			a.showYooKassaAdmin(ctx, chatID)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showYooKassaAdmin(ctx, chatID)
 	case "autodays":
 		a.getUI(chatID).adminInput = "yk_autodays"
 		a.askInput(ctx, chatID, i18n.T(lang, "admin.yk_ask_autodays"), "menu:yookassa")
@@ -419,8 +431,8 @@ func (a *App) ykCreatePayment(ctx context.Context, chatID int64, months int, val
 		return pay.Confirmation.ConfirmationURL, pay.ID, nil
 	}
 	a.payLog(ctx, model.PayMethodYooKassa, pay.ID, chatID, "invoice_created", "purchase months=%d amount=%s %s autopay=%v", months, value, currency, save)
-	if a.store != nil {
-		_ = a.store.AddPendingInvoice(ctx, &model.PendingInvoice{Method: model.PayMethodYooKassa, ExtID: pay.ID, TelegramID: chatID, Months: months, Snapshot: snap})
+	if err := a.savePendingInvoice(ctx, &model.PendingInvoice{Method: model.PayMethodYooKassa, ExtID: pay.ID, TelegramID: chatID, Months: months, Snapshot: snap}); err != nil {
+		return "", "", err
 	}
 	return pay.Confirmation.ConfirmationURL, pay.ID, nil
 }

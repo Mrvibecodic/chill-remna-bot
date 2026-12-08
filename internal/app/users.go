@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"html"
 	"strconv"
 	"strings"
@@ -397,23 +398,34 @@ func (a *App) showWhitelistIDs(ctx context.Context, chatID int64) {
 // доступа всей базе — без неё закрытый бот нечем закрыть на самом деле.
 func (a *App) clearWhitelistAll(ctx context.Context, chatID int64) {
 	lang := a.lang(chatID)
-	if a.store == nil {
+	n, err := a.AdminWebWhitelistClear(ctx)
+	switch {
+	case err != nil && n > 0:
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
+		a.noticeThen(ctx, chatID, i18n.T(lang, "wl.change_partial"), func() { a.showWhitelist(ctx, chatID, 0) })
+	case err != nil:
+		setTelegramAuditError(ctx, err)
+		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
+	default:
+		setTelegramAuditStatus(ctx, telegramAuditOK)
+		a.log.Info("access: доступ снят со всех", "count", n)
+		a.noticeThen(ctx, chatID, i18n.T(lang, "wl.cleared", n), func() { a.showWhitelist(ctx, chatID, 0) })
+	}
+}
+
+func (a *App) reportWhitelistChange(ctx context.Context, chatID int64, err error, show func()) {
+	lang := a.lang(chatID)
+	if errors.Is(err, model.ErrWhitelistPartial) {
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
+		a.noticeThen(ctx, chatID, i18n.T(lang, "wl.change_partial"), show)
 		return
 	}
-	n, err := a.store.ClearWhitelistAll(ctx)
+	setTelegramAuditError(ctx, err)
 	if err != nil {
-		a.sendHome(ctx, chatID, "❌ "+err.Error())
+		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
 		return
 	}
-	// Предзаполненные ID тоже: иначе заранее добавленный человек при первом
-	// же входе получил бы доступ обратно, и «снять у всех» ничего не значило.
-	if ids, err := a.store.ClearWhitelistIDs(ctx); err != nil {
-		a.log.Warn("access: очистка предзаполненного списка", "err", err)
-	} else {
-		n += ids
-	}
-	a.log.Info("access: доступ снят со всех", "count", n)
-	a.noticeThen(ctx, chatID, i18n.T(lang, "wl.cleared", n), func() { a.showWhitelist(ctx, chatID, 0) })
+	show()
 }
 
 func (a *App) showUser(ctx context.Context, chatID, uid int64) {
@@ -697,14 +709,8 @@ func (a *App) onUsers(ctx context.Context, chatID int64, val string, srcMsgID in
 		a.applyUnblock(ctx, chatID, uid, action, srcMsgID)
 	case "wlon", "wloff":
 		uid, _ := strconv.ParseInt(arg, 10, 64)
-		if a.store != nil {
-			on := action == "wlon"
-			_ = a.store.SetWhitelisted(ctx, uid, on)
-			if !on {
-				_ = a.store.RemoveWhitelistID(ctx, uid)
-			}
-		}
-		a.showUser(ctx, chatID, uid)
+		err := a.AdminWebSetWhitelist(ctx, uid, action == "wlon")
+		a.reportWhitelistChange(ctx, chatID, err, func() { a.showUser(ctx, chatID, uid) })
 	case "wlmode":
 		// Старая кнопка «вайтлист вкл/выкл» из давних сообщений в чате: молча
 		// менять режим по ней нельзя (можно случайно закрыть или открыть бота),
@@ -736,19 +742,15 @@ func (a *App) onUsers(ctx context.Context, chatID int64, val string, srcMsgID in
 		a.clearWhitelistAll(ctx, chatID)
 	case "wldel":
 		uid, _ := strconv.ParseInt(arg, 10, 64)
-		if a.store != nil && uid != 0 {
-			_ = a.store.RemoveWhitelistID(ctx, uid)
-			_ = a.store.SetWhitelisted(ctx, uid, false)
-		}
-		a.showWhitelistIDs(ctx, chatID)
+		err := a.AdminWebWhitelistRemoveID(ctx, uid)
+		a.reportWhitelistChange(ctx, chatID, err, func() { a.showWhitelistIDs(ctx, chatID) })
 	case "p2pon", "p2poff":
 		uid, _ := strconv.ParseInt(arg, 10, 64)
-		allow := action == "p2pon"
-		if a.store != nil {
-			_ = a.store.SetP2PApproved(ctx, uid, allow)
-		}
-		if allow && hasChat(uid) {
-			a.notify(ctx, uid, i18n.T(a.lang(uid), "p2p.user_approved"))
+		err := a.AdminWebSetP2PApproval(ctx, uid, action == "p2pon")
+		setTelegramAuditError(ctx, err)
+		if err != nil {
+			a.sendHome(ctx, chatID, i18n.T(a.lang(chatID), "err.storage"))
+			return
 		}
 		a.showUser(ctx, chatID, uid)
 	case "plans":
@@ -849,30 +851,20 @@ func (a *App) applyAccess(ctx context.Context, adminChat, uid int64, mode string
 		prefix, done, fail = "block", "block.done", "block.fail"
 	}
 	alang := a.lang(adminChat)
-	wantBot := mode == prefix+"both" || mode == prefix+"bot"
-	wantSub := mode == prefix+"both" || mode == prefix+"sub"
-	didBot, didSub := false, false
-	if wantBot {
-		if err := a.store.SetBlocked(ctx, uid, block); err == nil {
-			didBot = true
-		}
+	result, panelErr := a.setUserAccessCore(ctx, uid, mode, block)
+	if panelErr != nil {
+		a.notify(ctx, adminChat, "⚠️ "+panelErr.Error())
 	}
-	if wantSub {
-		if panel := a.panelClient(); panel != nil {
-			var err error
-			if block {
-				_, err = panel.DisableByTelegramID(ctx, uid)
-			} else {
-				_, err = panel.EnableByTelegramID(ctx, uid)
-			}
-			if err != nil {
-				a.notify(ctx, adminChat, "⚠️ "+err.Error())
-			} else {
-				didSub = true
-			}
-			a.setAddSubEnabledPanel(ctx, uid, !block)
-		}
-		a.invalidateSubCache(uid)
+	didBot, didSub := result.BotApplied, result.SubscriptionApplied
+	switch effective := effMode(prefix, didBot, didSub); {
+	case effective == mode && result.AddonError:
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
+	case effective == mode:
+		setTelegramAuditStatus(ctx, telegramAuditOK)
+	case effective != "":
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
+	default:
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 	}
 	defer a.dropScreen(adminChat, []int{srcMsgID})
 	if eff := effMode(prefix, didBot, didSub); eff != "" {
@@ -886,6 +878,52 @@ func (a *App) applyAccess(ctx context.Context, adminChat, uid int64, mode string
 		a.send(ctx, adminChat, i18n.T(alang, fail))
 	}
 	a.showUser(ctx, adminChat, uid)
+}
+
+// setUserAccessCore keeps the panel, add-on and local database in the same
+// order for the Telegram and web adapters. They are not one transaction.
+func (a *App) setUserAccessCore(ctx context.Context, uid int64, mode string, block bool) (model.AdminAccessResult, error) {
+	prefix := "unblock"
+	if block {
+		prefix = "block"
+	}
+	wantBot := mode == prefix+"both" || mode == prefix+"bot"
+	wantSub := mode == prefix+"both" || mode == prefix+"sub"
+	var result model.AdminAccessResult
+	var panelErr error
+	if wantBot {
+		if err := a.store.SetBlocked(ctx, uid, block); err == nil {
+			result.BotApplied = true
+		}
+	}
+	if wantSub {
+		if panel := a.panelClient(); panel != nil {
+			lk := a.panelUserLock(uid)
+			lk.Lock()
+			defer lk.Unlock()
+			var found bool
+			var err error
+			if block {
+				found, err = panel.DisableByTelegramID(ctx, uid)
+			} else {
+				found, err = panel.EnableByTelegramID(ctx, uid)
+			}
+			if err != nil {
+				panelErr = err
+				result.SubscriptionError = true
+			} else {
+				result.SubscriptionApplied = found
+			}
+			// Доп-подписка — вторая половина подписки: её сбой не прячется в
+			// журнале, а делает исход частичным, и повтор доводит её следом.
+			if err := a.setAddSubEnabledPanel(ctx, uid, !block); err != nil {
+				result.AddonError = true
+				panelErr = errors.Join(panelErr, err)
+			}
+		}
+		a.invalidateSubCache(uid)
+	}
+	return result, panelErr
 }
 
 func effMode(prefix string, bot, sub bool) string {
@@ -932,22 +970,59 @@ func (a *App) adminDeleteUser(ctx context.Context, adminChat, uid int64, deleteS
 	if a.store == nil {
 		return
 	}
+	result, panelErr, userErr := a.deleteUserCore(ctx, uid, deleteSub)
+	switch {
+	case result.UserDeleted && result.PaymentsDeleted && result.RequestsDeleted && (!deleteSub || result.SubscriptionDeleted):
+		setTelegramAuditStatus(ctx, telegramAuditOK)
+	case result.UserDeleted || result.PaymentsDeleted || result.RequestsDeleted || result.SubscriptionDeleted || (deleteSub && result.AddonDeleted):
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
+	default:
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+	}
+	if panelErr != nil {
+		a.notify(ctx, adminChat, "⚠️ "+panelErr.Error())
+	}
+	if userErr != nil {
+		a.log.Error("удаление пользователя", "tg_id", uid, "err", userErr)
+		a.notify(ctx, adminChat, "⚠️ "+userErr.Error())
+	}
+}
+
+func (a *App) deleteUserCore(ctx context.Context, uid int64, deleteSub bool) (model.AdminDeleteUserResult, error, error) {
+	a.p2pAdminMu.Lock()
+	defer a.p2pAdminMu.Unlock()
+	result := model.AdminDeleteUserResult{SubscriptionRequested: deleteSub}
+	openRequest, _ := a.store.OpenP2PRequest(ctx, uid)
+	var panelErr error
 	panel := a.panelClient()
 	if deleteSub && panel != nil {
+		lk := a.panelUserLock(uid)
+		lk.Lock()
 		// B first: it is resolved through A's username, so deleting A first
 		// would leave an orphan add-on user in the panel.
-		a.removeAddSub(ctx, uid)
-		if _, err := panel.DeleteByTelegramID(ctx, uid); err != nil {
-			a.notify(ctx, adminChat, "⚠️ "+err.Error())
+		panelErr = a.removeAddSub(ctx, uid)
+		result.AddonDeleted = panelErr == nil
+		if panelErr == nil {
+			_, panelErr = panel.DeleteByTelegramID(ctx, uid)
+			result.SubscriptionDeleted = panelErr == nil
+		}
+		lk.Unlock()
+		a.invalidateSubCache(uid)
+		if panelErr != nil {
+			// Данные бота не трогаем: без пользователя повторить удаление
+			// подписки было бы неоткуда, а живая подписка осталась бы без
+			// хозяина в боте.
+			return result, panelErr, nil
 		}
 	}
 	a.invalidateSubCache(uid)
-	_ = a.store.DeletePaymentsByUser(ctx, uid)
-	_ = a.store.DeleteP2PRequestsByUser(ctx, uid)
-	if err := a.store.DeleteUser(ctx, uid); err != nil {
-		a.log.Error("удаление пользователя", "tg_id", uid, "err", err)
-		a.notify(ctx, adminChat, "⚠️ "+err.Error())
+	result.PaymentsDeleted = a.store.DeletePaymentsByUser(ctx, uid) == nil
+	result.RequestsDeleted = a.store.DeleteP2PRequestsByUser(ctx, uid) == nil
+	if result.RequestsDeleted && openRequest != nil {
+		a.removeP2PReceipt(openRequest.ID)
 	}
+	userErr := a.store.DeleteUser(ctx, uid)
+	result.UserDeleted = userErr == nil
 	// Поколение пропусков удалённого аккаунта перечитается из базы. Отметка о
 	// заявке в кабинет тоже уходит: одобрение стёрто вместе с пользователем, и
 	// при новом входе админу должна прийти новая заявка.
@@ -955,6 +1030,7 @@ func (a *App) adminDeleteUser(ctx context.Context, adminChat, uid int64, deleteS
 	cabNotifyMu.Lock()
 	delete(cabNotified, uid)
 	cabNotifyMu.Unlock()
+	return result, panelErr, userErr
 }
 
 func paymentTotals(ps []model.Payment) (users int, sums string) {
@@ -1100,6 +1176,10 @@ func (a *App) onPayments(ctx context.Context, chatID int64, val string) {
 	case "errf":
 		days, _ := strconv.Atoi(arg)
 		a.exportPayErrors(ctx, chatID, days)
+	case "notice":
+		a.preparePaymentNotice(ctx, chatID, arg)
+	case "noticeok", "noticeback":
+		a.finishPaymentNotice(ctx, chatID, arg, action == "noticeok")
 	}
 }
 

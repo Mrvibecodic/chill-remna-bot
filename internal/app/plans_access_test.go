@@ -683,6 +683,54 @@ func TestUserCard_PlanAccessToggle(t *testing.T) {
 	}
 }
 
+func TestAdminWebUserPlanAccessEmailAndLegacyID(t *testing.T) {
+	ctx := context.Background()
+	a, _, fs := planAdminApp(t)
+	p := vipPlan(t, fs, model.PlanAvailList)
+	uid := int64(-33)
+	fs.webUsers = map[string]*model.WebUser{"w@example.com": {TgID: uid, Email: "w@example.com"}}
+	_ = fs.UpsertUser(ctx, uid)
+	if err := a.AdminWebSetUserPlanAccess(ctx, uid, p.Code, true); err != nil {
+		t.Fatal(err)
+	}
+	_ = fs.GrantPlanAccess(ctx, p.Code, uid, "")
+	items, err := a.AdminWebUserPlanAccess(ctx, uid)
+	if err != nil || len(items) != 1 || !items[0].Enabled {
+		t.Fatalf("access: %+v %v", items, err)
+	}
+	if err := a.AdminWebSetUserPlanAccess(ctx, uid, p.Code, false); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := fs.HasPlanAccess(ctx, p.Code, uid, "w@example.com"); ok {
+		t.Fatal("email or legacy ID still has access")
+	}
+	if err := a.AdminWebSetPlanAccessMode(ctx, p.Code, model.PlanAvailAll, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AdminWebSetUserPlanAccess(ctx, uid, p.Code, true); err == nil {
+		t.Fatal("accepted non-list plan")
+	}
+}
+
+func TestAdminWebUserPlanAccessLinkedTelegramAndEmail(t *testing.T) {
+	ctx := context.Background()
+	a, _, fs := planAdminApp(t)
+	p := vipPlan(t, fs, model.PlanAvailList)
+	uid := int64(33)
+	fs.webUsers = map[string]*model.WebUser{"w@example.com": {TgID: uid, Email: "w@example.com"}}
+	_ = fs.UpsertUser(ctx, uid)
+	if err := a.AdminWebSetUserPlanAccess(ctx, uid, p.Code, true); err != nil {
+		t.Fatal(err)
+	}
+	_ = fs.GrantPlanAccess(ctx, p.Code, 0, "w@example.com")
+	if err := a.AdminWebSetUserPlanAccess(ctx, uid, p.Code, false); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := fs.HasPlanAccess(ctx, p.Code, uid, "w@example.com"); ok {
+		t.Fatal("access remains through ID or email")
+	}
+}
+
 // Экспорт → импорт: файл честно переносит тариф и список допущенных; новый
 // тариф создаётся выключенным.
 func TestPlanExportImportRoundTrip(t *testing.T) {
@@ -710,7 +758,7 @@ func TestPlanExportImportRoundTrip(t *testing.T) {
 	if !strings.Contains(fm.last(), "Импорт тарифа") {
 		t.Fatalf("нет предпросмотра: %q", fm.last())
 	}
-	planTap(t, a, "pln:impok")
+	confirmPlanImport(t, a)
 
 	got, _ := fs.GetPlan(ctx, p.Code)
 	if got == nil || got.Name != "VIP" || got.Availability != model.PlanAvailList {
@@ -765,7 +813,7 @@ func TestPlanImport_OverwriteKeepsPlacement(t *testing.T) {
 	if !strings.Contains(fm.last(), "Заменит существующий") {
 		t.Fatalf("предпросмотр не предупредил о замене: %q", fm.last())
 	}
-	planTap(t, a, "pln:impok")
+	confirmPlanImport(t, a)
 
 	got, _ := fs.GetPlan(ctx, p.Code)
 	if got == nil || got.Name != "VIP" {

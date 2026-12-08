@@ -281,7 +281,7 @@ func snapTitle(s *model.PlanSnapshot) string {
 
 const (
 	packRefundComment = "pack_refund"
-	packManualComment = "pack_manual"
+	packManualComment = model.PaymentCommentPackManual
 )
 
 const (

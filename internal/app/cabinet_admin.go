@@ -150,16 +150,13 @@ func (a *App) toggleCabinet(ctx context.Context, chatID int64) {
 // ни признака отзыва. Пропуск кабинета живёт семь суток — до этой кнопки
 // украденный работал всю неделю.
 func (a *App) logoutAllSessions(ctx context.Context, chatID int64) {
+	if err := a.AdminWebRevokeUserCabinetSessions(ctx); err != nil {
+		a.sendHome(ctx, chatID, "Не удалось отозвать сессии кабинета.")
+		return
+	}
 	a.mu.Lock()
-	if a.botCfg != nil {
-		a.botCfg.Cabinet.SessionVer++
-	}
-	ver := 0
-	if a.botCfg != nil {
-		ver = a.botCfg.Cabinet.SessionVer
-	}
+	ver := a.botCfg.Cabinet.SessionVer
 	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
 	a.log.Info("все сессии кабинета и мини-аппа отозваны", "session_ver", ver)
 	a.noticeThen(ctx, chatID, i18n.T(a.lang(chatID), "cabinet.logout_done"), func() { a.showCabinetAdmin(ctx, chatID) })
 }
@@ -197,33 +194,21 @@ func (a *App) notifyAdminWebRequest(ctx context.Context, userID int64, isEmail b
 func (a *App) adminApproveWebUser(ctx context.Context, adminChat int64, arg string, ok bool) {
 	uid, err := strconv.ParseInt(arg, 10, 64)
 	if err != nil {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		return
 	}
 	alang := a.lang(adminChat)
-	cabNotifyMu.Lock()
-	delete(cabNotified, uid)
-	cabNotifyMu.Unlock()
+	err = a.AdminWebSetCabinetApproval(ctx, uid, ok)
+	setTelegramAuditError(ctx, err)
+	if err != nil {
+		a.sendHome(ctx, adminChat, i18n.T(alang, "err.storage"))
+		return
+	}
 	if !ok {
 		// Отказ персистентный: юзер при повторном входе увидит «доступ
 		// отклонён», а новые заявки админу слаться не будут (см. CabinetGate).
-		if a.store != nil {
-			// Симметрично одобрению, которое снимает отказ: иначе пара флагов
-			// разъезжается в «одобрен И отклонён», и гейт пускает.
-			_ = a.store.SetWebDenied(ctx, uid, true)
-			_ = a.store.SetWebApproved(ctx, uid, false)
-		}
-		if uid > 0 {
-			a.notify(ctx, uid, i18n.T(a.lang(uid), "cabinet.denied"))
-		}
 		a.sendHome(ctx, adminChat, i18n.T(alang, "cabinet.denied_admin"))
 		return
-	}
-	if a.store != nil {
-		_ = a.store.SetWebApproved(ctx, uid, true)
-		_ = a.store.SetWebDenied(ctx, uid, false)
-	}
-	if uid > 0 {
-		a.notify(ctx, uid, i18n.T(a.lang(uid), "cabinet.approved"))
 	}
 	a.sendHome(ctx, adminChat, i18n.T(alang, "admin.user_ok_done"))
 }

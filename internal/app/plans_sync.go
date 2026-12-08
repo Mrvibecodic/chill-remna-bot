@@ -347,6 +347,13 @@ func (a *App) setPlanStars(ctx context.Context, code string, months, stars int) 
 	})
 }
 
+func durationLimitOverride(value int) *int {
+	if value <= 0 {
+		return nil
+	}
+	return &value
+}
+
 // setPlanTraffic ставит лимит трафика длительности на период сброса; 0 —
 // безлимит и у существующего срока записывается явно: иначе трафик, заданный
 // тарифу позже, молча лёг бы на срок, которому админ поставил безлимит.
@@ -402,12 +409,7 @@ func (a *App) setPlanDevices(ctx context.Context, code string, months, n int) er
 		if d == nil {
 			return nil
 		}
-		if n > 0 {
-			v := n
-			d.DeviceLimit = &v
-		} else {
-			d.DeviceLimit = nil
-		}
+		d.DeviceLimit = durationLimitOverride(n)
 		return nil
 	})
 }

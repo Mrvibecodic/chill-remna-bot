@@ -3,17 +3,26 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"remnabot/internal/model"
+	"remnabot/internal/storage"
 )
+
+type unlinkExpiryFailStore struct{ storage.Storage }
+
+func (unlinkExpiryFailStore) SetSubExpiry(context.Context, int64, string, string) error {
+	return errors.New("storage failed")
+}
 
 // emailPanel — панель 3.x в памяти. Повторяет валидацию контракта там, где
 // бот может ошибиться: отрицательный telegramId в фильтре — 400, почта в
@@ -357,6 +366,123 @@ func TestAdminUnlinkTelegramUser(t *testing.T) {
 	}
 	if len(p.writes) > 0 {
 		t.Fatalf("отвязка не должна ничего удалять: %v", p.writes)
+	}
+}
+
+func TestAdminWebUnlinkChecksConfirmedTarget(t *testing.T) {
+	a, fs, _, p, _ := emailLinkApp(t, true)
+	ctx := context.Background()
+	const tg int64 = 1000000002
+	_ = fs.UpsertUser(ctx, tg)
+	p.add(5, map[string]any{"username": "ivan", "telegramId": float64(tg), "tag": "OTHER"})
+	ref, name, err := a.AdminWebUnlinkPreview(ctx, tg)
+	if err != nil || ref == "" || name != "ivan" {
+		t.Fatalf("preview ref=%q name=%q err=%v", ref, name, err)
+	}
+	if err := a.AdminWebUnlink(ctx, tg, "wrong-reference"); err == nil {
+		t.Fatal("stale target accepted")
+	}
+	if p.patchCount() != 0 {
+		t.Fatal("stale target changed panel")
+	}
+	if err := a.AdminWebUnlink(ctx, tg, ref); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.field(5, "telegramId"); got != nil {
+		t.Fatalf("telegramId remains: %v", got)
+	}
+	if err := a.AdminWebUnlink(ctx, tg, ref); err == nil {
+		t.Fatal("repeated unlink accepted")
+	}
+}
+
+func TestAdminWebUnlinkReportsLocalPartialFailure(t *testing.T) {
+	a, fs, _, p, _ := emailLinkApp(t, true)
+	ctx := context.Background()
+	const tg int64 = 1000000002
+	_ = fs.UpsertUser(ctx, tg)
+	a.store = unlinkExpiryFailStore{fs}
+	p.add(5, map[string]any{"username": "ivan", "telegramId": float64(tg), "tag": "OTHER"})
+	ref, _, err := a.AdminWebUnlinkPreview(ctx, tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AdminWebUnlink(ctx, tg, ref); !errors.Is(err, errPanelUnlinkedLocalExpiry) {
+		t.Fatalf("expected partial failure, got %v", err)
+	}
+	if got := p.field(5, "telegramId"); got != nil {
+		t.Fatalf("panel was not unlinked: %v", got)
+	}
+}
+
+func TestTelegramAuditRecordsPartialUnlink(t *testing.T) {
+	a, fs, _, p, _ := emailLinkApp(t, true)
+	ctx := context.Background()
+	const userID int64 = 1000000002
+	if err := fs.UpsertUser(ctx, userID); err != nil {
+		t.Fatal(err)
+	}
+	a.store = unlinkExpiryFailStore{fs}
+	p.add(5, map[string]any{"username": "ivan", "telegramId": float64(userID), "tag": "OTHER"})
+	a.askUnlinkPanel(ctx, a.cfg.AdminID, userID)
+	var status atomic.Int32
+	ctx = context.WithValue(ctx, telegramAuditStatusKey{}, &status)
+	a.adminUnlinkPanel(ctx, a.cfg.AdminID, userID)
+	if got := status.Load(); got != telegramAuditPartial {
+		t.Fatalf("audit status = %d, want %d", got, telegramAuditPartial)
+	}
+	if got := p.field(5, "telegramId"); got != nil {
+		t.Fatalf("panel was not unlinked: %v", got)
+	}
+}
+
+func TestAdminWebLinkChecksConfirmedTarget(t *testing.T) {
+	a, fs, _, p, _ := emailLinkApp(t, true)
+	ctx := context.Background()
+	const tg int64 = 1000000002
+	_ = fs.UpsertUser(ctx, tg)
+	p.add(5, map[string]any{"username": "ivan", "tag": "OTHER"})
+	ref, name, err := a.AdminWebLinkPreview(ctx, tg, "ivan")
+	if err != nil || ref == "" || name != "ivan" {
+		t.Fatalf("preview ref=%q name=%q err=%v", ref, name, err)
+	}
+	if err := a.AdminWebLink(ctx, tg, "ivan", "wrong-reference"); err == nil {
+		t.Fatal("stale target accepted")
+	}
+	if p.patchCount() != 0 {
+		t.Fatal("stale target changed panel")
+	}
+	if err := a.AdminWebLink(ctx, tg, "ivan", ref); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.field(5, "telegramId"); toInt(got) != tg {
+		t.Fatalf("telegramId=%v", got)
+	}
+}
+
+func TestAdminWebPanelUserSearch(t *testing.T) {
+	a, fs, _, p, _ := emailLinkApp(t, true)
+	ctx := context.Background()
+	const tg int64 = 1000000002
+	p.add(5, map[string]any{"username": "ivan", "telegramId": float64(tg), "tag": "OTHER"})
+	r, err := a.AdminWebPanelUserSearch(ctx, "@ivan")
+	if err != nil || !r.Found || r.Kind != "new" || r.UserID != strconv.FormatInt(tg, 10) {
+		t.Fatalf("new: %+v %v", r, err)
+	}
+	_ = fs.UpsertUser(ctx, tg)
+	r, err = a.AdminWebPanelUserSearch(ctx, "ivan")
+	if err != nil || !r.InBot || r.Kind != "existing" {
+		t.Fatalf("existing: %+v %v", r, err)
+	}
+	p.add(6, map[string]any{"username": "free", "tag": "OTHER"})
+	r, err = a.AdminWebPanelUserSearch(ctx, "free")
+	if err != nil || r.Kind != "unlinked" || r.UserID != "" {
+		t.Fatalf("unlinked: %+v %v", r, err)
+	}
+	p.add(7, map[string]any{"username": "addon", "tag": "CHILLBOT_ADD"})
+	r, err = a.AdminWebPanelUserSearch(ctx, "addon")
+	if err != nil || r.Kind != "addon" {
+		t.Fatalf("addon: %+v %v", r, err)
 	}
 }
 

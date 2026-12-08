@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"testing"
 
 	"remnabot/internal/config"
@@ -9,7 +10,7 @@ import (
 
 func TestDsnForEnv(t *testing.T) {
 	a := &App{cfg: &config.Config{DataDir: "/data", DatabaseURL: "postgres://x"}}
-	if got := a.dsnForEnv(model.DBSQLite); got != "/data/bot.db" {
+	if got := a.dsnForEnv(model.DBSQLite); got != filepath.Join("/data", "bot.db") {
 		t.Fatalf("sqlite dsn = %q", got)
 	}
 	if got := a.dsnForEnv(model.DBPostgres); got != "postgres://x" {

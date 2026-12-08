@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -234,12 +235,16 @@ func (a *App) handleRefundedPayment(ctx context.Context, m *models.Message) {
 		return
 	}
 	chatID := m.Chat.ID
-	a.payLog(ctx, model.PayMethodStars, rp.TelegramPaymentChargeID, chatID, "refunded", "возврат %d %s, payload=%s", rp.TotalAmount, rp.Currency, rp.InvoicePayload)
 	// Платёж помечается возвращённым. Без этого он навсегда оставался
 	// «оплаченным»: человек считался покупателем, тариф «только новым» ему был
 	// закрыт, а возвращённые звёзды продолжали числиться выручкой.
-	if a.store != nil && rp.TelegramPaymentChargeID != "" {
-		if err := a.store.SetPaymentStatus(ctx, model.PayMethodStars, rp.TelegramPaymentChargeID, model.PaymentRefunded); err != nil {
+	if st := a.storeRef(); st != nil && rp.TelegramPaymentChargeID != "" {
+		lock := &a.finalizeLk[extLockIndex(rp.TelegramPaymentChargeID)]
+		lock.Lock()
+		detail := fmt.Sprintf("возврат %d %s, payload=%s", rp.TotalAmount, rp.Currency, rp.InvoicePayload)
+		err := storeStarsRefunded(ctx, st, chatID, rp.TelegramPaymentChargeID, detail)
+		lock.Unlock()
+		if err != nil {
 			a.log.Warn("платёж не помечен возвращённым", "err", err, "charge_id", rp.TelegramPaymentChargeID)
 		}
 	}
@@ -265,13 +270,10 @@ func (a *App) onStars(ctx context.Context, chatID int64, val string) {
 	case "refund":
 		a.starsRefund(ctx, chatID, arg)
 	case "toggle":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.Stars.Enabled = !a.botCfg.Stars.Enabled
+		err := a.editStarsEnabled(ctx, func(current bool) bool { return !current })
+		if a.telegramGatewaySaved(ctx, chatID, err) {
+			a.showStarsAdmin(ctx, chatID)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showStarsAdmin(ctx, chatID)
 	case "prices":
 		lang := a.lang(chatID)
 		var row []models.InlineKeyboardButton
@@ -365,9 +367,10 @@ func (a *App) starsInvoiceLink(ctx context.Context, chatID int64, s *sale) (stri
 // было нечем, а команда /paysupport в боте возврат обещает. Кнопка приходит
 // ровно туда, где состояние и возникло.
 func (a *App) starsOfferRefund(ctx context.Context, payerID int64, chargeID string, amount int) {
-	if chargeID == "" || payerID == 0 {
+	if chargeID == "" || payerID <= 0 || amount <= 0 {
 		return
 	}
+	a.payLog(ctx, model.PayMethodStars, chargeID, payerID, model.StarsRefundOffered, "%d", amount)
 	alang := a.lang(a.cfg.AdminID)
 	a.notifyKB(ctx, a.cfg.AdminID,
 		i18n.T(alang, "stars.admin_refund_offer", amount, a.userLabelByID(ctx, payerID), chargeID),
@@ -382,23 +385,16 @@ func (a *App) starsRefund(ctx context.Context, adminID int64, arg string) {
 	lang := a.lang(adminID)
 	idStr, chargeID, ok := strings.Cut(arg, ":")
 	payerID, err := strconv.ParseInt(idStr, 10, 64)
-	if !ok || err != nil || chargeID == "" {
+	if !ok || err != nil || payerID <= 0 || chargeID == "" {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.sendHome(ctx, adminID, i18n.T(lang, "stars.refund_failed", "неверные данные возврата"))
 		return
 	}
-	if rerr := a.msg.RefundStars(ctx, payerID, chargeID); rerr != nil {
-		a.payLog(ctx, model.PayMethodStars, chargeID, payerID, "refund_error", "%v", rerr)
+	rerr := a.refundStarsCore(ctx, payerID, chargeID, 0)
+	setTelegramAuditError(ctx, rerr)
+	if rerr != nil {
 		a.sendHome(ctx, adminID, i18n.T(lang, "stars.refund_failed", rerr.Error()))
 		return
-	}
-	// Отметку о возврате ставит Telegram отдельным событием refunded_payment,
-	// но ждать его не обязательно: платёж помечаем сразу, повторная отметка
-	// безвредна.
-	a.payLog(ctx, model.PayMethodStars, chargeID, payerID, "refunded", "возврат сделан админом")
-	if a.store != nil {
-		if serr := a.store.SetPaymentStatus(ctx, model.PayMethodStars, chargeID, model.PaymentRefunded); serr != nil {
-			a.log.Warn("платёж не помечен возвращённым", "err", serr, "charge_id", chargeID)
-		}
 	}
 	a.sendHome(ctx, adminID, i18n.T(lang, "stars.refund_done", a.userLabelByID(ctx, payerID)))
 }

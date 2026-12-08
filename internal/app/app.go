@@ -111,7 +111,20 @@ type App struct {
 	// пишут и админка, и синхронизация «Базового» от сетки цен, причём пишут
 	// целиком. Без замка правка из карточки возвращала бы цену, только что
 	// приехавшую из конфига. Порядок захвата: plansMu → mu.
-	plansMu sync.Mutex
+	plansMu            sync.Mutex
+	adminGrantMu       sync.Mutex
+	adminGrants        map[string]adminGrantPreview
+	adminBroadcastMu   sync.Mutex
+	adminBroadcasts    map[string]adminBroadcastPreview
+	adminBroadcastLast model.AdminBroadcastStatus
+	adminPlanImportMu  sync.Mutex
+	adminPlanImports   map[string]adminPlanImportPreview
+	p2pAdminMu         sync.Mutex
+	// accessModeMu — смена режима доступа: выдача допусков прежним и запись
+	// режима идут одним ходом. Порядок: accessModeMu → cfgSaveMu → mu.
+	accessModeMu sync.Mutex
+	// panelLinkMu — ручные привязки учёток панели идут по одной.
+	panelLinkMu sync.Mutex
 
 	mu     sync.Mutex
 	store  storage.Storage
@@ -254,6 +267,12 @@ type App struct {
 	// Отдельный набор замков, а НЕ finalizeUserLk: тот берёт finalizePurchase
 	// внутри, и повторный захват здесь означал бы взаимную блокировку.
 	checkoutLk [finalizeLockShards]sync.Mutex
+	// panelUserLk — учётки человека в панели (основная и доп-подписка) под
+	// административными действиями: удаление и блокировка не перемежаются с
+	// обходом «Синхронизации» доп-подписок, который иначе вернул бы удалённую
+	// или заблокированную доп-подписку по снимку, снятому до них. Листовой
+	// замок: под ним берутся только a.mu и запросы к хранилищу.
+	panelUserLk [finalizeLockShards]sync.Mutex
 	// recentBuy — когда по этому ключу только что прошла покупка. Замок
 	// защищает от одновременности, а это — от двойного тапа с паузой:
 	// после выдачи конец срока уже другой, и ключ сделки не совпадёт.
@@ -342,8 +361,12 @@ type App struct {
 
 	// rsMu защищает разобранные дампы remnashop: их кладёт фоновая горутина
 	// разбора, а читает обработчик кнопки «Импортировать».
-	rsMu   sync.Mutex
-	rsDump map[int64]*rsimport.Data
+	rsMu           sync.Mutex
+	rsDump         map[int64]*rsimport.Data
+	webRSMu        sync.Mutex
+	webRSCheckMu   sync.Mutex
+	webRS          *webRSPreview
+	rsImportActive atomic.Bool
 
 	// bkState — настройки бэкапа и метка восстановления (под mu). Хранятся
 	// в своей таблице, а не в конфиге: старый образ выбросил бы их при
@@ -357,13 +380,20 @@ type App struct {
 	bkMu     sync.Mutex
 	bkPendMu sync.Mutex
 	// bkDestMu — проверки нового получателя бэкапов идут по одной.
-	bkDestMu  sync.Mutex
-	bkPend    map[int64]*bkPending
-	bkNextTry time.Time
+	bkDestMu           sync.Mutex
+	bkPend             map[int64]*bkPending
+	webRestoreMu       sync.Mutex
+	webRestoreCheckMu  sync.Mutex
+	updateActive       atomic.Bool
+	webhookApplyActive atomic.Bool
+	webRestore         *webRestorePreview
+	webDatabaseStage   string // guarded by mu
+	bkNextTry          time.Time
 	// restoring — идёт восстановление базы: бот, вебхуки и фоновые задачи
 	// стоят, сохранение конфига запрещено. После удачного восстановления
 	// флаг не снимается до перезапуска процесса.
-	restoring atomic.Bool
+	restoring         atomic.Bool
+	adminRestoreEpoch atomic.Uint64
 	// moneyActive — сколько денежных задач (trackMoney) сейчас идёт;
 	// bgActive — сколько фоновых проходов, вебхуков и запросов API пишут в
 	// базу. Восстановление ждёт, пока оба счётчика не обнулятся.
@@ -700,29 +730,89 @@ func (a *App) closeStoreLater(old storage.Storage) {
 	time.AfterFunc(storeCloseDelay, func() { _ = old.Close() })
 }
 
+var errDatabaseTargetCopied = errors.New("destination copied before database switch failed")
+
 func (a *App) switchStore(ctx context.Context, kind, dsn string) error {
+	return a.switchStoreAndPanel(ctx, kind, dsn, nil)
+}
+
+func (a *App) switchStoreAndPanel(ctx context.Context, kind, dsn string, change *verifiedPanelChange) error {
+	a.cfgSaveMu.Lock()
+	defer a.cfgSaveMu.Unlock()
+	old := a.storeRef()
+	a.mu.Lock()
+	cfg, err := a.botCfg.Clone()
+	a.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if change != nil {
+		if cfg == nil || cfg.Panel != change.previous || old == nil {
+			return errors.New("panel settings changed")
+		}
+		cfg.Panel = change.next
+		if dsn == "" {
+			if err := old.SaveConfig(ctx, cfg); err != nil {
+				return err
+			}
+			a.mu.Lock()
+			a.publishPanelChange(change)
+			a.mu.Unlock()
+			return nil
+		}
+	}
+	commitBootstrap, discardBootstrap, err := storage.PrepareBootstrap(a.cfg.DataDir, &storage.Bootstrap{DBKind: kind, DSN: dsn})
+	if err != nil {
+		return err
+	}
+	defer discardBootstrap()
 	newSt, err := a.openOne(kind, dsn)
 	if err != nil {
 		return err
 	}
+	published := false
+	defer func() {
+		if !published {
+			_ = newSt.Close()
+		}
+	}()
 	if err := newSt.Migrate(ctx); err != nil {
-		_ = newSt.Close()
 		return err
 	}
-	old := a.storeRef()
 	if old != nil {
 		if err := storage.Transfer(ctx, old, newSt); err != nil {
-			_ = newSt.Close()
 			return err
 		}
 	}
+	if cfg != nil {
+		cfg.DBKind = kind
+		if err := newSt.SaveConfig(ctx, cfg); err != nil {
+			if old != nil {
+				return errors.Join(errDatabaseTargetCopied, err)
+			}
+			return err
+		}
+	}
+	if err := commitBootstrap(); err != nil {
+		if old != nil {
+			return errors.Join(errDatabaseTargetCopied, err)
+		}
+		return err
+	}
 	a.mu.Lock()
 	a.store = newSt
+	if a.botCfg != nil {
+		a.botCfg.DBKind = kind
+	}
+	if change != nil {
+		a.publishPanelChange(change)
+	}
 	a.mu.Unlock()
+	published = true
 	if old != nil {
 		a.closeStoreLater(old)
 	}
-	return storage.SaveBootstrap(a.cfg.DataDir, &storage.Bootstrap{DBKind: kind, DSN: dsn})
+	return nil
 }
 
 func (a *App) Run(ctx context.Context) error {
@@ -746,6 +836,7 @@ func (a *App) Run(ctx context.Context) error {
 	a.sendTextsNotice(ctx)
 	a.prunePlanAccess(ctx)
 	a.pruneWebUsers(ctx)
+	a.pruneP2PReceipts(ctx)
 	a.notifyUpdated(ctx)
 	a.noticeRestored(ctx)
 	go a.noticeTrafficRollback(ctx)
@@ -940,7 +1031,18 @@ func (a *App) handleMessage(ctx context.Context, m *models.Message) {
 		username = m.From.Username
 	}
 	text := strings.TrimSpace(m.Text)
+	isCommand := strings.HasPrefix(text, "/")
 	isAdmin := userID == a.cfg.AdminID
+	textEditCommand := isAdmin && isCommand && a.getUI(chatID).txtKey != "" &&
+		!strings.HasPrefix(text, "/start") && !strings.HasPrefix(text, "/setup")
+	auditInput := textEditCommand || (text != "" && !isCommand) || len(m.Photo) > 0 || m.Document != nil
+	if isAdmin && m.Chat.Type == models.ChatTypePrivate && auditInput && !a.inPreview(chatID) {
+		if action := a.telegramInputAction(chatID); action != "" {
+			var status atomic.Int32
+			ctx = context.WithValue(ctx, telegramAuditStatusKey{}, &status)
+			defer func() { a.auditTelegramInputResult(ctx, action, int(status.Load())) }()
+		}
+	}
 	a.rememberUser(ctx, chatID, username, firstName)
 	ctx = withTGName(ctx, username, firstName)
 	// Ссылка-приглашение обрабатывается ДО проверки режима публичности: иначе
@@ -965,7 +1067,7 @@ func (a *App) handleMessage(ctx context.Context, m *models.Message) {
 		return
 	}
 	// Команда админа ведёт в админку, даже если сейчас открыта витрина.
-	if isAdmin && strings.HasPrefix(text, "/") {
+	if isAdmin && isCommand {
 		ctx = withAdminFlow(ctx)
 		a.preview.Store(false)
 	}
@@ -973,14 +1075,13 @@ func (a *App) handleMessage(ctx context.Context, m *models.Message) {
 	// Новый текст бота может начинаться с «/» (например, подсказка про
 	// команду). Пока редактор ждёт текст, это не команда — кроме /start и
 	// /setup, которыми из любого состояния выходят в меню.
-	if isAdmin && strings.HasPrefix(text, "/") && a.getUI(chatID).txtKey != "" &&
-		!strings.HasPrefix(text, "/start") && !strings.HasPrefix(text, "/setup") {
+	if textEditCommand {
 		a.msg.Delete(ctx, chatID, m.ID)
 		a.onTextInput(ctx, chatID, m)
 		return
 	}
 
-	if strings.HasPrefix(text, "/") {
+	if isCommand {
 		a.msg.Delete(ctx, chatID, m.ID)
 		// Команда уводит с экрана ввода — ожидание секрета доступа к панели
 		// снимаем здесь же: экран ввода команда затрёт, а состояние осталось бы
@@ -1124,8 +1225,17 @@ func (a *App) handleMessage(ctx context.Context, m *models.Message) {
 		return
 	}
 
-	a.msg.Delete(ctx, chatID, m.ID)
 	ui := a.getUI(chatID)
+	if ui.adminInput == "adminweb_pass" {
+		if err := a.msg.DeleteErr(ctx, chatID, m.ID); err != nil {
+			ui.adminInput = ""
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.send(ctx, chatID, i18n.T(a.lang(chatID), "adminweb.password_delete_failed"))
+			return
+		}
+	} else {
+		a.msg.Delete(ctx, chatID, m.ID)
+	}
 	if adminClosedInput(ui) {
 		ctx = withAdminClosed(ctx)
 	}
@@ -1263,6 +1373,21 @@ func enabledMethods(cfg *model.BotConfig) string {
 	if cfg.YooKassa.Enabled {
 		m = append(m, "ЮKassa")
 	}
+	if cfg.CryptoBot.Enabled {
+		m = append(m, "Crypto Bot")
+	}
+	if cfg.Platega.Enabled {
+		m = append(m, "Platega")
+	}
+	if cfg.Heleket.Enabled {
+		m = append(m, "Heleket")
+	}
+	if cfg.YooMoney.Enabled {
+		m = append(m, "ЮMoney")
+	}
+	if cfg.Tribute.Enabled {
+		m = append(m, "Tribute")
+	}
 	if len(m) == 0 {
 		return "—"
 	}
@@ -1298,7 +1423,7 @@ func (a *App) clearUpdNotice(chatID int64, msgID int) bool {
 	return true
 }
 
-func (a *App) handleUpdate(ctx context.Context, chatID int64) {
+func (a *App) handleUpdate(ctx context.Context, chatID int64) bool {
 	lang := a.lang(chatID)
 	// Reuse the message the admin acted on so the whole update flow lives in ONE
 	// message: changelog -> starting -> result (edit in place, not delete+resend).
@@ -1312,7 +1437,10 @@ func (a *App) handleUpdate(ctx context.Context, chatID int64) {
 	}
 	if a.ctl == nil || !a.ctl.Available() {
 		a.showUpdateMsg(ctx, chatID, src, i18n.T(lang, "update.not_available"), [][]models.InlineKeyboardButton{homeRow(lang)})
-		return
+		return false
+	}
+	if !a.updateActive.CompareAndSwap(false, true) {
+		return false
 	}
 	startMsgID := a.showUpdateMsg(ctx, chatID, src, i18n.T(lang, "update.starting"), [][]models.InlineKeyboardButton{backHomeRow(lang)})
 	marker := filepath.Join(a.cfg.DataDir, "update.pending")
@@ -1321,11 +1449,43 @@ func (a *App) handleUpdate(ctx context.Context, chatID int64) {
 	// же образе. Формат «chat:msg» из прежних версий тоже читается — иначе
 	// ровно то обновление, которое привозит эту правку, потеряло бы финальное
 	// сообщение.
-	_ = os.WriteFile(marker, []byte(strconv.FormatInt(chatID, 10)+":"+strconv.Itoa(startMsgID)+":"+a.cfg.Commit), 0o600)
+	if err := os.WriteFile(marker, []byte(strconv.FormatInt(chatID, 10)+":"+strconv.Itoa(startMsgID)+":"+a.cfg.Commit), 0o600); err != nil {
+		a.updateActive.Store(false)
+		a.showUpdateMsg(ctx, chatID, startMsgID, i18n.T(lang, "update.fail", a.errText(err)), [][]models.InlineKeyboardButton{homeRow(lang)})
+		return false
+	}
 	// pull теперь синхронный (чтобы причина сбоя дошла до админа), поэтому весь
 	// процесс — в горутине: скачивание образа не должно блокировать обработку
 	// апдейтов единственным воркером.
 	go a.runSelfUpdate(chatID, startMsgID, marker)
+	return true
+}
+
+func (a *App) startWebUpdate(ctx context.Context) bool {
+	// Веб принимает запросы раньше, чем Run заводит отправителя Telegram:
+	// до этого обновление не запускается. msg читается под замком — его
+	// пишет Run из своей горутины.
+	a.mu.Lock()
+	msg := a.msg
+	a.mu.Unlock()
+	if msg == nil || a.ctl == nil || !a.ctl.Available() || !a.updateActive.CompareAndSwap(false, true) {
+		return false
+	}
+	started := false
+	defer func() {
+		if !started {
+			a.updateActive.Store(false)
+		}
+	}()
+	chatID := a.cfg.AdminID
+	msgID := msg.Send(ctx, chatID, i18n.T(a.lang(chatID), "update.starting"))
+	marker := filepath.Join(a.cfg.DataDir, "update.pending")
+	if err := os.WriteFile(marker, []byte(strconv.FormatInt(chatID, 10)+":"+strconv.Itoa(msgID)+":"+a.cfg.Commit), 0o600); err != nil {
+		return false
+	}
+	started = true
+	go a.runSelfUpdate(chatID, msgID, marker)
+	return true
 }
 
 // showUpdateMsg выводит шаг обновления текущим экраном: правит msgID, а если
@@ -1358,6 +1518,12 @@ func (a *App) showUpdateMsg(ctx context.Context, chatID int64, msgID int, text s
 }
 
 func (a *App) runSelfUpdate(chatID int64, startMsgID int, marker string) {
+	started := false
+	defer func() {
+		if !started {
+			a.updateActive.Store(false)
+		}
+	}()
 	defer func() {
 		if r := recover(); r != nil {
 			a.log.Error("паника в самообновлении", "panic", r, "stack", string(debug.Stack()))
@@ -1378,25 +1544,27 @@ func (a *App) runSelfUpdate(chatID int64, startMsgID int, marker string) {
 	// «:v1» — и сам compose объясняет, что это защита от прыжка на 2.0.0.
 	// Прежний код молча превращал его в «:latest», отменяя это обещание с
 	// первого же нажатия «Обновить».
-	var prev hostctl.ImageChange
+	var change hostctl.ImageChange
 	if cur, err := a.ctl.BotImageTag(); err != nil || !tagInChannel(cur, a.updChannel()) {
-		p, serr := a.ctl.SetImageChannel(channelTag(a.updChannel()))
+		ch, serr := a.ctl.SetImageChannel(channelTag(a.updChannel()))
 		if serr != nil {
 			fail(serr)
 			return
 		}
-		prev = p
+		change = ch
 	}
 	if err := a.ctl.SelfUpdate(ctx); err != nil {
 		// Образ не скачался, а тег уже переписан: следующий любой «up -d»
-		// поднял бы контейнер на несуществующем образе. Возвращаем файл.
-		if rerr := a.ctl.RestoreImage(prev); rerr != nil {
+		// поднял бы контейнер на несуществующем образе. Возвращаем только
+		// строку образа — остальные правки файла за время скачивания остаются.
+		if rerr := a.ctl.RestoreImage(change); rerr != nil {
 			a.log.Error("откат compose после неудачного обновления", "err", rerr)
 		}
 		fail(err)
 		return
 	}
-	time.AfterFunc(90*time.Second, func() { a.reportNoRestart(chatID, startMsgID, marker) })
+	started = true
+	time.AfterFunc(90*time.Second, func() { defer a.updateActive.Store(false); a.reportNoRestart(chatID, startMsgID, marker) })
 }
 
 // reportNoRestart сообщает, что контейнер так и не перезапустился. Если бот
@@ -2615,6 +2783,14 @@ func (m botMessenger) CreateInvoiceLink(ctx context.Context, title, description,
 }
 
 func (m botMessenger) SendPhotoCacheable(ctx context.Context, chatID int64, cachedFileID string, embedBytes []byte, caption string, rows [][]models.InlineKeyboardButton) (int, string) {
+	id, fileID, _ := m.sendPhotoCacheable(ctx, chatID, cachedFileID, embedBytes, caption, rows)
+	return id, fileID
+}
+
+// sendPhotoCacheable also reports whether the requested image was delivered.
+// A built-in fallback can be visible even when a transient error leaves the
+// original cached file ID untouched.
+func (m botMessenger) sendPhotoCacheable(ctx context.Context, chatID int64, cachedFileID string, embedBytes []byte, caption string, rows [][]models.InlineKeyboardButton) (int, string, bool) {
 	rows = fitKeyboard(rows)
 
 	build := func(source string) (*models.Message, string, error) {
@@ -2647,7 +2823,7 @@ func (m botMessenger) SendPhotoCacheable(ctx context.Context, chatID int64, cach
 		tries = append(tries, "embed")
 	}
 	if len(tries) == 0 {
-		return 0, ""
+		return 0, "", false
 	}
 	var (
 		msg    *models.Message
@@ -2666,7 +2842,7 @@ func (m botMessenger) SendPhotoCacheable(ctx context.Context, chatID int64, cach
 	}
 	if err != nil {
 		m.log.Error("send photo cacheable", "err", err)
-		return 0, ""
+		return 0, "", false
 	}
 	if idErr != nil {
 		m.log.Warn("сохранённая картинка не ушла, отправлена встроенная", "err", idErr)
@@ -2680,7 +2856,7 @@ func (m botMessenger) SendPhotoCacheable(ctx context.Context, chatID int64, cach
 	if source != "id" && len(msg.Photo) > 0 && (idErr == nil || errors.Is(idErr, bot.ErrorBadRequest)) {
 		newFileID = msg.Photo[len(msg.Photo)-1].FileID
 	}
-	return msg.ID, newFileID
+	return msg.ID, newFileID, cachedFileID == "" || source == "id"
 }
 
 func (m botMessenger) AnswerPreCheckout(ctx context.Context, id string, ok bool, errMsg string) {
@@ -2692,9 +2868,12 @@ func (m botMessenger) AnswerPreCheckout(ctx context.Context, id string, ok bool,
 }
 
 func (m botMessenger) RefundStars(ctx context.Context, userID int64, chargeID string) error {
-	_, err := m.b.RefundStarPayment(ctx, &bot.RefundStarPaymentParams{
+	accepted, err := m.b.RefundStarPayment(ctx, &bot.RefundStarPaymentParams{
 		UserID: userID, TelegramPaymentChargeID: chargeID,
 	})
+	if err == nil && !accepted {
+		return errors.New("telegram did not confirm stars refund")
+	}
 	return err
 }
 

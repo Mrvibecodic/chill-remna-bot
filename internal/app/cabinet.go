@@ -124,6 +124,13 @@ func (a *App) CabinetApproval(ctx context.Context, tgID int64, isEmail bool) err
 	cabNotified[tgID] = true
 	cabNotifyMu.Unlock()
 	if first {
+		// Заявка не записалась — отметку снимаем: следующий вход должен
+		// поставить её в очередь, а не молча пропасть.
+		if err := a.recordAccessRequest(ctx, model.AdminAccessRequestCabinet, tgID); err != nil {
+			cabNotifyMu.Lock()
+			delete(cabNotified, tgID)
+			cabNotifyMu.Unlock()
+		}
 		a.notifyAdminWebRequest(ctx, tgID, isEmail)
 	}
 	return err
@@ -270,6 +277,8 @@ func (a *App) CabinetEmailLogin(ctx context.Context, email, password string) (in
 // cabinet, marks the request submitted and forwards the image to the admin for
 // the usual manual approval.
 func (a *App) CabinetP2PScreenshot(ctx context.Context, tgID, reqID int64, filename string, data []byte) error {
+	a.p2pAdminMu.Lock()
+	defer a.p2pAdminMu.Unlock()
 	if a.store == nil {
 		return errors.New("хранилище недоступно")
 	}
@@ -294,9 +303,22 @@ func (a *App) CabinetP2PScreenshot(ctx context.Context, tgID, reqID int64, filen
 	if kind == receiptOther {
 		return errors.New("нужен скриншот (JPG, PNG) или PDF-чек")
 	}
+	// Saving the encrypted copy is best-effort: forwarding to the administrator
+	// remains available even when the local receipt store is unavailable.
+	savedReceipt := false
+	if err := a.saveP2PReceipt(req.ID, data); err != nil {
+		if a.log != nil {
+			a.log.Warn("чек не сохранён для админ-кабинета", "request_id", req.ID, "err", err)
+		}
+	} else {
+		savedReceipt = true
+	}
 	req.Screenshot = "web"
 	req.Status = model.P2PSubmitted
 	if err := a.store.UpdateP2PRequest(ctx, req); err != nil {
+		if savedReceipt {
+			a.removeP2PReceipt(req.ID)
+		}
 		return err
 	}
 	a.payLog(ctx, model.PayMethodP2P, p2pExt(req.ID), tgID, "screenshot_submitted", "из мини-аппа или кабинета, ожидает проверки")

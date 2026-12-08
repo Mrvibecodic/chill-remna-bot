@@ -23,6 +23,34 @@ func payAccessApp(t *testing.T) (*App, *fakeMsg, *fakeStore) {
 	return a, fm, fs
 }
 
+func TestAdminWebPayAccessSharedAndIdempotent(t *testing.T) {
+	a, _, store := payAccessApp(t)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if err := a.AdminWebSetPayAccess(ctx, "web", model.PayMethodYooKassa, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.payShown(model.PayMethodYooKassa, true) || !a.payShown(model.PayMethodYooKassa, false) {
+		t.Fatal("wrong place changed")
+	}
+	if store.cfg == nil || !slices.Contains(store.cfg.PayAccess.WebOff, model.PayMethodYooKassa) {
+		t.Fatal("setting not saved")
+	}
+	if err := a.AdminWebSetPayAccess(ctx, "web", model.PayMethodStars, true); err == nil {
+		t.Fatal("Stars accepted on web")
+	}
+	if err := a.AdminWebSetPayAccess(ctx, "invalid", model.PayMethodYooKassa, true); err == nil {
+		t.Fatal("invalid place accepted")
+	}
+	if err := a.AdminWebSetPayAccess(ctx, "web", model.PayMethodYooKassa, true); err != nil {
+		t.Fatal(err)
+	}
+	if !a.payShown(model.PayMethodYooKassa, true) {
+		t.Fatal("method remains hidden")
+	}
+}
+
 func sentCB(fm *fakeMsg, data string) bool {
 	return hasCB(fm.allCallbackData(), data)
 }

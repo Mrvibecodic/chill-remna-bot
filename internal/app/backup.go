@@ -195,19 +195,27 @@ func (a *App) loadBackupState(ctx context.Context, cfg *model.BotConfig) {
 // editBackupState правит настройки бэкапа и сохраняет их. Во время
 // восстановления — отказ: в памяти старое состояние.
 func (a *App) editBackupState(ctx context.Context, f func(*model.BackupConfig)) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.restoring.Load() {
 		return errRestoring
 	}
-	a.mu.Lock()
-	f(&a.bkState)
-	a.bkState.Normalize()
 	st := a.bkState
-	store := a.store
-	a.mu.Unlock()
-	if store == nil {
+	if st.Guard != nil {
+		g := *st.Guard
+		g.Changed = append([]int64(nil), g.Changed...)
+		st.Guard = &g
+	}
+	f(&st)
+	st.Normalize()
+	if a.store == nil {
 		return errors.New("база не подключена")
 	}
-	return store.SaveBackupState(ctx, &st)
+	if err := a.store.SaveBackupState(ctx, &st); err != nil {
+		return err
+	}
+	a.bkState = st
+	return nil
 }
 
 func fmtBackupTime(s string) string {
@@ -325,6 +333,7 @@ func (a *App) onBackup(ctx context.Context, chatID int64, val string) {
 	case "h":
 		h, err := strconv.Atoi(arg)
 		if err != nil {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.showBackup(ctx, chatID)
 			return
 		}
@@ -375,6 +384,7 @@ func (a *App) askBackupInput(ctx context.Context, chatID int64, kind, text, back
 
 // afterBackupEdit показывает экран после правки настроек бэкапа.
 func (a *App) afterBackupEdit(ctx context.Context, chatID int64, dest bool, err error) {
+	setTelegramAuditError(ctx, err)
 	note := ""
 	if err != nil {
 		note = i18n.T(a.lang(chatID), "bk.save_fail", a.errText(err))
@@ -402,6 +412,7 @@ func ptr[T any](v T) *T { return &v }
 func (a *App) setBackupDest(ctx context.Context, chatID int64, ch destChange) {
 	a.getUI(chatID).adminInput = ""
 	a.sendSysKB(ctx, chatID, i18n.T(a.lang(chatID), "bk.checking_dest"), nil)
+	setTelegramAuditStatus(ctx, telegramAuditAccepted)
 	bg := a.bgContext()
 	a.spawn(func() { a.applyBackupDest(bg, chatID, ch) })
 }
@@ -410,9 +421,30 @@ func (a *App) setBackupDest(ctx context.Context, chatID int64, ch destChange) {
 // его: чат, куда писать нельзя, иначе всплыл бы только на первом бэкапе по
 // расписанию. Проверки идут по одной.
 func (a *App) applyBackupDest(ctx context.Context, chatID int64, ch destChange) {
+	lang := a.lang(chatID)
+	stage, token, err := a.updateBackupDest(ctx, ch, lang)
+	if err != nil {
+		a.recordBackgroundAdminAudit(ctx, chatID, "telegram", "bk:destination_result", telegramAuditFailed)
+		note := i18n.T(lang, "bk.save_fail", a.errText(err, token))
+		if stage == "bot" {
+			note = i18n.T(lang, "bk.bot_fail", a.errText(err, token))
+		}
+		if stage == "dest" {
+			note = i18n.T(lang, "bk.dest_fail", a.errText(err, token))
+		}
+		if name, ok := strings.CutPrefix(stage, "bot_start:"); ok {
+			note = i18n.T(lang, "bk.bot_start", html.EscapeString(name))
+		}
+		a.showBackupDest(ctx, chatID, note)
+		return
+	}
+	a.recordBackgroundAdminAudit(ctx, chatID, "telegram", "bk:destination_result", telegramAuditOK)
+	a.showBackupDest(ctx, chatID, "")
+}
+
+func (a *App) updateBackupDest(ctx context.Context, ch destChange, lang string) (string, string, error) {
 	a.bkDestMu.Lock()
 	defer a.bkDestMu.Unlock()
-	lang := a.lang(chatID)
 	bc := a.backupCfg()
 	toChat, token, name := bc.ChatID, bc.BotToken, bc.BotName
 	if ch.chat != nil {
@@ -429,8 +461,7 @@ func (a *App) applyBackupDest(ctx context.Context, chatID int64, ch destChange) 
 			cancel()
 		}
 		if err != nil {
-			a.showBackupDest(ctx, chatID, i18n.T(lang, "bk.bot_fail", a.errText(err, token)))
-			return
+			return "bot", token, err
 		}
 	}
 	if token == "" {
@@ -445,13 +476,10 @@ func (a *App) applyBackupDest(ctx context.Context, chatID int64, ch destChange) 
 		err := a.sendBackupText(tctx, token, to, i18n.T(lang, "bk.dest_test"))
 		cancel()
 		if err != nil {
-			note := i18n.T(lang, "bk.dest_fail", a.errText(err, token))
 			if token != "" && toChat == 0 {
-				// Бот не может написать первым тому, кто его не запускал.
-				note = i18n.T(lang, "bk.bot_start", html.EscapeString(name))
+				return "bot_start:" + name, token, err
 			}
-			a.showBackupDest(ctx, chatID, note)
-			return
+			return "dest", token, err
 		}
 	}
 	err := a.editBackupState(ctx, func(bc *model.BackupConfig) {
@@ -463,7 +491,7 @@ func (a *App) applyBackupDest(ctx context.Context, chatID int64, ch destChange) 
 			bc.BotName = name
 		}
 	})
-	a.afterBackupEdit(ctx, chatID, true, err)
+	return "save", token, err
 }
 
 // sendBackupText — текст получателю бэкапов: этим ботом или отдельным.
@@ -672,22 +700,27 @@ func (a *App) backupNow(ctx context.Context, chatID int64) {
 	lang := a.lang(chatID)
 	bc := a.backupCfg()
 	if bc.Password == "" {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.showBackupNote(ctx, chatID, i18n.T(lang, "bk.need_pass"))
 		return
 	}
 	if !a.bkMu.TryLock() {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.showBackupNote(ctx, chatID, i18n.T(lang, "bk.busy"))
 		return
 	}
+	setTelegramAuditStatus(ctx, telegramAuditAccepted)
 	a.sendSysKB(ctx, chatID, i18n.T(lang, "bk.making"), nil)
 	bg := a.bgContext()
 	a.spawn(func() {
 		defer a.bkMu.Unlock()
 		if err := a.sendBackupFile(bg, a.configuredDest(bc), bc.Password, "bk.caption_title"); err != nil {
+			a.recordBackgroundAdminAudit(bg, chatID, "telegram", "bk:send_result", telegramAuditFailed)
 			a.showBackupNote(bg, chatID, i18n.T(lang, "bk.fail", a.errText(err, bc.BotToken)))
 			return
 		}
 		a.markBackupSent(bg, time.Now())
+		a.recordBackgroundAdminAudit(bg, chatID, "telegram", "bk:send_result", telegramAuditOK)
 		a.showBackupNote(bg, chatID, i18n.T(lang, "bk.sent"))
 	})
 }
@@ -946,6 +979,7 @@ func (a *App) backupErrText(lang string, err error) string {
 }
 
 func (a *App) applyRestore(ctx context.Context, chatID int64) {
+	setTelegramAuditStatus(ctx, telegramAuditFailed)
 	lang := a.lang(chatID)
 	p := a.bkPendTake(chatID)
 	if p == nil || p.info == nil {
@@ -970,12 +1004,14 @@ func (a *App) applyRestore(ctx context.Context, chatID int64) {
 		return
 	}
 	a.restorePhase.Store(phaseWait)
+	a.adminRestoreEpoch.Add(1)
 	a.restoring.Store(true)
+	setTelegramAuditStatus(ctx, telegramAuditAccepted)
 	a.sendSysKB(ctx, chatID, i18n.T(lang, "bk.restore_wait"), nil)
 	bg := a.bgContext()
 	a.spawn(func() {
 		defer a.bkMu.Unlock()
-		a.runRestore(bg, chatID, p)
+		a.runRestore(bg, chatID, p, "telegram")
 	})
 }
 
@@ -1017,11 +1053,13 @@ func (a *App) endRestore() {
 }
 
 // runRestore — само восстановление. Флаг restoring уже поднят.
-func (a *App) runRestore(ctx context.Context, chatID int64, p *bkPending) {
+func (a *App) runRestore(ctx context.Context, chatID int64, p *bkPending, source string) {
+	defer a.adminRestoreEpoch.Add(1)
 	lang := a.lang(chatID)
 	back := [][]models.InlineKeyboardButton{{btn(i18n.T(lang, "btn.back"), "menu:backup")}}
 	if !a.waitQuiet(ctx) {
 		a.endRestore()
+		a.recordBackgroundAdminAudit(ctx, chatID, source, "bk:restore_result", telegramAuditFailed)
 		a.sendSysKB(ctx, chatID, i18n.T(lang, "bk.not_quiet"), back)
 		return
 	}
@@ -1038,6 +1076,7 @@ func (a *App) runRestore(ctx context.Context, chatID int64, p *bkPending) {
 	// паролем, что у восстанавливаемого файла. Не ушёл — не заменяем.
 	if err := a.sendBackupFile(ctx, backupDest{chat: chatID}, p.password, "bk.caption_before"); err != nil {
 		a.endRestore()
+		a.recordBackgroundAdminAudit(ctx, chatID, source, "bk:restore_result", telegramAuditFailed)
 		a.sendSysKB(ctx, chatID, i18n.T(lang, "bk.before_fail", a.errText(err)), back)
 		return
 	}
@@ -1050,6 +1089,7 @@ func (a *App) runRestore(ctx context.Context, chatID int64, p *bkPending) {
 	a.cfgSaveMu.Unlock()
 	if err != nil {
 		a.endRestore()
+		a.recordBackgroundAdminAudit(ctx, chatID, source, "bk:restore_result", telegramAuditFailed)
 		text := i18n.T(lang, "bk.restore_fail", a.errText(err))
 		if errors.Is(err, storage.ErrBackupNewer) || errors.Is(err, storage.ErrBackupFormat) {
 			text = a.backupErrText(lang, err) + "\n" + i18n.T(lang, "bk.unchanged")
@@ -1057,6 +1097,7 @@ func (a *App) runRestore(ctx context.Context, chatID int64, p *bkPending) {
 		a.sendSysKB(ctx, chatID, text, back)
 		return
 	}
+	a.recordBackgroundAdminAudit(ctx, chatID, source, "bk:restore_result", telegramAuditOK)
 	a.log.Info("база восстановлена из бэкапа, перезапуск", "backup_at", p.info.CreatedAt)
 	a.sendSysKB(ctx, chatID, i18n.T(lang, "bk.restored", html.EscapeString(fmtBackupTime(p.info.CreatedAt))), nil)
 	a.requestRestart()
@@ -1073,20 +1114,40 @@ func apOnData(g *model.RestoreGuard) string {
 // restoreAutoPayOn снимает придержку автопродления после восстановления.
 func (a *App) restoreAutoPayOn(ctx context.Context, chatID int64, arg string) {
 	lang := a.lang(chatID)
-	g := a.restoreGuard()
-	if g == nil || !g.AutoPayHeld {
-		a.showBackup(ctx, chatID)
-		return
-	}
-	if "bk:apon:"+arg != apOnData(g) {
+	synced, err := a.restoreAutoPayEnable(ctx, "bk:apon:"+arg)
+	setTelegramAuditError(ctx, err)
+	if err != nil {
 		a.showBackupNote(ctx, chatID, i18n.T(lang, "bk.ap_stale"))
 		return
 	}
-	a.updateGuard(ctx, func(g *model.RestoreGuard) { g.AutoPayHeld = false })
 	note := i18n.T(lang, "bk.ap_on")
-	if !g.Synced {
+	if !synced {
 		// Пока сроки не сверены с панелью, автопродление всё равно ждёт.
 		note = i18n.T(lang, "bk.ap_on_later")
 	}
 	a.showBackupNote(ctx, chatID, note)
+}
+
+// restoreAutoPayEnable verifies the specific restore while holding the backup
+// state lock, so a stale confirmation cannot enable a newer restore.
+func (a *App) restoreAutoPayEnable(ctx context.Context, expected string) (bool, error) {
+	matched, synced := false, false
+	err := a.editBackupState(ctx, func(bc *model.BackupConfig) {
+		g := bc.Guard
+		if g == nil || !g.AutoPayHeld || expected == "" || apOnData(g) != expected {
+			return
+		}
+		if _, valid := g.RestoreAt(); !valid {
+			return
+		}
+		matched, synced = true, g.Synced
+		g.AutoPayHeld = false
+	})
+	if err != nil {
+		return false, err
+	}
+	if !matched {
+		return false, errors.New("restore changed or not held")
+	}
+	return synced, nil
 }

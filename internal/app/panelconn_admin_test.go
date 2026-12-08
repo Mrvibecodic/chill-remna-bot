@@ -144,6 +144,7 @@ func TestPanelConnURLSwitchesMode(t *testing.T) {
 
 	a.handleCallback(ctx, cb(100, "pauth:url"))
 	a.handleMessage(ctx, msgText(100, srv.URL+"/api/"))
+	a.handleMessage(ctx, msgText(100, "T"))
 	if fs.cfg == nil || fs.cfg.Panel.BaseURL != srv.URL || fs.cfg.Panel.Mode != model.ModeRemote {
 		t.Fatalf("адрес не сохранён как удалённый: %+v", fs.cfg)
 	}
@@ -262,15 +263,15 @@ func TestSubdomainValidation(t *testing.T) {
 	}
 }
 
-// При смене сервера ключ и кука прежнего прокси не уходят на новый адрес — ни
+// При смене сервера токен, ключ и кука прежнего сервера не уходят на новый адрес — ни
 // при проверке, ни после сохранения.
 func TestPanelConnURLDropsProxySecrets(t *testing.T) {
 	var mu sync.Mutex
 	var leaked []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		if v := r.Header.Get("X-Api-Key") + r.Header.Get("Cookie"); v != "" {
-			leaked = append(leaked, v)
+		if v := r.Header.Get("X-Api-Key") + r.Header.Get("Cookie"); v != "" || r.Header.Get("Authorization") != "Bearer N" {
+			leaked = append(leaked, v+r.Header.Get("Authorization"))
 		}
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -292,7 +293,11 @@ func TestPanelConnURLDropsProxySecrets(t *testing.T) {
 
 	a.handleCallback(ctx, cb(100, "pauth:url"))
 	a.handleMessage(ctx, msgText(100, srv.URL))
-	if fs.cfg == nil || fs.cfg.Panel.BaseURL != srv.URL {
+	if fs.cfg != nil {
+		t.Fatalf("адрес сохранён без нового токена: %+v", fs.cfg)
+	}
+	a.handleMessage(ctx, msgText(100, "N"))
+	if fs.cfg == nil || fs.cfg.Panel.BaseURL != srv.URL || fs.cfg.Panel.APIToken != "N" {
 		t.Fatalf("адрес не сохранён: %+v", fs.cfg)
 	}
 	if fs.cfg.Panel.APIKey != "" || fs.cfg.Panel.Cookie != "" {
@@ -331,6 +336,7 @@ func TestPanelConnLongHTMLError(t *testing.T) {
 
 	a.handleCallback(ctx, cb(100, "pauth:url"))
 	a.handleMessage(ctx, msgText(100, srv.URL))
+	a.handleMessage(ctx, msgText(100, "N"))
 	last := fm.lastLive()
 	if !strings.Contains(last, "Сохранить без проверки") {
 		t.Fatalf("подсказка потерялась:\n%s", last)
@@ -362,7 +368,7 @@ func TestCutHTML(t *testing.T) {
 func TestPanelConnNotConfiguredLocalized(t *testing.T) {
 	a, fm, _ := newTestApp(t)
 	a.wiz[100] = &wizard{cfg: model.BotConfig{Language: model.LangEN}}
-	a.getUI(100).panelPending = &panelPending{field: "panel_token", value: "x"}
+	a.getUI(100).panelPending = &panelPending{next: model.PanelConfig{APIToken: "x"}}
 	a.forcePanelConn(context.Background(), 100)
 	last := fm.lastLive()
 	if !strings.Contains(last, "not set up yet") || strings.Contains(last, "не настроен") {

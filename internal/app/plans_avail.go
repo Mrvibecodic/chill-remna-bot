@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,6 +16,7 @@ import (
 // errPlanNotList — тариф больше не в режиме «по списку»: выдавать допуск
 // некуда, экран устарел.
 var errPlanNotList = errors.New("тариф не в режиме «по списку»")
+var errPlanAccessConfirmation = errors.New("plan access change requires confirmation")
 
 // Экран «Доступность» карточки тарифа: режим + список допущенных.
 //
@@ -120,22 +122,38 @@ func (a *App) askPlanLinkRegen(ctx context.Context, chatID int64, code string) {
 // продления и список допущенных не меняются.
 func (a *App) regenPlanLink(ctx context.Context, chatID int64, code string) {
 	lang := a.lang(chatID)
+	err := a.regenPlanLinkCore(ctx, code)
+	setTelegramAuditError(ctx, err)
+	if errors.Is(err, errPlanLinkKey) {
+		a.sendHome(ctx, chatID, i18n.T(lang, "plans.code_failed"))
+		return
+	}
+	if err != nil {
+		a.planEditFailed(ctx, chatID, code, err)
+		return
+	}
+	a.showPlanAvail(ctx, chatID, code)
+}
+
+// errPlanLinkKey — не удалось получить случайный ключ ссылки.
+var errPlanLinkKey = errors.New("ключ ссылки тарифа не сгенерирован")
+
+// regenPlanLinkCore — общий перевыпуск ссылки бота и веба.
+func (a *App) regenPlanLinkCore(ctx context.Context, code string) error {
 	key, err := newPlanCode()
 	if err != nil {
 		a.log.Warn("ключ ссылки тарифа не сгенерирован", "err", err)
-		a.sendHome(ctx, chatID, i18n.T(lang, "plans.code_failed"))
-		return
+		return errPlanLinkKey
 	}
 	if _, err := a.editPlan(ctx, code, func(p *model.Plan) error {
 		p.LinkKey = key
 		return nil
 	}); err != nil {
-		a.planEditFailed(ctx, chatID, code, err)
-		return
+		return err
 	}
 	a.forgetLinkPlan(code)
 	a.log.Info("ссылка на тариф перевыпущена", "plan", code)
-	a.showPlanAvail(ctx, chatID, code)
+	return nil
 }
 
 // planAccessList — список допущенных тарифа из хранилища.
@@ -154,70 +172,77 @@ func (a *App) planAccessList(ctx context.Context, code string) ([]model.PlanAcce
 // Непустой список чистится только через подтверждение (avmc).
 func (a *App) onPlanAvailMode(ctx context.Context, chatID int64, arg string, confirmed bool) {
 	lang := a.lang(chatID)
-	modeArg, code, _ := strings.Cut(arg, ":")
-	mode := model.NormalizeAvailability(modeArg)
+	mode, code, _ := strings.Cut(arg, ":")
+	count, err := a.changePlanAvailability(ctx, code, mode, confirmed)
+	switch {
+	case errors.Is(err, errPlanAccessConfirmation):
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+		a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.avail_clear_confirm", count, availModeName(lang, mode)),
+			[][]models.InlineKeyboardButton{
+				{btn(i18n.T(lang, "plans.btn_avail_clear_yes"), "pln:avmc:"+mode+":"+code)},
+				navBack(lang, "pln:av:"+code),
+			})
+	case errors.Is(err, model.ErrPlanChangePartial):
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
+		a.noticeThen(ctx, chatID, i18n.T(lang, "plans.avail_partial"), func() { a.showPlanAvail(ctx, chatID, code) })
+	case err != nil:
+		setTelegramAuditError(ctx, err)
+		a.planEditFailed(ctx, chatID, code, err)
+	default:
+		setTelegramAuditStatus(ctx, telegramAuditOK)
+		a.showPlanAvail(ctx, chatID, code)
+	}
+}
+
+// Hold the same lock as list edits from the confirmation check to the last
+// write so a newly added entry cannot be cleared without confirmation.
+func (a *App) changePlanAvailability(ctx context.Context, code, mode string, confirmed bool) (int, error) {
+	if !slices.Contains(availModes, mode) {
+		return 0, errors.New("invalid mode")
+	}
+	a.plansMu.Lock()
+	defer a.plansMu.Unlock()
 	p, err := a.planByCode(ctx, code)
 	if err != nil || p == nil {
-		a.planEditFailed(ctx, chatID, code, planGoneOr(err))
-		return
+		return 0, planGoneOr(err)
 	}
 	cur := model.NormalizeAvailability(p.Availability)
 	if mode == cur {
-		a.showPlanAvail(ctx, chatID, code)
-		return
+		return 0, nil
 	}
-	if cur == model.PlanAvailList && mode != model.PlanAvailList && !confirmed {
-		list, lerr := a.planAccessList(ctx, code)
-		if lerr != nil {
-			a.planEditFailed(ctx, chatID, code, lerr)
-			return
+	st := a.storeRef()
+	if st == nil {
+		return 0, errStorageUnavailable
+	}
+	leavingList := cur == model.PlanAvailList
+	if leavingList && !confirmed {
+		list, err := st.ListPlanAccess(ctx, code)
+		if err != nil {
+			return 0, err
 		}
 		if len(list) > 0 {
-			a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.avail_clear_confirm", len(list), availModeName(lang, mode)),
-				[][]models.InlineKeyboardButton{
-					{btn(i18n.T(lang, "plans.btn_avail_clear_yes"), "pln:avmc:"+mode+":"+code)},
-					navBack(lang, "pln:av:"+code),
-				})
-			return
+			return len(list), errPlanAccessConfirmation
 		}
 	}
-	// Смена режима и очистка списка — одна критическая секция под plansMu, и
-	// выдача допуска (карточка пользователя, многострочный ввод) идёт под тем
-	// же замком с проверкой режима: иначе допуск, выданный между сменой и
-	// очисткой, либо молча стирался бы, либо переживал уход из режима «по
-	// списку» и молча оживал при возврате.
-	err = func() error {
-		a.plansMu.Lock()
-		defer a.plansMu.Unlock()
-		p, err := a.planByCode(ctx, code)
-		if err != nil {
-			return err
+	// Список чистится ДО смены режима: не очистили — режим прежний, и повтор
+	// снова дойдёт до очистки. В обратном порядке повтор видел бы уже новый
+	// режим и молча оставлял бы список, который оживёт при возврате режима.
+	if leavingList {
+		if err := st.ClearPlanAccess(ctx, code); err != nil {
+			a.log.Warn("список допущенных не очищен, режим не изменён", "err", err, "plan", code)
+			return 0, err
 		}
-		if p == nil {
-			return errPlanGone
-		}
-		leavingList := model.NormalizeAvailability(p.Availability) == model.PlanAvailList && mode != model.PlanAvailList
-		p.Availability = mode
-		if err := a.savePlan(ctx, p); err != nil {
-			return err
-		}
+	}
+	p.Availability = mode
+	if err := a.savePlan(ctx, p); err != nil {
 		if leavingList {
-			st := a.storeRef()
-			if st != nil {
-				if cerr := st.ClearPlanAccess(ctx, code); cerr != nil {
-					// Режим уже сменён; осиротевший список — не повод врать про
-					// сбой смены режима: его добьёт чистка при старте.
-					a.log.Warn("список допущенных не очищен", "err", cerr, "plan", code)
-				}
-			}
+			// Список уже пуст, а режим прежний: повтор без подтверждения
+			// доведёт смену режима.
+			return 0, errors.Join(model.ErrPlanChangePartial, err)
 		}
-		return nil
-	}()
-	if err != nil {
-		a.planEditFailed(ctx, chatID, code, err)
-		return
+		return 0, err
 	}
-	a.showPlanAvail(ctx, chatID, code)
+	return 0, nil
 }
 
 // grantPlanAccessChecked выдаёт допуск под plansMu, убедившись, что тариф
@@ -320,24 +345,29 @@ func (a *App) planAccessLabel(ctx context.Context, e *model.PlanAccess) string {
 func (a *App) onPlanAccessRemove(ctx context.Context, chatID int64, arg string) {
 	hash, rest, _ := strings.Cut(arg, ":")
 	pageStr, code, _ := strings.Cut(rest, ":")
+	if hash == "" || !model.ValidPlanCode(code) {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+		a.planEditFailed(ctx, chatID, code, errPlanGone)
+		return
+	}
 	list, err := a.planAccessList(ctx, code)
 	if err != nil {
+		setTelegramAuditError(ctx, err)
 		a.planEditFailed(ctx, chatID, code, err)
 		return
 	}
-	st := a.storeRef()
 	for i := range list {
 		if planEditHash(planAccessKeyOf(&list[i])) != hash {
 			continue
 		}
-		if st != nil {
-			if rerr := st.RevokePlanAccess(ctx, code, list[i].TelegramID, list[i].Email); rerr != nil {
-				a.planEditFailed(ctx, chatID, code, rerr)
-				return
-			}
+		if err := a.revokePlanAccessChecked(ctx, code, list[i].TelegramID, list[i].Email); err != nil {
+			setTelegramAuditError(ctx, err)
+			a.planEditFailed(ctx, chatID, code, err)
+			return
 		}
 		break
 	}
+	setTelegramAuditStatus(ctx, telegramAuditOK)
 	// Запись могла исчезнуть раньше (второй админ, другая страница) — список
 	// перерисовывается в любом случае; номер страницы клампится по факту.
 	a.showPlanAccessList(ctx, chatID, pageStr+":"+code)
@@ -454,38 +484,31 @@ func (a *App) showUserPlanAccess(ctx context.Context, chatID, uid int64) {
 func (a *App) toggleUserPlanAccess(ctx context.Context, chatID, uid int64, code string) {
 	lang := a.lang(chatID)
 	if uid == 0 || !model.ValidPlanCode(code) {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.showUserPlanAccess(ctx, chatID, uid)
 		return
 	}
 	st := a.storeRef()
 	if st == nil {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
 		return
 	}
 	email := a.userEmail(ctx, uid)
-	tg := uid
 	if uid < 0 {
 		if email == "" {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			// Синтетический аккаунт без почты — некуда писать допуск.
 			a.sendUsrKB(ctx, chatID, i18n.T(lang, "user.plans_no_email"),
 				[][]models.InlineKeyboardButton{{btn(i18n.T(lang, "btn.back"), "usr:view:"+strconv.FormatInt(uid, 10))}})
 			return
 		}
-		tg = 0
 	}
 	has, err := st.HasPlanAccess(ctx, code, uid, email)
 	if err == nil {
-		if has {
-			err = st.RevokePlanAccess(ctx, code, tg, email)
-			if err == nil && uid < 0 {
-				// Синтетический ID мог попасть в список и числом (многострочный
-				// ввод) — иначе отзыв по почте оставил бы допуск живым.
-				err = st.RevokePlanAccess(ctx, code, uid, "")
-			}
-		} else {
-			err = a.grantPlanAccessChecked(ctx, code, tg, email)
-		}
+		err = a.AdminWebSetUserPlanAccess(ctx, uid, code, !has)
 	}
+	setTelegramAuditError(ctx, err)
 	if errors.Is(err, errPlanGone) || errors.Is(err, errPlanNotList) {
 		// Тариф исчез или ушёл из режима «по списку», пока экран висел, —
 		// перерисовка всё объяснит сама.
@@ -510,6 +533,7 @@ func (a *App) applyPlanAccessInput(ctx context.Context, chatID int64, text strin
 	lang := a.lang(chatID)
 	st := a.storeRef()
 	if st == nil || code == "" {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
 		return
 	}
@@ -540,6 +564,11 @@ func (a *App) applyPlanAccessInput(ctx context.Context, chatID int64, text strin
 		if errors.Is(err, errPlanGone) || errors.Is(err, errPlanNotList) {
 			// Тариф исчез или ушёл из режима «по списку», пока админ печатал, —
 			// продолжать по одной записи бессмысленно.
+			if added > 0 {
+				setTelegramAuditStatus(ctx, telegramAuditPartial)
+			} else {
+				setTelegramAuditStatus(ctx, telegramAuditFailed)
+			}
 			a.planEditFailed(ctx, chatID, code, errPlanGone)
 			return
 		}
@@ -548,6 +577,14 @@ func (a *App) applyPlanAccessInput(ctx context.Context, chatID int64, text strin
 			continue
 		}
 		added++
+	}
+	switch {
+	case added == 0:
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+	case skipped > 0:
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
+	default:
+		setTelegramAuditStatus(ctx, telegramAuditOK)
 	}
 	a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.access_added", added, skipped),
 		[][]models.InlineKeyboardButton{

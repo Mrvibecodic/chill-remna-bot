@@ -208,6 +208,21 @@ func (a *App) showWebhooksAdmin(ctx context.Context, chatID int64) {
 
 func (a *App) showWebhookGuide(ctx context.Context, chatID int64) {
 	lang := a.lang(chatID)
+	c, p, host, paths := a.webhookGuideValues()
+	// Блок отдаёт боту весь домен: мини-апп, кабинет и их API живут не под
+	// /webhook/, и блок «только вебхуки» молча ломает их.
+	caddy := fmt.Sprintf("%s {\n    reverse_proxy %s:%s\n}", html.EscapeString(host), c, p)
+	nginx := fmt.Sprintf("location / {\n    proxy_pass http://%s:%s;\n    proxy_set_header Host $host;\n    proxy_set_header X-Forwarded-Proto $scheme;\n    proxy_set_header X-Forwarded-For $remote_addr;\n    client_max_body_size 51m;\n}", c, p)
+	text := i18n.T(lang, "wh.guide_intro", c, p, p) +
+		"\n\n<b>Caddy</b>\n<pre>" + caddy + "</pre>" +
+		"\n<b>nginx</b>\n<pre>" + nginx + "</pre>\n\n" +
+		i18n.T(lang, "wh.guide_after", html.EscapeString(paths))
+	a.sendKB(ctx, chatID, text, [][]models.InlineKeyboardButton{
+		{btn(i18n.T(lang, "btn.back"), "menu:webhooks"), btn(i18n.T(lang, "btn.home"), "menu:home")},
+	})
+}
+
+func (a *App) webhookGuideValues() (string, string, string, string) {
 	c := a.selfContainerName()
 	p := a.webhookListenPort()
 	host := "bot.example.com"
@@ -218,18 +233,8 @@ func (a *App) showWebhookGuide(ctx context.Context, chatID int64) {
 		}
 	}
 	a.mu.Unlock()
-	// Блок отдаёт боту весь домен: мини-апп, кабинет и их API живут не под
-	// /webhook/, и блок «только вебхуки» молча ломает их.
-	caddy := fmt.Sprintf("%s {\n    reverse_proxy %s:%s\n}", html.EscapeString(host), c, p)
-	nginx := fmt.Sprintf("location / {\n    proxy_pass http://%s:%s;\n    proxy_set_header Host $host;\n    proxy_set_header X-Forwarded-Proto $scheme;\n    proxy_set_header X-Forwarded-For $remote_addr;\n    client_max_body_size 16m;\n}", c, p)
-	paths := "/webhook/ /miniapp/ /api/ " + html.EscapeString(a.CabinetPath()) + " /flags/ /brand/"
-	text := i18n.T(lang, "wh.guide_intro", c, p, p) +
-		"\n\n<b>Caddy</b>\n<pre>" + caddy + "</pre>" +
-		"\n<b>nginx</b>\n<pre>" + nginx + "</pre>\n\n" +
-		i18n.T(lang, "wh.guide_after", paths)
-	a.sendKB(ctx, chatID, text, [][]models.InlineKeyboardButton{
-		{btn(i18n.T(lang, "btn.back"), "menu:webhooks"), btn(i18n.T(lang, "btn.home"), "menu:home")},
-	})
+	paths := "/webhook/ /miniapp/ /api/ " + a.CabinetPath() + " /admin/ /flags/ /brand/"
+	return c, p, host, paths
 }
 
 func (a *App) onWebhooksAdmin(ctx context.Context, chatID int64, val string) {
@@ -250,13 +255,7 @@ func (a *App) onWebhooksAdmin(ctx context.Context, chatID int64, val string) {
 		a.getUI(chatID).adminInput = "wh_secret"
 		a.askInput(ctx, chatID, i18n.T(lang, "admin.wh_ask_secret"), "menu:webhooks")
 	case "public":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.Webhook.TLS = !a.botCfg.Webhook.TLS
-		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showWebhooksAdmin(ctx, chatID)
+		a.saveWebhookSetting(ctx, chatID, func(w *model.WebhookConfig) { w.TLS = !w.TLS })
 	case "domain":
 		a.getUI(chatID).adminInput = "wh_domain"
 		a.askInput(ctx, chatID, i18n.T(lang, "wh.ask_domain"), "menu:webhooks")
@@ -264,11 +263,27 @@ func (a *App) onWebhooksAdmin(ctx context.Context, chatID int64, val string) {
 		a.getUI(chatID).adminInput = "wh_addr"
 		a.askInput(ctx, chatID, i18n.T(lang, "wh.ask_addr"), "menu:webhooks")
 	case "apply":
-		a.applyWebhookServer(ctx, chatID)
+		if !a.webhookApplyActive.CompareAndSwap(false, true) {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.sendHome(ctx, chatID, i18n.T(lang, "wh.applying"))
+			return
+		}
+		defer a.webhookApplyActive.Store(false)
+		setTelegramAuditStatus(ctx, a.applyWebhookServer(ctx, chatID))
 	}
 }
 
-func (a *App) applyWebhookServer(ctx context.Context, chatID int64) {
+func (a *App) saveWebhookSetting(ctx context.Context, chatID int64, edit func(*model.WebhookConfig)) {
+	err := a.editWebhookSettings(ctx, edit)
+	setTelegramAuditError(ctx, err)
+	if err != nil {
+		a.sendHome(ctx, chatID, saveFailNote(a.lang(chatID), err))
+		return
+	}
+	a.showWebhooksAdmin(ctx, chatID)
+}
+
+func (a *App) applyWebhookServer(ctx context.Context, chatID int64) int {
 	lang := a.lang(chatID)
 	a.mu.Lock()
 	tls := a.botCfg != nil && a.botCfg.Webhook.TLS
@@ -279,11 +294,11 @@ func (a *App) applyWebhookServer(ctx context.Context, chatID int64) {
 	a.mu.Unlock()
 	if !tls || domain == "" {
 		a.sendHome(ctx, chatID, i18n.T(lang, "wh.apply_need_domain"))
-		return
+		return telegramAuditFailed
 	}
 	if a.ctl == nil || !a.ctl.Available() {
 		a.sendHome(ctx, chatID, i18n.T(lang, "wh.apply_unavailable"))
-		return
+		return telegramAuditFailed
 	}
 	// Pre-flight: if host ports 80/443 are already taken by another web server,
 	// publishing them would fail to bind and crash-loop the bot. Refuse here and
@@ -297,7 +312,7 @@ func (a *App) applyWebhookServer(ctx context.Context, chatID int64) {
 			ports += strconv.Itoa(p)
 		}
 		a.sendHome(ctx, chatID, i18n.T(lang, "wh.apply_ports_busy", ports))
-		return
+		return telegramAuditFailed
 	}
 	msgID := a.msg.SendKB(ctx, chatID, a.applyPremium(i18n.T(lang, "wh.applying")), nil)
 	marker := filepath.Join(a.cfg.DataDir, "webhook.pending")
@@ -305,8 +320,9 @@ func (a *App) applyWebhookServer(ctx context.Context, chatID int64) {
 	if err := a.ctl.PublishWebhookPorts(ctx); err != nil {
 		_ = os.Remove(marker)
 		a.sendHome(ctx, chatID, i18n.T(lang, "wh.apply_fail", err.Error()))
-		return
+		return telegramAuditFailed
 	}
+	return telegramAuditAccepted
 }
 
 func (a *App) cleanupWebhookApplyMsg(ctx context.Context) {
@@ -332,17 +348,17 @@ func (a *App) cleanupWebhookApplyMsg(ctx context.Context) {
 // and recreates the container so an external reverse proxy can reach the bot.
 // Mirrors applyWebhookServer: refuses if the port is busy, otherwise restarts
 // via hostctl and reports the result after the container comes back.
-func (a *App) applyBotPort(ctx context.Context, chatID int64) {
+func (a *App) applyBotPort(ctx context.Context, chatID int64) int {
 	lang := a.lang(chatID)
 	port := a.webhookListenPortNum()
 	if a.ctl == nil || !a.ctl.Available() {
 		// Can't self-manage docker — fall back to manual instructions.
 		a.sendHome(ctx, chatID, i18n.T(lang, "wh.port_manual", port))
-		return
+		return telegramAuditPartial
 	}
 	if busy, err := a.ctl.PortsBusy(ctx, port); err == nil && len(busy) > 0 {
 		a.sendHome(ctx, chatID, i18n.T(lang, "wh.port_busy", port))
-		return
+		return telegramAuditPartial
 	}
 	msgID := a.msg.SendKB(ctx, chatID, a.applyPremium(i18n.T(lang, "wh.port_applying", port)), nil)
 	marker := filepath.Join(a.cfg.DataDir, "botport.pending")
@@ -350,8 +366,9 @@ func (a *App) applyBotPort(ctx context.Context, chatID int64) {
 	if err := a.ctl.PublishBotPort(ctx, port); err != nil {
 		_ = os.Remove(marker)
 		a.sendHome(ctx, chatID, i18n.T(lang, "wh.apply_fail", err.Error()))
-		return
+		return telegramAuditPartial
 	}
+	return telegramAuditAccepted
 }
 
 // cleanupBotPortMsg runs on startup after a port-change restart: it removes the

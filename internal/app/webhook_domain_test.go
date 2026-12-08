@@ -140,6 +140,10 @@ func TestWebhookGuideWholeDomain(t *testing.T) {
 			a.botCfg.Cabinet.Init = true
 			a.botCfg.Cabinet.Path = tc.cabPath
 			a.botCfg.NormalizeCabinet()
+			guide := a.AdminWebWebhookGuide()
+			if !strings.Contains(guide.Caddy, tc.host) || !strings.Contains(guide.Nginx, "location / {") || !strings.Contains(guide.Paths, "/api/"+tc.path) {
+				t.Fatalf("web guide differs: %+v", guide)
+			}
 			a.handleCallback(context.Background(), cb(100, "wh:guide"))
 			out := msg.joined()
 			for _, want := range []string{
@@ -147,7 +151,7 @@ func TestWebhookGuideWholeDomain(t *testing.T) {
 				"reverse_proxy remnabot:8080",
 				"location / {",
 				"X-Forwarded-Proto $scheme",
-				"/webhook/ /miniapp/ /api/" + tc.path + "/flags/ /brand/",
+				"/webhook/ /miniapp/ /api/" + tc.path + "/admin/ /flags/ /brand/",
 			} {
 				if !strings.Contains(out, want) {
 					t.Errorf("в инструкции нет %q:\n%s", want, out)
@@ -157,5 +161,19 @@ func TestWebhookGuideWholeDomain(t *testing.T) {
 				t.Errorf("в инструкции блок только для вебхуков или битый шаблон:\n%s", out)
 			}
 		})
+	}
+}
+
+func TestAdminWebWebhookEffectiveBase(t *testing.T) {
+	a, _, _ := newTestApp(t)
+	a.botCfg = &model.BotConfig{}
+	a.botCfg.Webhook.PublicBaseURL = "https://proxy.example.test/"
+	if got := a.AdminWebWebhook().EffectiveBaseURL; got != "https://proxy.example.test" {
+		t.Fatalf("base=%q", got)
+	}
+	a.botCfg.Webhook.TLS = true
+	a.botCfg.Webhook.Domain = "direct.example.test"
+	if got := a.AdminWebWebhook().EffectiveBaseURL; got != "https://direct.example.test" {
+		t.Fatalf("TLS base=%q", got)
 	}
 }

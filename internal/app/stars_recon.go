@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -58,8 +59,17 @@ func (a *App) reconcileStars(ctx context.Context) {
 		if len(txs) == 0 {
 			return
 		}
+		// A page can contain the purchase and its refund. Record refunds first
+		// so an unprocessed purchase from that page cannot issue access.
 		for i := range txs {
-			a.reconcileStarTx(ctx, &txs[i])
+			if txs[i].Receiver != nil {
+				a.reconcileStarsRefund(ctx, &txs[i])
+			}
+		}
+		for i := range txs {
+			if txs[i].Receiver == nil {
+				a.reconcileStarTx(ctx, &txs[i])
+			}
 		}
 		if len(txs) < starsReconLimit {
 			return
@@ -67,21 +77,42 @@ func (a *App) reconcileStars(ctx context.Context) {
 	}
 }
 
+func (a *App) reconcileStarsRefund(ctx context.Context, tx *models.StarTransaction) {
+	if tx.ID == "" || tx.Receiver.User == nil || tx.Receiver.User.User.ID <= 0 {
+		return
+	}
+	st := a.storeRef()
+	if st == nil {
+		return
+	}
+	lock := &a.finalizeLk[extLockIndex(tx.ID)]
+	lock.Lock()
+	defer lock.Unlock()
+	// Refunds reuse the charge ID. Check local evidence if Telegram did not
+	// identify the outgoing transaction explicitly as an invoice payment.
+	if tx.Receiver.User.TransactionType != "invoice_payment" {
+		stage, err := st.StarsRefundStage(ctx, tx.ID)
+		if err != nil {
+			a.log.Warn("сверка звёзд: состояние возврата не прочитано", "err", err)
+			return
+		}
+		if stage == "" {
+			offer, offerErr := st.StarsRefundOffer(ctx, tx.ID)
+			paid, paymentErr := st.PaymentByExtID(ctx, tx.ID)
+			if offerErr != nil || paymentErr != nil || (!paid && (offer == nil || offer.TelegramID != tx.Receiver.User.User.ID)) {
+				return
+			}
+		}
+	}
+	detail := fmt.Sprintf("возврат подтверждён сверкой Stars, сумма %d", tx.Amount)
+	if err := storeStarsRefunded(ctx, st, tx.Receiver.User.User.ID, tx.ID, detail); err != nil {
+		a.log.Warn("сверка звёзд: возврат не записан", "err", err, "id", tx.ID)
+	}
+}
+
 // reconcileStarTx разбирает одну строку истории.
 func (a *App) reconcileStarTx(ctx context.Context, tx *models.StarTransaction) {
 	if tx == nil || tx.ID == "" {
-		return
-	}
-	// Возврат: у исходящей операции заполнен получатель, а идентификатор тот
-	// же, что у оплаты. Подстраховка на случай пропущенного апдейта о возврате.
-	if tx.Receiver != nil {
-		if a.store != nil {
-			if done, _ := a.store.PaymentByExtID(ctx, tx.ID); done {
-				if err := a.store.SetPaymentStatus(ctx, model.PayMethodStars, tx.ID, model.PaymentRefunded); err != nil {
-					a.log.Warn("сверка звёзд: платёж не помечен возвращённым", "err", err, "id", tx.ID)
-				}
-			}
-		}
 		return
 	}
 	if tx.Source == nil || tx.Source.User == nil {

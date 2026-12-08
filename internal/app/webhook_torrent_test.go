@@ -108,7 +108,7 @@ func TestTorrentWebhook_Toggles(t *testing.T) {
 		t.Fatalf("при выключенных тумблерах сообщений быть не должно: %v", fm.texts)
 	}
 
-	a.toggleTorrentNotify(true) // включить админа
+	a.botCfg.Torrent.NotifyAdmin = true
 	rwDeliver(t, a, torrentBody)
 	if countContains(fm.texts, "Торрент-блокер") != 1 || countContains(fm.texts, "Обнаружен торрент-трафик") != 0 {
 		t.Fatalf("ожидался только отчёт админу, тексты: %v", fm.texts)
@@ -132,7 +132,8 @@ func TestTorrentWebhook_NoTelegramID(t *testing.T) {
 
 // Тумблеры переключаются с экрана «Торренты» через настоящий callback-роутер.
 func TestTorrentToggle_Callback(t *testing.T) {
-	a, _, _ := newTestApp(t)
+	a, _, store := newTestApp(t)
+	a.store = store
 	ctx := context.Background()
 	a.botCfg = &model.BotConfig{Installed: true}
 	a.botCfg.NormalizeTorrent()

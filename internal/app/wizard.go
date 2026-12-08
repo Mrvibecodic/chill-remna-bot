@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"sync/atomic"
 
 	"github.com/go-telegram/bot/models"
 
@@ -158,6 +160,17 @@ func (a *App) handleCallback(ctx context.Context, cq *models.CallbackQuery) {
 		ctx = a.previewFlow(ctx, chatID, cq.Data)
 	}
 	key, val, _ := strings.Cut(cq.Data, ":")
+	if isAdmin && !(key == cbPayments && (strings.HasPrefix(val, "noticeok:") || strings.HasPrefix(val, "noticeback:"))) {
+		ui := a.getUI(chatID)
+		a.mu.Lock()
+		ui.paymentNotice = nil
+		a.mu.Unlock()
+	}
+	if isAdmin && !a.inPreview(chatID) {
+		var status atomic.Int32
+		ctx = context.WithValue(ctx, telegramAuditStatusKey{}, &status)
+		defer func() { a.auditTelegramActionResult(ctx, cq.Data, int(status.Load())) }()
+	}
 	// Любая кнопка вне редактора текстов снимает ожидание нового текста:
 	// иначе ответ на вопрос другого раздела ушёл бы в текст бота.
 	if isAdmin && key != cbTexts && key != cbClose && a.getUI(chatID).txtKey != "" {
@@ -724,6 +737,10 @@ func (a *App) afterToken(ctx context.Context, chatID int64, w *wizard) {
 }
 
 func (a *App) verify(ctx context.Context, chatID int64, w *wizard) {
+	status := telegramAuditFailed
+	if w.reconfig {
+		defer func() { a.recordBackgroundAdminAudit(ctx, chatID, "telegram", "reconfigure:result", status) }()
+	}
 	lang := w.cfg.Language
 	a.send(ctx, chatID, w.withNote(i18n.T(lang, "step.verify.checking")))
 
@@ -748,13 +765,21 @@ func (a *App) verify(ctx context.Context, chatID int64, w *wizard) {
 
 	// Хранилище подменяем только теперь: панель проверена, мастер дошёл до
 	// конца. Отказ здесь оставляет бота на прежней базе.
+	before := a.storeRef()
 	if err := a.applyPendingDB(ctx, w); err != nil {
+		if errors.Is(err, errDatabaseTargetCopied) {
+			status = telegramAuditPartial
+		}
 		a.send(ctx, chatID, i18n.T(lang, "step.verify.fail", err.Error()))
 		return
 	}
+	current := a.storeRef()
+	if current != before {
+		status = telegramAuditPartial
+	}
 
 	w.cfg.Installed = true
-	if a.store == nil {
+	if current == nil {
 		a.send(ctx, chatID, i18n.T(lang, "step.verify.fail", "БД не инициализирована"))
 		return
 	}
@@ -768,7 +793,7 @@ func (a *App) verify(ctx context.Context, chatID int64, w *wizard) {
 	// Обзор устройств включён по умолчанию, и свежая установка обязана
 	// получить его сразу, а не после первого перезапуска.
 	cfg.NormalizeDevices()
-	if err := a.store.SaveConfig(ctx, cfg); err != nil {
+	if err := current.SaveConfig(ctx, cfg); err != nil {
 		a.send(ctx, chatID, i18n.T(lang, "step.verify.fail", err.Error()))
 		return
 	}
@@ -782,12 +807,14 @@ func (a *App) verify(ctx context.Context, chatID int64, w *wizard) {
 	delete(a.wiz, chatID)
 	a.mu.Unlock()
 
+	status = telegramAuditOK
 	if _, err := a.syncPlansConfig(ctx); err != nil {
+		status = telegramAuditPartial
 		a.log.Warn("тариф «Базовый» не синхронизирован", "err", err)
 	}
 
 	a.sendKB(ctx, chatID, i18n.T(lang, "step.verify.ok", count), [][]models.InlineKeyboardButton{
 		{btn(i18n.T(lang, "step.verify.btn_admin"), "menu:home")},
 	})
-	a.log.Info("установка завершена", "db", a.store.Kind(), "mode", saved.Panel.Mode)
+	a.log.Info("установка завершена", "db", current.Kind(), "mode", saved.Panel.Mode)
 }
