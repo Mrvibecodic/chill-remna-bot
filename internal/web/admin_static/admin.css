@@ -151,7 +151,9 @@ fieldset.bare { border: 0; padding: 0; margin: 0; min-width: 0; }
 /* Кнопки в конце карточки — отдельной полосой, как подвал формы. */
 .card > .actions:last-child, .card > form:last-child > .actions:last-child, .card .actions.foot { border-top: 1px solid var(--stroke); margin: 18px -20px -20px; padding: 14px 20px; background: var(--surface-2); border-radius: 0 0 var(--radius) var(--radius); }
 .card .actions.foot [role=status], .card > .actions:last-child [role=status], .card > .actions:last-child .muted { margin: 0; font-size: 13.5px; }
-[role=status]:empty { display: none; }
+/* Пустая строка итога не занимает места, но остаётся в дереве доступности:
+   иначе программа чтения с экрана не объявит появившийся текст. */
+[role=status]:empty { margin: 0; }
 /* Подгруппы внутри карточки рядом друг с другом, если хватает ширины. */
 .subs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 0 28px; }
 .subs > * { min-width: 0; }
@@ -170,7 +172,7 @@ details.card.fold > summary + .muted { margin-top: -6px; font-size: 13.5px; }
 .col > .card, .cols > .card { margin: 0; }
 .pane { display: flex; flex-direction: column; gap: 16px; }
 .pane > * { margin-top: 0; margin-bottom: 0; }
-.pane > div:not([class]):empty, .pane > [role=status]:empty { display: none; }
+.pane > div:not([class]):empty { display: none; }
 .ch { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .ch h2, .ch h3 { margin: 0; }
 .sp { flex: 1; }
@@ -303,7 +305,7 @@ button.tg-btn { cursor: pointer; color: var(--accent); font-weight: 600; }
   .cols.wide-left { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
   /* Боковая панель (форма создания, фильтры) справа от списка; на узком экране — над ним. */
   .cols.with-aside { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); }
-  .cols.with-aside > .col:first-child { order: 2; position: sticky; top: 16px; }
+  .cols.with-aside > .col:first-child { order: 2; }
 }
 
 /* Обзор */
