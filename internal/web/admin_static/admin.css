@@ -24,10 +24,14 @@
   }
 }
 
+/* Флаги стран: Windows не рисует флаги-эмодзи. Шрифт берётся только для
+   символов флагов (регионы и флаги-теги), остальное — системный шрифт. */
+@font-face { font-family: 'Flags'; src: url('flags.woff2') format('woff2'); font-display: swap; unicode-range: U+1F1E6-1F1FF, U+1F3F4, U+E0062-E007F; }
+
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 'Flags', 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--accent); }
 h1, h2, h3, h4 { margin: 0; letter-spacing: -.01em; }
@@ -38,9 +42,9 @@ p { margin: 8px 0; }
 small { color: var(--muted); font-size: 12.5px; }
 .icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .muted { color: var(--muted); }
-.mono { font-family: ui-monospace, Consolas, monospace; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.mono { font-family: 'Flags', ui-monospace, Consolas, monospace; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.code { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); padding: 12px; border-radius: var(--radius-sm); font: 12.5px/1.5 ui-monospace, Consolas, monospace; margin: 8px 0; }
+.code { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); padding: 12px; border-radius: var(--radius-sm); font: 12.5px/1.5 'Flags', ui-monospace, Consolas, monospace; margin: 8px 0; }
 .warn-text { color: var(--warn); }
 .link { font-weight: 600; text-decoration: none; font-size: 14px; }
 :is(button, input, select, textarea, a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -167,7 +171,7 @@ details:not(.group) > summary { cursor: pointer; min-height: 36px; display: flex
 .emoji-row .emoji { font-size: 22px; width: 32px; text-align: center; }
 .emoji-row .row-main { flex-direction: column; }
 .fmt-bold { font-weight: 700; } .fmt-italic { font-style: italic; } .fmt-underline, .fmt-text_link { text-decoration: underline; }
-.fmt-strikethrough { text-decoration: line-through; } .fmt-code, .fmt-pre { font-family: ui-monospace, Consolas, monospace; }
+.fmt-strikethrough { text-decoration: line-through; } .fmt-code, .fmt-pre { font-family: 'Flags', ui-monospace, Consolas, monospace; }
 .fmt-spoiler { background: var(--accent-soft); } .fmt-text_link { color: var(--accent); }
 .tg-preview { max-width: 460px; }
 .tg-bubble { background: var(--surface-2); border-radius: 16px; padding: 10px 12px; margin: 10px 0 6px; }

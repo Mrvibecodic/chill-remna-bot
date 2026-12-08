@@ -33,7 +33,7 @@ const DEFAULTS = {
   'GET /api/admin/analytics': {json: {today_rub: 0, days_7_rub: 0, days_30_rub: 0, total_rub: 0, payments: 0, payments_today: 0, payments_7: 0, payments_30: 0, payers: 0, users: 1, conversion: 0, popular_months: 0, popular_count: 0, methods: {}}},
   'GET /api/admin/system-status': {json: {configured: true, database: 'SQLite', panel_mode: 'remote', methods: '', panel_available: true, panel_users: 1, resources: ''}},
   'GET /api/admin/plans': {json: {items: [PLAN]}},
-  'GET /api/admin/trial/squads': {json: {internal_known: true, external_known: true, internal: {sq1: 'NL', sq2: 'DE'}, external: {}}},
+  'GET /api/admin/trial/squads': {json: {internal_known: true, external_known: true, internal: {sq1: '🇳🇱 NL', sq2: '🇩🇪 DE'}, external: {}}},
   'GET /api/admin/trial': {json: {enabled: true, days: 3, traffic_gb: 0, device_limit: 0, reset_unused_pct: 0, reset_unused_max: 0, strategy: '', internal_squads: [], external_squad_uuid: ''}},
   'GET /api/admin/legal': {json: {terms: {text: 'Условия', url: ''}, privacy: {text: 'Политика', url: ''}, in_menu: true, gate_buy: true, gate_start: false, on_pay: false}},
   'GET /api/admin/texts': {json: {items: [{key: 'menu.title', where: 'Главное меню', text: 'Привет', default: 'Привет', vars: [], custom: false}], total: 1, language: 'ru'}},
@@ -73,7 +73,7 @@ async function setup(page, {routes = {}, lang = 'ru'} = {}) {
     if (url.pathname.startsWith('/admin/static/')) {
       const file = path.join(WEB, 'admin_static', path.basename(url.pathname));
       if (!fs.existsSync(file)) return route.fulfill({status: 404, body: ''});
-      return route.fulfill({path: file, contentType: file.endsWith('.css') ? 'text/css' : 'text/javascript'});
+      return route.fulfill({path: file, contentType: file.endsWith('.css') ? 'text/css' : file.endsWith('.woff2') ? 'font/woff2' : 'text/javascript'});
     }
     if (!url.pathname.startsWith('/api/admin/')) return route.fulfill({status: 404, body: ''});
     const method = req.method();

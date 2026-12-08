@@ -179,3 +179,17 @@ func TestAdminScriptsAvoidNativeDialogs(t *testing.T) {
 		t.Error("page contains inline event handlers")
 	}
 }
+
+// Шрифт флагов отдаётся как font/woff2 и разрешён CSP страницы.
+func TestAdminFlagsFont(t *testing.T) {
+	p := &adminTestProvider{cfg: model.AdminCabinetConfig{Enabled: true}, id: 42}
+	server := newServer(nil, p)
+	w := httptest.NewRecorder()
+	server.mux().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://example.test/admin/static/"+adminFlagsFont, nil))
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "font/woff2" || !strings.HasPrefix(w.Body.String(), "wOF2") {
+		t.Fatalf("font: %d %q", w.Code, w.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(adminPageCSP, "font-src 'self'") || !strings.Contains(string(adminAssets["admin.css"].body), "url('"+adminFlagsFont+"')") {
+		t.Fatal("flags font is not wired into the page")
+	}
+}

@@ -41,6 +41,12 @@ type adminAsset struct {
 	etag        string
 }
 
+// adminFlagsFont — флаги стран (Twemoji Country Flags, графика CC-BY 4.0,
+// см. admin_static/flags-LICENSE.md). Windows не рисует флаги-эмодзи и
+// показывает вместо них буквы кода страны; шрифт подключается только для
+// символов флагов, остальной текст идёт системным шрифтом.
+const adminFlagsFont = "flags.woff2"
+
 var adminAssets, adminAssetVersion = loadAdminAssets()
 
 var adminPages = map[string][]byte{"ru": buildAdminPage("ru"), "en": buildAdminPage("en")}
@@ -48,7 +54,7 @@ var adminPages = map[string][]byte{"ru": buildAdminPage("ru"), "en": buildAdminP
 func loadAdminAssets() (map[string]adminAsset, string) {
 	assets := map[string]adminAsset{}
 	all := sha256.New()
-	for _, name := range append([]string{"admin.css"}, adminScripts...) {
+	for _, name := range append([]string{"admin.css", adminFlagsFont}, adminScripts...) {
 		body, err := adminStaticFS.ReadFile("admin_static/" + name)
 		if err != nil {
 			panic("missing embedded admin asset " + name)
@@ -56,8 +62,11 @@ func loadAdminAssets() (map[string]adminAsset, string) {
 		sum := sha256.Sum256(body)
 		all.Write(sum[:])
 		kind := "text/javascript; charset=utf-8"
-		if strings.HasSuffix(name, ".css") {
+		switch {
+		case strings.HasSuffix(name, ".css"):
 			kind = "text/css; charset=utf-8"
+		case strings.HasSuffix(name, ".woff2"):
+			kind = "font/woff2"
 		}
 		assets[name] = adminAsset{body: body, contentType: kind, etag: `"` + hex.EncodeToString(sum[:8]) + `"`}
 	}
@@ -107,7 +116,7 @@ func buildAdminPage(lang string) []byte {
 	return []byte(page)
 }
 
-const adminPageCSP = "default-src 'none'; script-src 'self' https://telegram.org https://oauth.telegram.org; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-src https://oauth.telegram.org https://telegram.org; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+const adminPageCSP = "default-src 'none'; script-src 'self' https://telegram.org https://oauth.telegram.org; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-src https://oauth.telegram.org https://telegram.org; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 
 func (s *Server) adminPageAvailable(r *http.Request) bool {
 	c, id := s.adminConfig()
