@@ -3,6 +3,7 @@ package remnawave
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,11 +12,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"remnabot/internal/model"
@@ -30,7 +33,20 @@ type APIEvent struct {
 	Status     int
 	DurationMs int64
 	Err        string
+	ErrorKind  APIErrorKind
 }
+
+type APIErrorKind string
+
+const (
+	APIErrorCanceled APIErrorKind = "canceled"
+	APIErrorTimeout  APIErrorKind = "timeout"
+	APIErrorDNS      APIErrorKind = "dns"
+	APIErrorTLS      APIErrorKind = "tls"
+	APIErrorRefused  APIErrorKind = "refused"
+	APIErrorNetwork  APIErrorKind = "network"
+	APIErrorOther    APIErrorKind = "other"
+)
 
 const apiLogCap = 200
 
@@ -264,11 +280,37 @@ func (c *Client) do(ctx context.Context, method, path string, body any) (*http.R
 	ev := APIEvent{Time: start, Method: method, Path: path, DurationMs: time.Since(start).Milliseconds()}
 	if err != nil {
 		ev.Err = err.Error()
+		ev.ErrorKind = apiTransportErrorKind(err)
 	} else {
 		ev.Status = resp.StatusCode
 	}
 	c.appendLog(ev)
 	return resp, err
+}
+
+func apiTransportErrorKind(err error) APIErrorKind {
+	var networkError net.Error
+	var dnsError *net.DNSError
+	var certificateError *tls.CertificateVerificationError
+	var tlsHeader tls.RecordHeaderError
+	var tlsAlert tls.AlertError
+	var connectionError *net.OpError
+	switch {
+	case errors.Is(err, context.Canceled):
+		return APIErrorCanceled
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &networkError) && networkError.Timeout():
+		return APIErrorTimeout
+	case errors.As(err, &dnsError):
+		return APIErrorDNS
+	case errors.As(err, &certificateError), errors.As(err, &tlsHeader), errors.As(err, &tlsAlert):
+		return APIErrorTLS
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return APIErrorRefused
+	case errors.As(err, &connectionError):
+		return APIErrorNetwork
+	default:
+		return APIErrorOther
+	}
 }
 
 func (c *Client) appendLog(ev APIEvent) {
@@ -546,8 +588,9 @@ type panelUser struct {
 	TrafficLimitStrategy string `json:"trafficLimitStrategy"`
 	// HwidDeviceLimit: null — действует лимит по умолчанию панели, 0 —
 	// устройства не ограничены, N — свой лимит.
-	HwidDeviceLimit   *int   `json:"hwidDeviceLimit"`
-	ExternalSquadUuid string `json:"externalSquadUuid"`
+	HwidDeviceLimit      *int            `json:"hwidDeviceLimit"`
+	ExternalSquadRaw     json.RawMessage `json:"externalSquadUuid"`
+	ActiveInternalSquads json.RawMessage `json:"activeInternalSquads"`
 
 	TrafficLimitBytes int64 `json:"trafficLimitBytes"`
 	// Used traffic moved into the nested userTraffic object in the panel
@@ -567,6 +610,18 @@ type panelUser struct {
 	LastTrafficResetAt string `json:"lastTrafficResetAt"`
 	// CreatedAt — от этого дня панель отсчитывает сброс MONTH_ROLLING.
 	CreatedAt string `json:"createdAt"`
+}
+
+func (u *panelUser) externalSquad() (string, bool) {
+	raw := bytes.TrimSpace(u.ExternalSquadRaw)
+	if bytes.Equal(raw, []byte("null")) {
+		return "", true
+	}
+	var value string
+	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil {
+		return "", false
+	}
+	return value, true
 }
 
 // hwidLimit — свой лимит устройств; 0 — своего нет или он снят.
@@ -610,18 +665,22 @@ func (u *panelUser) lifetimeBytes() int64 {
 }
 
 type PanelUser struct {
-	UUID            string
-	Username        string
-	TelegramID      int64
-	Email           string
-	ExpireAt        string
-	SubscriptionURL string
-	Tag             string
-	Strategy        string
-	DeviceLimit     int
-	Status          string
-	TrafficLimit    int64
-	TrafficUsed     int64
+	UUID                string
+	Username            string
+	TelegramID          int64
+	Email               string
+	ExpireAt            string
+	SubscriptionURL     string
+	Tag                 string
+	Strategy            string
+	DeviceLimit         int
+	DeviceLimitRaw      *int
+	InternalSquads      []string
+	InternalSquadsKnown bool
+	ExternalSquad       *string
+	Status              string
+	TrafficLimit        int64
+	TrafficUsed         int64
 	// TrafficLifetime — израсходованное за всё время: панель не обнуляет его
 	// на границе периода, в отличие от TrafficUsed.
 	TrafficLifetime int64
@@ -639,25 +698,48 @@ func toPanelUser(u *panelUser) *PanelUser {
 	if u == nil || u.ref().Empty() {
 		return nil
 	}
-	return &PanelUser{
-		UUID:            u.Uuid,
-		ShortUUID:       u.ShortUuid,
-		ID:              u.ID,
-		Ref:             u.ref(),
-		Username:        u.Username,
-		TelegramID:      u.TelegramID,
-		Email:           u.Email,
-		ExpireAt:        u.ExpireAt,
-		SubscriptionURL: u.SubscriptionURL,
-		Tag:             u.Tag,
-		Strategy:        u.TrafficLimitStrategy,
-		DeviceLimit:     u.hwidLimit(),
-		Status:          u.Status,
-		TrafficLimit:    u.TrafficLimitBytes,
-		TrafficUsed:     u.usedBytes(),
-		TrafficLifetime: u.lifetimeBytes(),
-		TrafficResetAt:  u.LastTrafficResetAt,
+	var squads []string
+	var squadObjects []struct {
+		UUID string `json:"uuid"`
 	}
+	rawSquads := bytes.TrimSpace(u.ActiveInternalSquads)
+	known := len(rawSquads) > 0 && !bytes.Equal(rawSquads, []byte("null")) && json.Unmarshal(rawSquads, &squadObjects) == nil
+	if known {
+		squads = make([]string, 0, len(squadObjects))
+		for _, squad := range squadObjects {
+			if squad.UUID == "" {
+				known = false
+				break
+			}
+			squads = append(squads, squad.UUID)
+		}
+	}
+	p := &PanelUser{
+		UUID:                u.Uuid,
+		ShortUUID:           u.ShortUuid,
+		ID:                  u.ID,
+		Ref:                 u.ref(),
+		Username:            u.Username,
+		TelegramID:          u.TelegramID,
+		Email:               u.Email,
+		ExpireAt:            u.ExpireAt,
+		SubscriptionURL:     u.SubscriptionURL,
+		Tag:                 u.Tag,
+		Strategy:            u.TrafficLimitStrategy,
+		DeviceLimit:         u.hwidLimit(),
+		DeviceLimitRaw:      u.HwidDeviceLimit,
+		InternalSquads:      squads,
+		InternalSquadsKnown: known,
+		Status:              u.Status,
+		TrafficLimit:        u.TrafficLimitBytes,
+		TrafficUsed:         u.usedBytes(),
+		TrafficLifetime:     u.lifetimeBytes(),
+		TrafficResetAt:      u.LastTrafficResetAt,
+	}
+	if external, known := u.externalSquad(); known {
+		p.ExternalSquad = &external
+	}
+	return p
 }
 
 const BotTag = "CHILLBOT"
@@ -1489,6 +1571,96 @@ func (c *Client) SetTrafficLimit(ctx context.Context, ref UserRef, bytes int64) 
 	return err
 }
 
+// SetDeviceLimit changes only the hardware limit; nil uses the panel default.
+func (c *Client) SetDeviceLimit(ctx context.Context, ref UserRef, limit *int) error {
+	if ref.Empty() || (limit != nil && *limit < 0) {
+		return errors.New("invalid device limit")
+	}
+	patch := ref.apply(map[string]any{"hwidDeviceLimit": limit})
+	_, _, err := c.upsertCall(ctx, http.MethodPatch, "/api/users", patch)
+	return err
+}
+
+func (c *Client) SetInternalSquads(ctx context.Context, ref UserRef, squads []string) error {
+	if ref.Empty() {
+		return errors.New("empty user reference")
+	}
+	if squads == nil {
+		squads = []string{}
+	}
+	patch := ref.apply(map[string]any{"activeInternalSquads": squads})
+	response, err := c.upsertUser(ctx, http.MethodPatch, "/api/users", patch)
+	if err != nil {
+		return err
+	}
+	user := toPanelUser(&response)
+	if user == nil || !user.InternalSquadsKnown {
+		user, err = c.FindByRef(ctx, ref.Key())
+		if err != nil {
+			return err
+		}
+	}
+	if user == nil || user.Ref.Key() != ref.Key() || !user.InternalSquadsKnown ||
+		!slices.Equal(slices.Sorted(slices.Values(user.InternalSquads)), slices.Sorted(slices.Values(squads))) {
+		return errors.New("panel did not confirm internal squads")
+	}
+	return nil
+}
+
+func (c *Client) SetExternalSquad(ctx context.Context, ref UserRef, squad string) error {
+	if ref.Empty() {
+		return errors.New("empty user reference")
+	}
+	var value any
+	if squad != "" {
+		value = squad
+	}
+	patch := ref.apply(map[string]any{"externalSquadUuid": value})
+	user, err := c.upsertUser(ctx, http.MethodPatch, "/api/users", patch)
+	if err != nil {
+		return err
+	}
+	actual, known := user.externalSquad()
+	if !known || actual != squad {
+		return errors.New("panel did not confirm external squad")
+	}
+	return nil
+}
+
+// SetUserExpiry updates the deadline without replacing the plan terms.
+func (c *Client) SetUserExpiry(ctx context.Context, ref UserRef, deadline time.Time) error {
+	if ref.Empty() || deadline.IsZero() {
+		return errors.New("invalid user or expiry")
+	}
+	patch := ref.apply(map[string]any{"expireAt": deadline.UTC().Format(time.RFC3339Nano)})
+	_, rawExpiry, err := c.upsertCall(ctx, http.MethodPatch, "/api/users", patch)
+	if err != nil {
+		return err
+	}
+	actual, err := time.Parse(time.RFC3339, rawExpiry)
+	if err != nil || !actual.Equal(deadline) {
+		return errors.New("panel did not confirm expiry")
+	}
+	return nil
+}
+
+// ClampAddSubExpiry shortens an existing add-on without creating it or
+// changing its status. A previously shorter deadline stays in place.
+func (c *Client) ClampAddSubExpiry(ctx context.Context, main *PanelUser, telegramID int64, suffix string, deadline time.Time) error {
+	addon, _, err := c.findAddSub(ctx, main.Username, telegramID, suffix)
+	if err != nil || addon == nil {
+		return err
+	}
+	expiry, err := time.Parse(time.RFC3339, addon.ExpireAt)
+	if err != nil {
+		return err
+	}
+	if expiry.After(deadline) {
+		return c.SetUserExpiry(ctx, addon.Ref, deadline)
+	}
+	return nil
+}
+
 func (c *Client) DeleteByTelegramID(ctx context.Context, telegramID int64) (bool, error) {
 	u, err := c.findByTelegram(ctx, telegramID)
 	if err != nil {
@@ -1839,11 +2011,12 @@ func (c *Client) DevicesByTelegramID(ctx context.Context, telegramID int64) (Dev
 	if err != nil || u == nil || u.ref().Empty() {
 		return DeviceInfo{}, false
 	}
+	externalSquad, _ := u.externalSquad()
 	info := DeviceInfo{
 		Limit:    u.hwidLimit(),
 		HasLimit: u.hwidLimit() > 0,
 		OwnLimit: u.HwidDeviceLimit != nil,
-		ExtSquad: u.ExternalSquadUuid,
+		ExtSquad: externalSquad,
 	}
 
 	resp, err := c.do(ctx, http.MethodGet, "/api/hwid/devices/"+u.ref().path(), nil)
@@ -2226,22 +2399,27 @@ func (c *Client) LinkTelegramID(ctx context.Context, ref UserRef, telegramID int
 }
 
 func (c *Client) upsertCall(ctx context.Context, method, path string, body any) (string, string, error) {
+	user, err := c.upsertUser(ctx, method, path, body)
+	return user.SubscriptionURL, user.ExpireAt, err
+}
+
+func (c *Client) upsertUser(ctx context.Context, method, path string, body any) (panelUser, error) {
 	resp, err := c.do(ctx, method, path, body)
 	if err != nil {
-		return "", "", fmt.Errorf("нет связи с панелью: %w", err)
+		return panelUser{}, fmt.Errorf("нет связи с панелью: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return "", "", classifyHTTP(resp)
+		return panelUser{}, classifyHTTP(resp)
 	}
 	var env struct {
 		Response panelUser `json:"response"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
-		return "", "", err
+		return panelUser{}, err
 	}
 	c.noteUser(&env.Response)
-	return env.Response.SubscriptionURL, env.Response.ExpireAt, nil
+	return env.Response, nil
 }
 
 func nextExpire(existing *panelUser, months, extraDays int) string {
