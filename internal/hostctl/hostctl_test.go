@@ -67,3 +67,14 @@ func TestAvailableNoSock(t *testing.T) {
 		t.Fatal("Available должен быть false без compose-файла/сокета")
 	}
 }
+
+// Команды compose идут с -f на файл из COMPOSE_FILE_PATH, а не на
+// стандартное имя в папке.
+func TestComposeCmdUsesConfiguredFile(t *testing.T) {
+	c := &Controller{composeFile: "/compose/bot-stack.yml", project: "my'proj"}
+	got := c.composeCmd("up -d")
+	want := `docker compose -p 'my'"'"'proj' -f './bot-stack.yml' up -d`
+	if got != want {
+		t.Fatalf("composeCmd = %s", got)
+	}
+}

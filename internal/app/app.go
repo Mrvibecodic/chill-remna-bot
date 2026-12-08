@@ -1378,7 +1378,7 @@ func (a *App) runSelfUpdate(chatID int64, startMsgID int, marker string) {
 	// «:v1» — и сам compose объясняет, что это защита от прыжка на 2.0.0.
 	// Прежний код молча превращал его в «:latest», отменяя это обещание с
 	// первого же нажатия «Обновить».
-	var prev []byte
+	var prev hostctl.ImageChange
 	if cur, err := a.ctl.BotImageTag(); err != nil || !tagInChannel(cur, a.updChannel()) {
 		p, serr := a.ctl.SetImageChannel(channelTag(a.updChannel()))
 		if serr != nil {
@@ -1390,7 +1390,7 @@ func (a *App) runSelfUpdate(chatID int64, startMsgID int, marker string) {
 	if err := a.ctl.SelfUpdate(ctx); err != nil {
 		// Образ не скачался, а тег уже переписан: следующий любой «up -d»
 		// поднял бы контейнер на несуществующем образе. Возвращаем файл.
-		if rerr := a.ctl.RestoreCompose(prev); rerr != nil {
+		if rerr := a.ctl.RestoreImage(prev); rerr != nil {
 			a.log.Error("откат compose после неудачного обновления", "err", rerr)
 		}
 		fail(err)

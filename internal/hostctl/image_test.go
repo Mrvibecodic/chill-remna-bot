@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -117,9 +118,9 @@ func TestReplaceBotImageTag_DigestPinRefused(t *testing.T) {
 	}
 }
 
-// SetImageChannel отдаёт прежнее содержимое, чтобы можно было откатиться,
-// если образ так и не скачался.
-func TestSetImageChannel_ReturnsPreviousForRollback(t *testing.T) {
+// SetImageChannel отдаёт сделанную замену, чтобы можно было откатиться,
+// если образ так и не скачался. Откат возвращает только строку образа.
+func TestSetImageChannel_RollbackRestoresOnlyImage(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "docker-compose.yml")
 	if err := os.WriteFile(file, []byte(composeSample), 0o644); err != nil {
@@ -127,33 +128,47 @@ func TestSetImageChannel_ReturnsPreviousForRollback(t *testing.T) {
 	}
 	c := &Controller{composeFile: file}
 
-	prev, err := c.SetImageChannel("dev")
+	change, err := c.SetImageChannel("dev")
 	if err != nil {
 		t.Fatalf("SetImageChannel: %v", err)
-	}
-	if string(prev) != composeSample {
-		t.Fatalf("prev не равен исходному файлу")
 	}
 	if tag, err := c.BotImageTag(); err != nil || tag != "dev" {
 		t.Fatalf("тег после правки: %q (%v)", tag, err)
 	}
-	if err := c.RestoreCompose(prev); err != nil {
-		t.Fatalf("RestoreCompose: %v", err)
+	// Пока качается образ, файл правят настройки.
+	edited, _ := os.ReadFile(file)
+	edited = append(edited, []byte("# правка настроек\n")...)
+	if err := os.WriteFile(file, edited, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RestoreImage(change); err != nil {
+		t.Fatalf("RestoreImage: %v", err)
 	}
 	back, _ := os.ReadFile(file)
-	if string(back) != composeSample {
-		t.Fatalf("откат не вернул файл:\n%s", string(back))
+	if string(back) != composeSample+"# правка настроек\n" {
+		t.Fatalf("откат затёр другие правки или не вернул образ:\n%s", string(back))
 	}
 	fi, _ := os.Stat(file)
-	if fi.Mode().Perm() != 0o644 {
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o644 {
 		t.Fatalf("права файла изменились: %v", fi.Mode().Perm())
+	}
+	// Образ за это время сменили ещё раз — откат его не трогает.
+	change, _ = c.SetImageChannel("dev")
+	if _, err := c.SetImageChannel("v9"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RestoreImage(change); err != nil {
+		t.Fatal(err)
+	}
+	if tag, _ := c.BotImageTag(); tag != "v9" {
+		t.Fatalf("откат вернул образ поверх чужой правки: %q", tag)
 	}
 
 	// Повторная установка того же тега файл не трогает и откатывать нечего.
 	if _, err := c.SetImageChannel("v1"); err != nil {
 		t.Fatal(err)
 	}
-	if prev2, err := c.SetImageChannel("v1"); err != nil || prev2 != nil {
-		t.Fatalf("повторная установка того же тега: prev=%v err=%v", prev2, err)
+	if ch2, err := c.SetImageChannel("v1"); err != nil || ch2 != (ImageChange{}) {
+		t.Fatalf("повторная установка того же тега: change=%+v err=%v", ch2, err)
 	}
 }
