@@ -440,7 +440,7 @@ const backupMessage = statusLine();
   const torPanelUserID = h('input', {inputMode: 'numeric', 'aria-describedby': torPanelIDHelp.id});
   const torIgnore = button(t('Добавить пользователя в исключения'), null, 'btn sec');
   const torActionStatus = statusLine();
-  const torrentCard = h('div', {},
+  const torrentCards = [
     columns([
       group(t('Настройки'), null, switches(torAdmin.wrap, torUser.wrap), field(t('Автоблокировка после нарушений за 30 дней (0 — выключена)'), torLimit), torStatus, h('div', {class: 'actions'}, torSave)),
       group(t('Сообщение о снятии блокировки'), t('Пустое поле возвращает стандартный текст. При сохранении из веба форматирование Telegram будет снято.'),
@@ -449,7 +449,7 @@ const backupMessage = statusLine();
       group(t('Действия'), null, h('div', {class: 'inline-form'}, field(t('IP для разблокировки'), torIP), torUnblock),
         h('div', {class: 'inline-form'}, field(t('Числовой ID пользователя Remnawave'), torPanelUserID), torIgnore), torPanelIDHelp, torActionStatus),
     ]),
-    group(t('Журнал нарушений'), null, torrentCounts, torList, h('div', {class: 'pager'}, torPageText, h('div', {class: 'pager-buttons'}, torPrev, torNext))));
+    group(t('Журнал нарушений'), null, torrentCounts, torList, h('div', {class: 'pager'}, torPageText, h('div', {class: 'pager-buttons'}, torPrev, torNext)))];
   let torPage = 0;
   const torSeq = sequence();
   const loadTorrent = gatedLoad('loadTorrent', async () => {
@@ -590,7 +590,7 @@ const backupMessage = statusLine();
     }
   }, 'btn sec');
   torTextSave.after(torTextTest);
-  section({id: 'torrent', group: 'system', title: 'Торрент-блокер', icon: 'block', cards: [torrentCard], loads: [
+  section({id: 'torrent', group: 'system', title: 'Торрент-блокер', icon: 'block', cards: torrentCards, loads: [
     () => loadTorrent().catch(() => { torStatus.textContent = t('Не удалось загрузить настройки или журнал.'); }),
     loadTorrentReports,
   ]});
@@ -644,6 +644,9 @@ const backupMessage = statusLine();
   });
   needsLoad('loadMail', mailSave);
   mailSave.onclick = async () => {
+    // Порт проверяет и сервер в любом режиме: неверное значение показываем,
+    // а не фокусируем скрытое поле.
+    if (!mailFields.port.checkValidity() || !mailFields.port.value.trim()) smtpGroup.hidden = false;
     if (!filledNumbers(...Object.values(mailFields).filter(i => i.type === 'number'))) return;
     const q = {};
     for (const [k, i] of Object.entries(mailFields)) q[k] = i.type === 'checkbox' ? i.checked : i.type === 'number' ? Number(i.value) : i.value;

@@ -39,7 +39,9 @@ function applyBrand(name) {
   for (const brand of document.querySelectorAll('.brand')) {
     brand.hidden = !adminBrand;
     brand.querySelector('.brand-name').textContent = adminBrand;
-    brand.querySelector('.logo').textContent = (Array.from(adminBrand)[0] || '').toUpperCase();
+    // Буква логотипа — первая буква или цифра: название может начинаться
+    // с флага или эмодзи из нескольких символов.
+    brand.querySelector('.logo').textContent = (adminBrand.match(/[\p{L}\p{N}]/u)?.[0] || '•').toUpperCase();
   }
   updateDocumentTitle();
 }
