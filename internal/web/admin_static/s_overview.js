@@ -49,7 +49,7 @@
         h('dl', {class: 'kv'}, h('dt', {text: t('Конверсия, %')}), h('dd', {text: Number(d.conversion).toFixed(1)}),
           h('dt', {text: t('Популярный срок, месяцев')}), h('dd', {text: String(d.popular_months || '—')})),
         methods.length ? h('div', {class: 'bars-h'}, ...methods.slice(0, 5).map(([method, count]) => h('div', {class: 'bar-row'}, h('span', {text: method}),
-          h('div', {class: 'meter'}, h('i', {style: {width: (count / totalCount * 100).toFixed(1) + '%'}})), h('b', {text: String(count)})))) : null);
+          h('div', {class: 'meter'}, h('i', {style: {width: (count / totalCount * 100).toFixed(1) + '%'}})), h('b', {text: String(count)})))) : '');
     } else sales.replaceChildren(muted(t('Не удалось загрузить выручку.')));
     attention.replaceChildren();
     if (p2p.status === 'fulfilled') {
