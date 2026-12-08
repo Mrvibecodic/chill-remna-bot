@@ -24,19 +24,19 @@ func (a *App) AdminWebGateway(kind string) (model.AdminGatewaySettings, error) {
 	switch kind {
 	case "yookassa":
 		c := a.botCfg.YooKassa
-		out = model.AdminGatewaySettings{Enabled: c.Enabled, Identifier: c.ShopID, SecretSet: c.SecretKey != "", ReturnURL: c.ReturnURL, Currency: c.Currency, AutoPay: c.AutoPay, AutoPayDays: c.AutoPayDays}
+		out = model.AdminGatewaySettings{Enabled: c.Enabled, Identifier: c.ShopID, SecretSet: c.SecretKey != "", SecretHint: model.SecretHint(c.SecretKey), ReturnURL: c.ReturnURL, Currency: c.Currency, AutoPay: c.AutoPay, AutoPayDays: c.AutoPayDays}
 	case "cryptobot":
 		c := a.botCfg.CryptoBot
-		out = model.AdminGatewaySettings{Enabled: c.Enabled, SecretSet: c.Token != "", Asset: c.Asset}
+		out = model.AdminGatewaySettings{Enabled: c.Enabled, SecretSet: c.Token != "", SecretHint: model.SecretHint(c.Token), Asset: c.Asset}
 	case "platega":
 		c := a.botCfg.Platega
-		out = model.AdminGatewaySettings{Enabled: c.Enabled, Identifier: c.MerchantID, SecretSet: c.Secret != "", ReturnURL: c.ReturnURL, Method: c.Method}
+		out = model.AdminGatewaySettings{Enabled: c.Enabled, Identifier: c.MerchantID, SecretSet: c.Secret != "", SecretHint: model.SecretHint(c.Secret), ReturnURL: c.ReturnURL, Method: c.Method}
 	case "heleket":
 		c := a.botCfg.Heleket
-		out = model.AdminGatewaySettings{Enabled: c.Enabled, Identifier: c.MerchantID, SecretSet: c.APIKey != "", ReturnURL: c.ReturnURL, Asset: c.ToCurrency, Subtract: c.SubtractOrDefault(), Lifetime: c.LifetimeOrDefault() / 60}
+		out = model.AdminGatewaySettings{Enabled: c.Enabled, Identifier: c.MerchantID, SecretSet: c.APIKey != "", SecretHint: model.SecretHint(c.APIKey), ReturnURL: c.ReturnURL, Asset: c.ToCurrency, Subtract: c.SubtractOrDefault(), Lifetime: c.LifetimeOrDefault() / 60}
 	case "tribute":
 		c := a.botCfg.Tribute
-		out = model.AdminGatewaySettings{Enabled: c.Enabled, SecretSet: c.APIKey != "", ReturnURL: c.PayURL}
+		out = model.AdminGatewaySettings{Enabled: c.Enabled, SecretSet: c.APIKey != "", SecretHint: model.SecretHint(c.APIKey), ReturnURL: c.PayURL}
 	default:
 		return out, errors.New("unknown gateway")
 	}

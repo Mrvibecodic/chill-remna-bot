@@ -36,8 +36,9 @@ function gatewaySecret(form) {
   const secretState = muted('');
   const clear = checkbox(t('Удалить сохранённый секрет'));
   const save = button(t('Сохранить'), null, 'btn');
-  form.body.append(secretState, clear.wrap, h('div', {class: 'actions'}, save));
-  return {secretState, clear: clear.input, save};
+  const actions = h('div', {class: 'actions'}, save);
+  form.body.append(secretState, clear.wrap, actions);
+  return {secretState, clear: clear.input, save, actions};
 }
 function gatewayPill(form, enabled) {
   form.pill.textContent = enabled ? t('включено') : t('выключено');
@@ -88,6 +89,7 @@ const loadGateway = gatedLoad(kind => 'gateway:' + kind, async kind => {
   g.fields.enabled.checked = d.enabled;
   gatewayPill(g.form, d.enabled);
   g.secretState.textContent = d.secret_set ? t('Секрет сохранён') : t('Секрет не задан');
+  showSecret(g.fields.secret, d.secret_set, d.secret_hint);
   if (kind === 'yookassa') {
     g.fields.identifier.value = d.identifier;
     g.fields.return_url.value = d.return_url;
@@ -113,8 +115,8 @@ for (const [kind, title] of [['platega', 'Platega'], ['heleket', 'Heleket'], ['t
     add(t('Комиссия клиента, %'), 'subtract', 'number');
     add(t('Срок счёта, минут'), 'lifetime', 'number');
   }
-  const {secretState: state, clear, save} = gatewaySecret(form);
-  moreGateways[kind] = {form, f, state, clear, asset: ''};
+  const {secretState: state, clear, save, actions} = gatewaySecret(form);
+  moreGateways[kind] = {form, f, state, clear, actions, asset: ''};
   needsLoad('gateway:' + kind, save);
   save.onclick = async () => {
     if (!filledNumbers(f.method, f.subtract, f.lifetime)) return;
@@ -141,7 +143,8 @@ for (const [kind, title] of [['platega', 'Platega'], ['heleket', 'Heleket'], ['t
 {
   const heleketProbe = button(t('Проверить подключение Heleket'), null, 'btn sec');
   const heleketProbeStatus = statusLine();
-  moreGateways.heleket.form.body.append(h('div', {class: 'actions'}, heleketProbe), heleketProbeStatus);
+  moreGateways.heleket.actions.append(heleketProbe);
+  moreGateways.heleket.form.body.append(heleketProbeStatus);
   heleketProbe.onclick = async () => {
     heleketProbe.disabled = true;
     heleketProbeStatus.textContent = t('Проверка сохранённых настроек…');
@@ -161,6 +164,7 @@ const loadMoreGateway = gatedLoad(kind => 'gateway:' + kind, async kind => {
   gatewayPill(g.form, d.enabled);
   f.return_url.value = d.return_url;
   g.state.textContent = d.secret_set ? t('Секрет сохранён') : t('Секрет не задан');
+  showSecret(f.secret, d.secret_set, d.secret_hint);
   if (f.identifier) f.identifier.value = d.identifier;
   if (f.method) f.method.value = String(d.method === 11 || d.method === 10 ? 11 : 2);
   if (f.asset) {
@@ -207,6 +211,7 @@ section({id: 'gateways', group: 'sales', title: 'Способы оплаты', i
     ymFields.client_id.value = d.client_id;
     ymFields.return_url.value = d.return_url;
     ymType.value = d.pay_type;
+    for (const key of ['notify_secret', 'token', 'client_secret']) showSecret(ymFields[key], d[key + '_set'], d[key + '_hint']);
     ymState.textContent = t('Секрет уведомлений: ') + (d.notify_secret_set ? t('задан') : t('нет')) + t(' · токен: ') + (d.token_set ? t('задан') : t('нет')) +
       t(' · Client Secret: ') + (d.client_secret_set ? t('задан') : t('нет'));
   });
@@ -406,7 +411,7 @@ section({id: 'gateways', group: 'sales', title: 'Способы оплаты', i
   const refreshStarsRefunds = button(t('Обновить возвраты'), null, 'btn sec sm');
   const starsRefundList = h('div', {class: 'list'});
   const starsRefundStatus = statusLine();
-  const starsRefundPanel = h('details', {class: 'group'}, text('summary', t('Возвраты Stars')), h('div', {class: 'actions'}, refreshStarsRefunds), starsRefundStatus, starsRefundList);
+  const starsRefundPanel = h('details', {class: 'group'}, text('summary', t('Возвраты Stars')), h('div', {class: 'actions'}, starsRefundStatus, h('span', {class: 'sp'}), refreshStarsRefunds), starsRefundList);
   starsCard.insertBefore(starsRefundPanel, starsStatus);
   async function loadStarsRefunds() {
     refreshStarsRefunds.disabled = true;

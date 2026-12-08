@@ -21,7 +21,7 @@ func (a *App) AdminWebPanel() model.AdminWebPanel {
 		installType = a.botCfg.Panel.InstallType
 	}
 	a.mu.Unlock()
-	return model.AdminWebPanel{URL: s.baseURL, Local: s.local, InstallType: installType, TokenSet: s.token != "", APIKeySet: s.apiKey != "", CookieSet: s.cookie != "", APIKeyFromEnv: s.fromEnv, SubscriptionDomain: a.subOverride()}
+	return model.AdminWebPanel{URL: s.baseURL, Local: s.local, InstallType: installType, TokenSet: s.token != "", APIKeySet: s.apiKey != "", CookieSet: s.cookie != "", TokenHint: model.SecretHint(s.token), APIKeyHint: model.SecretHint(s.apiKey), CookieHint: model.SecretHint(s.cookie), APIKeyFromEnv: s.fromEnv, SubscriptionDomain: a.subOverride()}
 }
 
 func (a *App) AdminWebPanelCheck(ctx context.Context) (int, error) {

@@ -7,7 +7,7 @@ const p2pSideColumn = h('div', {class: 'col'});
 {
   const p2pList = h('div', {class: 'list'});
   const p2pRefresh = button(t('Обновить'), null, 'btn sec');
-  const p2pCard = card('', h('div', {class: 'actions'}, p2pRefresh), p2pList);
+  const p2pCard = toolGroup(t('На проверке'), null, [p2pRefresh], p2pList);
   async function loadP2P() {
     const d = await request('/api/admin/p2p');
     p2pList.replaceChildren();

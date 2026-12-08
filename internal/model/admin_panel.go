@@ -15,6 +15,9 @@ type AdminWebPanel struct {
 	TokenSet           bool   `json:"token_set"`
 	APIKeySet          bool   `json:"api_key_set"`
 	CookieSet          bool   `json:"cookie_set"`
+	TokenHint          string `json:"token_hint"`
+	APIKeyHint         string `json:"api_key_hint"`
+	CookieHint         string `json:"cookie_hint"`
 	APIKeyFromEnv      bool   `json:"api_key_from_env"`
 	SubscriptionDomain string `json:"subscription_domain"`
 }

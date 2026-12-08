@@ -322,6 +322,17 @@ function field(label, control, hint) {
 function group(title, hint, ...children) {
   return h('section', {class: 'card'}, h('div', {class: 'card-head'}, text('h2', title), hint ? muted(hint) : null), ...children);
 }
+// Поле секрета: сохранённое значение видно точками, у длинного токена или
+// ключа — с последними 4 символами (их отдаёт сервер). Пустое поле значение
+// не меняет.
+function showSecret(input, isSet, hint) {
+  input.placeholder = isSet ? '••••••••' + (hint || '') : '';
+}
+// Группа с кнопками в шапке (обновить, очистить): кнопки справа от заголовка,
+// пояснение — строкой ниже.
+function toolGroup(title, hint, tools, ...children) {
+  return h('section', {class: 'card'}, h('div', {class: 'card-head'}, text('h2', title), ...tools, hint ? muted(hint) : null), ...children);
+}
 // Колонки карточек: на широком экране рядом, на узком — одна под другой
 // в порядке колонок. columns([a, b], [c]) — a и b слева, c справа.
 function columns(...cols) {

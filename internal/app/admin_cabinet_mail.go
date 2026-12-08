@@ -13,7 +13,7 @@ func (a *App) AdminWebMail() model.AdminWebMail {
 	cfg := model.BotConfig{Mail: a.mailCfg()}
 	cfg.NormalizeMail()
 	m := cfg.Mail
-	return model.AdminWebMail{Enabled: m.Enabled, Mode: m.Mode, From: m.From, FromName: m.FromName, Host: m.Host, Port: m.Port, User: m.User, TLS: m.TLS, APIURL: m.APIURL, PasswordSet: m.Password != "", APIKeySet: m.APIKey != "", Ready: m.MailReady()}
+	return model.AdminWebMail{Enabled: m.Enabled, Mode: m.Mode, From: m.From, FromName: m.FromName, Host: m.Host, Port: m.Port, User: m.User, TLS: m.TLS, APIURL: m.APIURL, PasswordSet: m.Password != "", APIKeySet: m.APIKey != "", APIKeyHint: model.SecretHint(m.APIKey), Ready: m.MailReady()}
 }
 
 func (a *App) AdminWebTestMail(ctx context.Context) error {

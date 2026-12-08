@@ -268,6 +268,7 @@ type AdminGatewaySettings struct {
 	Enabled     bool   `json:"enabled"`
 	Identifier  string `json:"identifier"`
 	SecretSet   bool   `json:"secret_set"`
+	SecretHint  string `json:"secret_hint"`
 	ReturnURL   string `json:"return_url"`
 	Currency    string `json:"currency"`
 	Asset       string `json:"asset"`
@@ -293,14 +294,17 @@ type AdminGatewayUpdate struct {
 }
 
 type AdminYooMoneySettings struct {
-	Enabled         bool   `json:"enabled"`
-	Receiver        string `json:"receiver"`
-	NotifySecretSet bool   `json:"notify_secret_set"`
-	TokenSet        bool   `json:"token_set"`
-	ClientID        string `json:"client_id"`
-	ClientSecretSet bool   `json:"client_secret_set"`
-	PayType         string `json:"pay_type"`
-	ReturnURL       string `json:"return_url"`
+	Enabled          bool   `json:"enabled"`
+	Receiver         string `json:"receiver"`
+	NotifySecretSet  bool   `json:"notify_secret_set"`
+	NotifySecretHint string `json:"notify_secret_hint"`
+	TokenSet         bool   `json:"token_set"`
+	TokenHint        string `json:"token_hint"`
+	ClientID         string `json:"client_id"`
+	ClientSecretSet  bool   `json:"client_secret_set"`
+	ClientSecretHint string `json:"client_secret_hint"`
+	PayType          string `json:"pay_type"`
+	ReturnURL        string `json:"return_url"`
 }
 
 type AdminYooMoneyUpdate struct {

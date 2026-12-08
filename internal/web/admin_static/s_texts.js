@@ -10,8 +10,8 @@
   const textsPrev = button(t('Назад'), null, 'btn sec sm'), textsNext = button(t('Вперёд'), null, 'btn sec sm');
   const textsPageInfo = h('span');
   const textsForm = h('form', {class: 'toolbar'}, h('label', {class: 'search'}, icon('search'), textsSearch), h('button', {class: 'btn', type: 'submit', text: t('Найти')}));
-  const textsCard = card('', muted(t('Текст редактируется без форматирования Telegram. Переменные указаны в фигурных скобках.')), textsForm,
-    h('div', {class: 'actions'}, textsResetAll), textsStatus, textsList, h('div', {class: 'pager'}, textsPageInfo, h('div', {class: 'pager-buttons'}, textsPrev, textsNext)));
+  const textsCard = toolGroup(t('Тексты бота'), t('Текст редактируется без форматирования Telegram. Переменные указаны в фигурных скобках.'), [textsResetAll], textsForm,
+    textsStatus, textsList, h('div', {class: 'pager'}, textsPageInfo, h('div', {class: 'pager-buttons'}, textsPrev, textsNext)));
   let textsPage = 0;
   const textsSeq = sequence();
   async function changeText(q) {

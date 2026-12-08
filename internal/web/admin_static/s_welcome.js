@@ -26,8 +26,9 @@
   const welcomeTextSave = button(t('Сохранить текст'), null, 'btn');
   const welcomeTextReload = button(t('Загрузить сохранённое приветствие'), null, 'btn sec');
   const welcomeTextInfo = statusLine();
-  welcomeEditor.append(welcomeText, h('div', {class: 'grid2'}, field(t('Формат выделенного текста'), welcomeStyle), welcomeLinkLabel),
-    h('div', {class: 'actions'}, welcomeFormat), welcomeFormattingList, welcomePreviewPanel, h('div', {class: 'actions'}, welcomeTextSave));
+  welcomeEditor.append(welcomeText, h('div', {class: 'inline-form'}, field(t('Формат выделенного текста'), welcomeStyle), welcomeLinkLabel, welcomeFormat),
+    welcomeFormattingList, welcomePreviewPanel);
+  welcomeTextSave.disabled = true;
   const welcomeURL = h('input', {placeholder: t('Ссылка на изображение; пусто — стандартное')});
   const welcomeImageSave = button(t('Сохранить ссылку'), null, 'btn sec');
   const welcomeInfo = statusLine();
@@ -36,10 +37,10 @@
   const welcomePreview = h('img', {alt: t('Предпросмотр изображения приветствия'), class: 'logo-preview', hidden: true});
   const welcomeCard = h('div', {class: 'cols wide-left'},
     h('div', {class: 'col'}, group(t('Текст приветствия'), t('Выделите текст и выберите формат. Форматирование из Telegram сохраняется на неизменённых фрагментах.'),
-      welcomeEditor, welcomeTextInfo, h('div', {class: 'actions'}, welcomeTextReload))),
+      welcomeEditor, h('div', {class: 'actions'}, welcomeTextSave, welcomeTextReload, welcomeTextInfo))),
     h('div', {class: 'col'}, group(t('Изображение'), t('Пустая ссылка возвращает стандартное изображение.'),
-      h('div', {class: 'inline-form'}, field(t('Ссылка на изображение приветствия'), welcomeURL), welcomeImageSave),
-      h('div', {class: 'inline-form'}, field(t('Изображение приветствия'), welcomeFile, t('Изображение отправляется боту в Telegram для сохранения.')), welcomeUpload), welcomePreview, welcomeInfo)));
+      h('div', {class: 'field-row'}, field(t('Ссылка на изображение приветствия'), welcomeURL), welcomeImageSave),
+      h('div', {class: 'field-row'}, field(t('Изображение приветствия'), welcomeFile, t('Изображение отправляется боту в Telegram для сохранения.')), welcomeUpload), welcomePreview, welcomeInfo)));
 
   let welcomeRevision = '', welcomeOriginalText = '', welcomeOriginalRanges = [], welcomePreviousText = '', welcomeRanges = [], welcomeDirty = false;
   const welcomeTextSeq = sequence(), welcomeImageSeq = sequence();
@@ -138,7 +139,7 @@
   const loadWelcomeGated = gatedLoad('loadWelcome', async (updateText = true) => {
     const imageCurrent = welcomeImageSeq();
     const textCurrent = updateText ? welcomeTextSeq() : () => false;
-    if (updateText) welcomeEditor.disabled = true;
+    if (updateText) welcomeEditor.disabled = welcomeTextSave.disabled = true;
     try {
       const data = await request('/api/admin/welcome');
       if (imageCurrent()) {
@@ -161,7 +162,7 @@
         renderWelcomeFormatting();
       }
     } finally {
-      if (updateText && textCurrent()) welcomeEditor.disabled = !welcomeRevision;
+      if (updateText && textCurrent()) welcomeEditor.disabled = welcomeTextSave.disabled = !welcomeRevision;
     }
   });
   const loadWelcome = updateText => loadWelcomeGated(updateText);
@@ -180,7 +181,7 @@
   };
   welcomeTextSave.onclick = async () => {
     if (!welcomeRevision || !await uiConfirm(t('Сохранить текст приветствия?'))) return;
-    welcomeEditor.disabled = welcomeTextReload.disabled = true;
+    welcomeEditor.disabled = welcomeTextSave.disabled = welcomeTextReload.disabled = true;
     try {
       const response = await fetch('/api/admin/welcome', {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
@@ -199,7 +200,7 @@
     } catch (_) {
       welcomeTextInfo.textContent = t('Не удалось сохранить текст. Проверьте диапазоны форматирования и ссылки.');
     } finally {
-      welcomeEditor.disabled = welcomeTextReload.disabled = false;
+      welcomeEditor.disabled = welcomeTextSave.disabled = welcomeTextReload.disabled = false;
     }
   };
   welcomeImageSave.onclick = async () => {

@@ -12,5 +12,6 @@ type AdminWebMail struct {
 	APIURL      string `json:"api_url"`
 	PasswordSet bool   `json:"password_set"`
 	APIKeySet   bool   `json:"api_key_set"`
+	APIKeyHint  string `json:"api_key_hint"`
 	Ready       bool   `json:"ready"`
 }

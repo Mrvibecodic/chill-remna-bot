@@ -23,7 +23,7 @@ async function downloadPost(path, filename) {
   const panelLogBody = h('div', {class: 'log'});
   const panelLogRefresh = button(t('Обновить'), null, 'btn sec');
   const panelLogClear = button(t('Очистить журнал'), null, 'btn sec danger-text');
-  const panelLogCard = card('', muted(t('Последние запросы; параметры запроса и текст ошибок скрыты.')), h('div', {class: 'actions'}, panelLogRefresh, panelLogClear), panelLogBody);
+  const panelLogCard = toolGroup(t('Запросы к панели'), t('Последние запросы; параметры запроса и текст ошибок скрыты.'), [panelLogRefresh, panelLogClear], panelLogBody);
   const panelLogErrorLabels = new Map([['canceled', 'Запрос отменён'], ['timeout', 'Тайм-аут соединения'], ['dns', 'Ошибка DNS'], ['tls', 'Ошибка TLS'], ['refused', 'Соединение отклонено'], ['network', 'Сетевая ошибка']]);
   async function loadPanelLog() {
     const d = await request('/api/admin/panel-log');
@@ -319,18 +319,19 @@ const backupMessage = statusLine();
   const backupInterval = h('select');
   for (const hours of [0, 1, 2, 4, 6, 12, 24]) backupInterval.append(option(String(hours), hours ? t('Каждые ') + hours + t(' ч') : t('Выключено')));
   const backupSave = button(t('Сохранить расписание'), null, 'btn');
-  const backupPassword = h('input', {type: 'password', autocomplete: 'new-password', placeholder: t('Новый пароль (8–128 символов)')});
+  const backupPassword = h('input', {type: 'password', autocomplete: 'new-password'});
   const backupPasswordSave = button(t('Изменить пароль'), null, 'btn sec');
   const backupDownload = button(t('Скачать зашифрованную копию'), null, 'btn sec');
   const backupPasswordStatus = statusLine();
   const backupPasswordCard = group(t('Пароль резервных копий'), t('Старые копии сохраняют прежний пароль.'),
-    h('div', {class: 'inline-form'}, field(t('Новый пароль резервных копий'), backupPassword), backupPasswordSave), backupPasswordStatus);
+    h('div', {class: 'field-row'}, field(t('Новый пароль резервных копий'), backupPassword, t('От 8 до 128 символов.')), backupPasswordSave), backupPasswordStatus);
   backupCard.append(backupState, h('div', {class: 'inline-form'}, field(t('Расписание'), backupInterval), backupSave), backupMessage, h('div', {class: 'actions'}, backupDownload));
   const loadBackup = gatedLoad('loadBackup', async () => {
     const d = await request('/api/admin/backup');
     backupInterval.value = String(d.hours);
     backupState.textContent = t('Пароль: ') + (d.password_set ? t('задан') : t('не задан')) + t(' · получатель: ') + (d.chat_id === '0' ? t('администратор') : d.chat_id) +
       (d.bot_set ? t(' · отправитель: ') + (d.bot_name || t('отдельный бот')) : t(' · отправитель: текущий бот')) + t(' · последняя копия: ') + (d.last_at || t('нет'));
+    showSecret(backupPassword, d.password_set);
     emit('backup-loaded', d);
   });
   needsLoad('loadBackup', backupSave);
@@ -416,7 +417,10 @@ const backupMessage = statusLine();
   backupDownload.after(backupSend);
   const backupDestCard = group(t('Получатель по расписанию'), t('При изменении получателя бот отправит проверочное сообщение.'),
     fields(field(t('Получатель резервных копий'), backupChat), field(t('Новый токен отдельного бота (необязательно)'), backupBot)), backupUseMain.wrap, backupDestStatus, h('div', {class: 'actions'}, backupDestSave));
-  on('backup-loaded', d => { backupChat.value = d.chat_id; });
+  on('backup-loaded', d => {
+    backupChat.value = d.chat_id;
+    showSecret(backupBot, d.bot_set, d.bot_hint);
+  });
   needsLoad('loadBackup', backupDestSave);
   backupDestSave.onclick = async () => {
     const id = backupChat.value.trim();
@@ -735,6 +739,8 @@ const backupMessage = statusLine();
       else i.value = String(d[k] ?? '');
     }
     showMailMode();
+    showSecret(mailPass, d.password_set);
+    showSecret(mailKey, d.api_key_set, d.api_key_hint);
     mailInfo.textContent = t('Пароль SMTP: ') + (d.password_set ? t('задан') : t('нет')) + t(' · ключ API: ') + (d.api_key_set ? t('задан') : t('нет')) + ' · ' + (d.ready ? t('настроено') : t('настройка неполная'));
   });
   needsLoad('loadMail', mailSave);
@@ -888,8 +894,8 @@ userCardPart('panel', 50, (id, area) => {
   const auditPrev = button(t('Назад'), null, 'btn sec sm'), auditNext = button(t('Вперёд'), null, 'btn sec sm');
   const auditPageInfo = h('span');
   const auditRefresh = button(t('Обновить'), null, 'btn sec');
-  const auditCard = card('', muted(t('Журнал показывает результат действий в вебе и поддерживаемых действий в Telegram. Для остальных действий Telegram показан факт запроса.')),
-    h('div', {class: 'actions'}, auditRefresh), auditList, h('div', {class: 'pager'}, auditPageInfo, h('div', {class: 'pager-buttons'}, auditPrev, auditNext)));
+  const auditCard = toolGroup(t('Действия администратора'), t('Журнал показывает результат действий в вебе и поддерживаемых действий в Telegram. Для остальных действий Telegram показан факт запроса.'),
+    [auditRefresh], auditList, h('div', {class: 'pager'}, auditPageInfo, h('div', {class: 'pager-buttons'}, auditPrev, auditNext)));
   let auditPage = 0;
   const auditSeq = sequence();
   async function loadAudit() {

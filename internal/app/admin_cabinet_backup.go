@@ -91,7 +91,7 @@ func (a *App) AdminWebRestoreApply(nonce, owner string) error {
 
 func (a *App) AdminWebBackup() model.AdminWebBackup {
 	c := a.backupCfg()
-	out := model.AdminWebBackup{Hours: c.Hours, ChatID: strconv.FormatInt(c.ChatID, 10), PasswordSet: c.Password != "", BotSet: c.BotToken != "", BotName: c.BotName, LastAt: c.LastAt}
+	out := model.AdminWebBackup{Hours: c.Hours, ChatID: strconv.FormatInt(c.ChatID, 10), PasswordSet: c.Password != "", BotSet: c.BotToken != "", BotHint: model.SecretHint(c.BotToken), BotName: c.BotName, LastAt: c.LastAt}
 	if g := a.restoreGuard(); g != nil {
 		out.AutoPayHeld, out.RestoreSynced = g.AutoPayHeld, g.Synced
 		if g.AutoPayHeld {

@@ -290,7 +290,7 @@ userCardPart('payments', 0, (id, area) => {
   payErrorsPeriod.value = '7';
   const payErrorsDownload = button(t('Скачать отчёт TXT'), null, 'btn sec');
   const payErrorsDownloadStatus = statusLine();
-  const payErrorsPanel = h('details', {class: 'group'}, text('summary', t('Ошибки платежей')), h('div', {class: 'actions'}, payErrorsRefresh), payErrorsStatus, payErrorsList,
+  const payErrorsPanel = h('details', {class: 'group'}, text('summary', t('Ошибки платежей')), h('div', {class: 'actions'}, payErrorsStatus, h('span', {class: 'sp'}), payErrorsRefresh), payErrorsList,
     h('div', {class: 'inline-form'}, field(t('Период отчёта'), payErrorsPeriod), payErrorsDownload), payErrorsDownloadStatus);
   async function loadPaymentErrors() {
     if (payErrorsRefresh.disabled) return;
@@ -321,14 +321,14 @@ userCardPart('payments', 0, (id, area) => {
       payErrorsDownload.disabled = payErrorsPeriod.disabled = false;
     }
   };
-  extendSection('payments', card(t('Журнал платежей'), payLogForm, h('div', {class: 'actions'}, payLogDownload), payLogDownloadStatus, payLogResults, payErrorsPanel));
+  extendSection('payments', toolGroup(t('Журнал платежей'), null, [payLogDownload], payLogForm, payLogDownloadStatus, payLogResults, payErrorsPanel));
 }
 
 {
   // Мой налог.
   const taxEnabled = checkbox(t('Автоматически регистрировать доход'));
   const taxLogin = h('input'), taxName = h('input');
-  const taxPass = h('input', {type: 'password', autocomplete: 'new-password', placeholder: t('Оставьте пустым, чтобы сохранить пароль')});
+  const taxPass = h('input', {type: 'password', autocomplete: 'new-password'});
   const taxInfo = statusLine();
   const taxSave = button(t('Сохранить'), null, 'btn');
   const taxCard = card('', taxEnabled.wrap, fields(field(t('Логин'), taxLogin), field(t('Новый пароль'), taxPass), field(t('Название услуги'), taxName)), taxInfo, h('div', {class: 'actions'}, taxSave));
@@ -338,6 +338,7 @@ userCardPart('payments', 0, (id, area) => {
     taxLogin.value = d.login;
     taxName.value = d.service_name;
     taxInfo.textContent = d.password_set ? t('Пароль задан.') : t('Пароль не задан.');
+    showSecret(taxPass, d.password_set);
   });
   needsLoad('loadTax', taxSave);
   taxSave.onclick = async () => {

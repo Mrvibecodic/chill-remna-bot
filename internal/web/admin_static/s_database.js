@@ -10,7 +10,7 @@
   const reconfigureMessage = statusLine();
   const reconfigureEditor = h('div');
   const reconfigurePanel = h('details', {class: 'group'}, reconfigureSummary, reconfigureMessage, reconfigureEditor);
-  const databaseCard = card('', h('div', {class: 'actions'}, databaseRefresh), databaseMessage, databaseEditor, reconfigurePanel);
+  const databaseCard = toolGroup(t('Рабочая база'), null, [databaseRefresh], databaseMessage, databaseEditor, reconfigurePanel);
   const databaseLabels = {sqlite: 'SQLite', postgres: 'PostgreSQL'};
   let databaseTimer, databaseDeadline = 0, databaseSubmitPending = false, databaseReconfiguring = false;
   const databaseSeq = sequence();
@@ -78,7 +78,7 @@
       reconfigurePanel.hidden = false;
       const targetKind = info.kind === 'sqlite' ? 'postgres' : 'sqlite';
       const targetName = databaseLabels[targetKind];
-      const form = h('form', {class: 'form'}, muted(t('Перенос заменит данные в целевой базе. Исходная база останется доступна для восстановления.')));
+      const form = h('form', {class: 'form sub'}, text('h3', t('Перенос базы')), muted(t('Перенос заменит данные в целевой базе. Исходная база останется доступна для восстановления.')));
       const dsn = h('input');
       if (targetKind === 'postgres') {
         Object.assign(dsn, {type: 'password', autocomplete: 'new-password', maxLength: 2048, required: !info.postgres_configured,

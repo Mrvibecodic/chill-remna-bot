@@ -25,7 +25,7 @@ func (a *App) AdminWebWebhook() model.AdminWebWebhook {
 		return model.AdminWebWebhook{}
 	}
 	w := a.botCfg.Webhook
-	return model.AdminWebWebhook{ListenAddr: w.ListenAddr, PublicBaseURL: w.PublicBaseURL, EffectiveBaseURL: a.publicBaseURLLocked(), Domain: w.Domain, TLS: w.TLS, SecretSet: w.RemnawaveSecret != ""}
+	return model.AdminWebWebhook{ListenAddr: w.ListenAddr, PublicBaseURL: w.PublicBaseURL, EffectiveBaseURL: a.publicBaseURLLocked(), Domain: w.Domain, TLS: w.TLS, SecretSet: w.RemnawaveSecret != "", SecretHint: model.SecretHint(w.RemnawaveSecret)}
 }
 
 func (a *App) AdminWebSetWebhook(ctx context.Context, base, domain string, tls bool, secret *string) error {

@@ -10,7 +10,7 @@ import (
 
 func (a *App) AdminWebYooMoney() model.AdminYooMoneySettings {
 	c := a.ymConfig()
-	return model.AdminYooMoneySettings{Enabled: c.Enabled, Receiver: c.Receiver, NotifySecretSet: c.NotifySecret != "", TokenSet: c.Token != "", ClientID: c.ClientID, ClientSecretSet: c.ClientSecret != "", PayType: yoomoney.PayTypeOrDefault(c.PayType), ReturnURL: c.ReturnURL}
+	return model.AdminYooMoneySettings{Enabled: c.Enabled, Receiver: c.Receiver, NotifySecretSet: c.NotifySecret != "", NotifySecretHint: model.SecretHint(c.NotifySecret), TokenSet: c.Token != "", TokenHint: model.SecretHint(c.Token), ClientID: c.ClientID, ClientSecretSet: c.ClientSecret != "", ClientSecretHint: model.SecretHint(c.ClientSecret), PayType: yoomoney.PayTypeOrDefault(c.PayType), ReturnURL: c.ReturnURL}
 }
 func (a *App) AdminWebYooMoneyAuthURL() (string, error) {
 	c := a.ymConfig()

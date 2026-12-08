@@ -244,7 +244,7 @@
   // Изображения разделов.
   const bannersBody = h('div', {class: 'banners'});
   const bannersReload = button(t('Обновить'), null, 'btn sec');
-  const bannersCard = card('', muted(t('Загрузка отправляет изображение боту в Telegram. После сброса используется встроенное изображение.')), h('div', {class: 'actions'}, bannersReload), bannersBody);
+  const bannersCard = toolGroup(t('Баннеры разделов'), t('Загрузка отправляет изображение боту в Telegram. После сброса используется встроенное изображение.'), [bannersReload], bannersBody);
   async function loadBanners() {
     const d = await request('/api/admin/banners');
     bannersBody.replaceChildren();

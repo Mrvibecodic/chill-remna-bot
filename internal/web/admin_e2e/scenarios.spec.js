@@ -182,3 +182,19 @@ test('обновление из кабинета: ход и итог видны 
   await expect(button(pane, 'Запустить обновление')).toBeEnabled();
   expect(api.errors).toEqual([]);
 });
+
+test('сохранённые секреты видны точками, у длинных токенов — с концом', async ({page}) => {
+  test.skip(MODE === 'old', 'только новая страница');
+  const api = await start(page, {routes: {
+    'GET /api/admin/panel': {json: {url: 'https://old.example', token_set: true, token_hint: 'ab12', api_key_set: false, cookie_set: true, cookie_hint: '', local: false}},
+    'GET /api/admin/moynalog': {json: {enabled: false, login: 'me', password_set: true, service_name: 'VPN'}},
+  }});
+  const panel = await open(page, 'panel');
+  const inputs = panel.locator('.field-row input[type=password]');
+  await expect(inputs.nth(0)).toHaveAttribute('placeholder', '••••••••ab12');
+  await expect(inputs.nth(1)).toHaveAttribute('placeholder', '');
+  await expect(inputs.nth(2)).toHaveAttribute('placeholder', '••••••••');
+  const tax = await open(page, 'tax');
+  await expect(tax.locator('input[type=password]')).toHaveAttribute('placeholder', '••••••••');
+  expect(api.errors).toEqual([]);
+});

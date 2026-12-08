@@ -16,4 +16,5 @@ type AdminWebWebhook struct {
 	Domain           string `json:"domain"`
 	TLS              bool   `json:"tls"`
 	SecretSet        bool   `json:"secret_set"`
+	SecretHint       string `json:"secret_hint"`
 }

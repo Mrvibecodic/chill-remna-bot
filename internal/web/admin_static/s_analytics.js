@@ -4,7 +4,7 @@
 {
   const analyticsBody = h('div');
   const analyticsRefresh = button(t('Обновить'), null, 'btn sec');
-  const analyticsCard = card('', h('div', {class: 'actions'}, analyticsRefresh), analyticsBody);
+  const analyticsCard = toolGroup(t('Сводка'), null, [analyticsRefresh], analyticsBody);
   async function loadAnalytics() {
     const d = await request('/api/admin/analytics');
     const tiles = h('div', {class: 'tiles'});
@@ -20,6 +20,7 @@
       methods.append(h('div', {class: 'bar-row'}, h('span', {text: method}),
         h('div', {class: 'meter'}, h('i', {style: {width: (count / totalCount * 100).toFixed(1) + '%'}})), h('b', {text: String(count)})));
     }
+    if (!entries.length) methods.append(muted(t('Оплат пока нет.')));
     analyticsBody.replaceChildren(tiles, text('h3', t('Способы оплаты')), methods);
   }
   const reloadAnalytics = () => loadAnalytics().catch(() => { analyticsBody.textContent = t('Не удалось загрузить аналитику.'); });
@@ -34,7 +35,7 @@
   const show = button(t('Показать период'), null, 'btn');
   const result = statusLine();
   const box = card(t('Произвольный период'), muted(t('Даты включительно, по московскому времени. Рублёвая выручка не учитывает повторно оплату с баланса.')),
-    h('div', {class: 'grid2'}, field(t('С даты'), from), field(t('По дату'), to)), h('div', {class: 'actions'}, show), result);
+    h('div', {class: 'inline-form'}, field(t('С даты'), from), field(t('По дату'), to), show), result);
   show.onclick = async () => {
     if (!from.value || !to.value || from.value > to.value) {
       result.textContent = t('Укажите корректный период.');

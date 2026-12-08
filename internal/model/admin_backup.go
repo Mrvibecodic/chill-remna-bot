@@ -5,6 +5,7 @@ type AdminWebBackup struct {
 	ChatID        string `json:"chat_id"`
 	PasswordSet   bool   `json:"password_set"`
 	BotSet        bool   `json:"bot_set"`
+	BotHint       string `json:"bot_hint"`
 	BotName       string `json:"bot_name"`
 	LastAt        string `json:"last_at"`
 	AutoPayHeld   bool   `json:"autopay_held"`

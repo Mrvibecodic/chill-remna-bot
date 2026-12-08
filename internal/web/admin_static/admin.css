@@ -65,9 +65,9 @@ select { appearance: none; -webkit-appearance: none; padding-right: 38px; cursor
 select[multiple] { background-image: none; padding-right: 12px; }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 input:disabled, select:disabled, textarea:disabled { opacity: .6; cursor: not-allowed; }
-input[type=file] { width: 100%; max-width: 100%; font-size: 14px; padding: 8px; border: 1.5px dashed var(--stroke-strong); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--muted); cursor: pointer; }
+input[type=file] { width: 100%; max-width: 100%; height: 42px; font-size: 14px; line-height: 1.2; padding: 3px 4px; border: 1.5px dashed var(--stroke-strong); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--muted); cursor: pointer; }
 input[type=file]:hover { border-color: var(--accent); }
-input[type=file]::file-selector-button { font: inherit; font-weight: 600; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid var(--stroke-strong); border-radius: 8px; padding: 7px 14px; margin-right: 12px; cursor: pointer; }
+input[type=file]::file-selector-button { font: inherit; font-weight: 600; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid var(--stroke-strong); border-radius: 8px; padding: 6px 14px; margin-right: 12px; cursor: pointer; }
 input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; flex: none; cursor: pointer; }
 input[type=radio] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; flex: none; }
 .field { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; min-width: 0; }
@@ -105,6 +105,8 @@ input[type=radio] { width: 18px; height: 18px; accent-color: var(--accent); marg
 .field-row > .btn { grid-column: 2; grid-row: 2; }
 .field-row > .field > small { grid-column: 1 / -1; grid-row: 3; }
 .field-row > [role=status] { grid-column: 1 / -1; font-size: 13.5px; }
+.field-row > .actions { grid-column: 2; grid-row: 2; margin: 0; flex-wrap: nowrap; }
+.field-row > p.muted { grid-column: 1 / -1; grid-row: 3; margin: 0; font-size: 13.5px; }
 .inline-form { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin: 10px 0; }
 .inline-form > * { flex: 1 1 200px; min-width: 0; }
 .inline-form > .btn, .inline-form > button { flex: 0 0 auto; }
@@ -298,6 +300,13 @@ button.tg-btn { cursor: pointer; color: var(--accent); font-weight: 600; }
 @container main (max-width: 959.98px) {
   .cols.interleave > .col { display: contents; }
 }
+/* На телефоне поле с кнопкой — во всю ширину, кнопки под полем и пояснением. */
+@container main (max-width: 599.98px) {
+  .field-row { grid-template-columns: minmax(0, 1fr); }
+  .field-row > .field > small { grid-row: 3; }
+  .field-row > .btn, .field-row > .actions { grid-column: 1; grid-row: 4; justify-self: start; }
+  .field-row > p.muted { grid-row: 5; }
+}
 /* Раздел из одной небольшой формы не растягивается на весь экран. */
 .pane.narrow > .card { max-width: 920px; }
 @container main (min-width: 960px) {
@@ -397,6 +406,7 @@ dialog.dlg::backdrop { background: var(--scrim); }
   .btn { min-height: 46px; }
   .btn.sm { min-height: 40px; }
   input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea { min-height: 46px; font-size: 16px; }
+  input[type=file] { height: 46px; padding: 5px; }
   .check { min-height: 46px; }
   .card { padding: 16px; border-radius: 14px; margin-bottom: 12px; }
   .card > .actions:last-child, .card > form:last-child > .actions:last-child, .card .actions.foot { margin: 16px -16px -16px; padding: 12px 16px; border-radius: 0 0 14px 14px; }

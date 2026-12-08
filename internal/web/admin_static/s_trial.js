@@ -26,11 +26,12 @@
   const resetUnused = checkbox(t('Возвращать неиспользованный триал'));
   trialFields.reset_unused = resetUnused.input;
   const resetFields = fields(field(t('Порог использованного трафика, %'), numberInput('reset_unused_pct', 99)), field(t('Максимум возвратов'), numberInput('reset_unused_max', 10)));
-  const trialSquads = muted('');
+  // Сквады выбираются и видны в соседней карточке; здесь — только итог загрузки.
+  const trialSquads = statusLine();
   const trialSave = button(t('Сохранить'), null, 'btn');
   const trialForm = group(t('Настройки триала'), null, trialSwitches, numbers,
     h('div', {class: 'sub'}, text('h3', t('Возврат неиспользованного триала')), resetUnused.wrap, resetFields),
-    trialSquads, h('div', {class: 'actions'}, trialSave));
+    h('div', {class: 'actions'}, trialSave, trialSquads));
 
   // Быстрая настройка: длительность, трафик, устройства и включение одним запросом.
   const quickTrialForm = h('form', {class: 'form'});
@@ -92,7 +93,7 @@
       if (input.type === 'checkbox') input.checked = !!data[key];
       else input.value = String(data[key] ?? (key === 'strategy' ? '' : 0));
     }
-    trialSquads.textContent = t('Выбранные сквады: ') + ((data.internal_squads || []).join(', ') || t('нет')) + (data.external_squad_uuid ? ' · ' + data.external_squad_uuid : '');
+    trialSquads.textContent = '';
     refreshQuickTrialDraft();
   });
   needsLoad('loadTrial', trialSave);

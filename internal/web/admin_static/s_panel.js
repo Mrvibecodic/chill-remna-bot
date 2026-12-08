@@ -21,9 +21,13 @@
     panelFields.replaceChildren();
     for (const [fieldKey, label, secret] of [['url', 'Новый адрес панели', false], ['token', 'Новый API-токен', true], ['api_key', 'Ключ прокси', true], ['cookie', 'Cookie прокси', true]]) {
       const input = h('input', {type: secret ? 'password' : 'text'});
-      if (secret) input.autocomplete = 'new-password';
+      if (secret) {
+        input.autocomplete = 'new-password';
+        showSecret(input, d[fieldKey + '_set'], d[fieldKey + '_hint']);
+      }
       const save = button(t('Сохранить'), null, 'btn sec');
-      const group = h('div', {class: 'sub'}, field(t(label), input));
+      // Одно поле — кнопки рядом с ним; адрес с токеном — кнопка под парой полей.
+      const group = h('div', {class: fieldKey === 'url' ? 'sub' : 'sub field-row'}, field(t(label), input));
       const tokenInput = h('input', {type: 'password', autocomplete: 'new-password'});
       if (fieldKey === 'url') group.append(field(t('API-токен новой панели (при смене сервера)'), tokenInput));
       const actions = h('div', {class: 'actions'}, save);
@@ -140,8 +144,8 @@
   const webhookGuide = h('div');
   const webhookCard = columns([
     group(t('Публичный адрес'), null, fields(field(t('Публичный адрес'), webhookBase), field(t('Домен встроенного HTTPS'), webhookDomain)),
-      switches(webhookTLS.wrap, webhookClear.wrap), field(t('Новый секрет панели (необязательно)'), webhookSecret), webhookInfo, h('div', {class: 'actions'}, webhookSave)),
-    group(t('Адреса вебхуков'), null, webhookAddresses, h('div', {class: 'actions'}, webhookGuideButton), webhookGuide),
+      switches(webhookTLS.wrap), field(t('Новый секрет панели (необязательно)'), webhookSecret), webhookClear.wrap, webhookInfo, h('div', {class: 'actions'}, webhookSave)),
+    toolGroup(t('Адреса вебхуков'), null, [webhookGuideButton], webhookAddresses, webhookGuide),
   ], [
     group(t('Порт и HTTPS'), null, h('div', {class: 'inline-form'}, field(t('Адрес прослушивания или порт'), webhookPort), webhookPortApply), h('div', {class: 'actions'}, webhookPublicApply)),
   ]);
@@ -150,6 +154,7 @@
     webhookBase.value = d.public_base_url;
     webhookDomain.value = d.domain;
     webhookTLS.input.checked = d.tls;
+    showSecret(webhookSecret, d.secret_set, d.secret_hint);
     webhookPort.value = d.listen_addr || ':8080';
     webhookInfo.textContent = t('Адрес прослушивания: ') + (d.listen_addr || ':8080') + t(' · секрет панели: ') + (d.secret_set ? t('задан') : t('не задан')) +
       t('. Изменение адреса может потребовать настройки прокси и перезапуска.');
