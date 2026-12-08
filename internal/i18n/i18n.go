@@ -1,12 +1,31 @@
 package i18n
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 const Fallback = "ru"
 
 var bundles = map[string]map[string]string{
 	"ru": ru,
 	"en": en,
+}
+
+type languageKey struct{}
+
+func WithLanguage(ctx context.Context, lang string) context.Context {
+	if _, ok := bundles[lang]; !ok {
+		return ctx
+	}
+	return context.WithValue(ctx, languageKey{}, lang)
+}
+
+func ContextLanguage(ctx context.Context, fallback string) string {
+	if lang, ok := ctx.Value(languageKey{}).(string); ok {
+		return lang
+	}
+	return fallback
 }
 
 func T(lang, key string, args ...any) string {
