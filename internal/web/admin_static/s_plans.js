@@ -34,11 +34,18 @@ async function loadPlans() {
   emit('plans-loaded', data.items || []);
 }
 // Кратко о тарифе в карточке списка: сроки с базовой ценой и лимиты.
+// Пустая валюта тарифа — валюта сетки, её странице не видно: цена без знака.
+function planPrice(plan, value) {
+  return value + (plan.Currency ? ' ' + plan.Currency : '');
+}
+function planTerm(d) {
+  return d.months ? d.months + t(' мес.') : (d.days || 0) + t(' дней');
+}
 function planSummary(p) {
-  const prices = (p.Durations || []).filter(d => d.base !== undefined && d.base !== '').map(d => d.months + t(' мес.') + ' — ' + d.base + ' ' + (p.Currency || '₽'));
-  const limits = [p.Kind === 'traffic' ? t('Пакет трафика') : '', t('трафик: ') + (p.TrafficGB ? p.TrafficGB + t(' ГБ') : t('безлимит')),
-    p.DeviceLimit ? t('устройств: ') + p.DeviceLimit : ''].filter(Boolean);
-  return h('div', {class: 'plan-meta'}, prices.length ? h('span', {text: prices.join(' · ')}) : null, h('span', {class: 'muted', text: limits.join(' · ')}));
+  if (p.Kind === 'traffic') return h('div', {class: 'plan-meta'}, h('span', {class: 'muted', text: t('Пакет трафика')}));
+  const prices = (p.Durations || []).filter(d => d.base).map(d => planTerm(d) + ' — ' + planPrice(p, d.base));
+  const limits = [t('трафик: ') + (p.TrafficGB ? p.TrafficGB + t(' ГБ') : t('безлимит')), p.DeviceLimit ? t('устройств: ') + p.DeviceLimit : ''].filter(Boolean);
+  return h('div', {class: 'plan-meta'}, h('span', {text: prices.length ? prices.join(' · ') : t('Сроков в продаже нет.')}), h('span', {class: 'muted', text: limits.join(' · ')}));
 }
 function reloadPlans() {
   return loadPlans().catch(() => { planItems.textContent = t('Не удалось загрузить тарифы.'); });
@@ -173,7 +180,7 @@ async function openPlanPricing(code) {
     planPricingCard.append(h('h3', {class: 'periods-title', text: t('Сроки')}), periods);
     for (const months of [1, 3, 6, 12]) {
       const duration = (plan.Durations || []).find(item => item.months === months) || {};
-      const group = h('details', {class: 'group'}, text('summary', months + t(' мес.') + (duration.base ? ' · ' + duration.base + ' ' + (plan.Currency || '₽') : '')));
+      const group = h('details', {class: 'group'}, text('summary', months + t(' мес.') + (duration.base ? ' · ' + planPrice(plan, duration.base) : '')));
       const inherit = {months, numeric: true, hint: t('0 — наследовать настройку тарифа.')};
       addField(group, t('Базовая цена'), 'base', duration.base, {months, hint: t('Пустая цена снимает период с продажи.')});
       addField(group, t('Цена перевода'), 'p2p', duration.p2p, {months, hint: t('Пустая цена — базовая цена.')});
