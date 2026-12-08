@@ -480,7 +480,7 @@ func (a *App) tributeRefunded(ctx context.Context, wh tributeWebhook) {
 	a.payLog(ctx, model.PayMethodTribute, extID, chatID, "refunded",
 		"возврат %s по покупке %q (причина: %s)%s", amount, extID, wh.Payload.RefundReason, wh.who())
 	if a.store != nil && extID != "" {
-		if err := a.store.SetPaymentStatus(ctx, extID, model.PaymentRefunded); err != nil {
+		if err := a.store.SetPaymentStatus(ctx, model.PayMethodTribute, extID, model.PaymentRefunded); err != nil {
 			a.log.Warn("платёж не помечен возвращённым", "err", err, "ext_id", extID)
 		}
 	}

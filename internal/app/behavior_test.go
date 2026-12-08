@@ -478,6 +478,28 @@ type fakeStore struct {
 	inviteUses []model.InviteUse
 	autopays   map[int64]*model.AutoPay
 	seq        int64
+	// pendingErr — ответ AddPendingInvoice; accessReqErr — RecordAccessRequest.
+	pendingErr   error
+	accessReqErr error
+}
+
+func (s *fakeStore) AddAdminAudit(context.Context, int64, string, string, string, int) error {
+	return nil
+}
+func (s *fakeStore) ListAdminAudit(context.Context, int, int) ([]model.AdminAuditEntry, int, error) {
+	return []model.AdminAuditEntry{}, 0, nil
+}
+
+func (s *fakeStore) RecordAccessRequest(context.Context, string, int64) error {
+	return s.accessReqErr
+}
+
+func (s *fakeStore) DecideAccessRequest(context.Context, string, int64, string, bool) (bool, error) {
+	return false, nil
+}
+
+func (s *fakeStore) ListAccessRequests(context.Context, string, int, int) ([]model.AdminAccessRequest, int, error) {
+	return []model.AdminAccessRequest{}, 0, nil
 }
 
 func (s *fakeStore) WhitelistAllUsers(context.Context) (int64, error) {
@@ -593,6 +615,15 @@ func (s *fakeStore) UseInvite(_ context.Context, code string, telegramID int64, 
 	}
 	inv.Used++
 	return true, nil
+}
+
+func (s *fakeStore) RedeemInvite(ctx context.Context, code string, telegramID int64) (bool, error) {
+	ok, err := s.UseInvite(ctx, code, telegramID, false)
+	if err != nil || !ok {
+		return false, err
+	}
+	_ = s.UpsertUser(ctx, telegramID)
+	return true, s.SetWhitelisted(ctx, telegramID, true)
 }
 
 func (s *fakeStore) InviteUses(_ context.Context, code string, limit, offset int) ([]model.InviteUse, int, error) {
@@ -762,6 +793,75 @@ func (s *fakeStore) PayLogsFiltered(_ context.Context, stages []string, since st
 
 func (s *fakeStore) PurgePayLogs(_ context.Context, _ string) error { return nil }
 
+func (s *fakeStore) StarsRefundStage(_ context.Context, chargeID string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.paylogs) - 1; i >= 0; i-- {
+		entry := s.paylogs[i]
+		if entry.ExtID == chargeID && entry.Method == model.PayMethodStars {
+			switch entry.Stage {
+			case model.StarsRefundStarted, model.StarsRefundCompleted:
+				return entry.Stage, nil
+			case model.StarsRefundRateLimited:
+				return "", nil
+			}
+		}
+	}
+	return "", nil
+}
+
+func (s *fakeStore) StarsRefundOffer(_ context.Context, chargeID string) (*model.PayLogEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.paylogs) - 1; i >= 0; i-- {
+		entry := s.paylogs[i]
+		if entry.ExtID == chargeID && entry.Method == model.PayMethodStars && entry.Stage == model.StarsRefundOffered {
+			return &entry, nil
+		}
+	}
+	return nil, nil
+}
+
+func (s *fakeStore) StarsRefundBlockedByPayment(_ context.Context, chargeID string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.pays {
+		if p.ExtID == chargeID && !starsManualPackRow(p) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func starsManualPackRow(p *model.Payment) bool {
+	return p.Method == model.PayMethodStars && p.Status == model.PaymentRejected && p.Comment == model.PaymentCommentPackManual
+}
+
+func (s *fakeStore) PendingStarsRefundOffers(_ context.Context) ([]model.PayLogEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := map[string]bool{}
+	for _, payment := range s.pays {
+		if !starsManualPackRow(payment) {
+			seen[payment.ExtID] = true
+		}
+	}
+	for _, entry := range s.paylogs {
+		if entry.Method == model.PayMethodStars && entry.Stage == model.StarsRefundCompleted {
+			seen[entry.ExtID] = true
+		}
+	}
+	var results []model.PayLogEntry
+	for i := len(s.paylogs) - 1; i >= 0; i-- {
+		entry := s.paylogs[i]
+		if entry.Method == model.PayMethodStars && entry.Stage == model.StarsRefundOffered && entry.ExtID != "" && !seen[entry.ExtID] {
+			seen[entry.ExtID] = true
+			results = append(results, entry)
+		}
+	}
+	return results, nil
+}
+
 func (s *fakeStore) AddTorrentReport(_ context.Context, r *model.TorrentReport) error {
 	if r.ID == 0 {
 		s.seq++
@@ -909,6 +1009,18 @@ func (s *fakeStore) UpsertUser(_ context.Context, id int64) error {
 		s.users[id] = &model.User{TelegramID: id}
 	}
 	return nil
+}
+func (s *fakeStore) ImportUser(_ context.Context, id int64, blocked bool, balance, refEarned int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.users == nil {
+		s.users = map[int64]*model.User{}
+	}
+	if s.users[id] != nil {
+		return false, nil
+	}
+	s.users[id] = &model.User{TelegramID: id, Blocked: blocked, Balance: balance, RefEarned: refEarned}
+	return true, nil
 }
 func (s *fakeStore) GetUser(_ context.Context, id int64) (*model.User, error) {
 	s.mu.Lock()
@@ -1079,19 +1191,19 @@ func (s *fakeStore) HasApprovedPurchase(_ context.Context, id int64) (bool, erro
 	return false, nil
 }
 
-// AddPaymentAndBalance — фейк той же атомарности: барьер по ext_id срабатывает
-// ДО денег, и при дубле баланс не трогается вовсе.
-func (s *fakeStore) SetPaymentStatus(_ context.Context, extID, status string) error {
+func (s *fakeStore) SetPaymentStatus(_ context.Context, method, extID, status string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, p := range s.pays {
-		if p.ExtID != "" && p.ExtID == extID {
+		if p.Method == method && p.ExtID != "" && p.ExtID == extID {
 			p.Status = status
 		}
 	}
 	return nil
 }
 
+// AddPaymentAndBalance — фейк той же атомарности: барьер по ext_id срабатывает
+// ДО денег, и при дубле баланс не трогается вовсе.
 func (s *fakeStore) AddPaymentAndBalance(ctx context.Context, p *model.Payment, kopecks int64) error {
 	// Своего замка нет намеренно: обе половины запирают его сами, а он не
 	// реентерабельный. Для теста важно, что барьер по ext_id внутри AddPayment
@@ -1670,6 +1782,13 @@ func (s *fakeStore) SetWebDenied(_ context.Context, tgID int64, denied bool) err
 	}
 	return nil
 }
+func (s *fakeStore) SetWebDecision(_ context.Context, tgID int64, approved bool) error {
+	if s.users == nil || s.users[tgID] == nil {
+		return errors.New("user not found")
+	}
+	s.users[tgID].WebApproved, s.users[tgID].WebDenied = approved, !approved
+	return nil
+}
 func (s *fakeStore) GetWebUserByEmail(_ context.Context, email string) (*model.WebUser, error) {
 	if s.webUsers != nil {
 		if u, ok := s.webUsers[email]; ok {
@@ -2220,6 +2339,9 @@ func (s *fakeStore) DeleteMediaFileID(_ context.Context, section string) error {
 }
 
 func (s *fakeStore) AddPendingInvoice(_ context.Context, p *model.PendingInvoice) error {
+	if s.pendingErr != nil {
+		return s.pendingErr
+	}
 	if s.pending == nil {
 		s.pending = map[int64]*model.PendingInvoice{}
 	}
@@ -2650,6 +2772,9 @@ func TestUsersAdmin_DeleteDisablesInPanel(t *testing.T) {
 
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"response":[{"uuid":"u-555","tag":"CHILLBOT","username":"tg_555","subscriptionUrl":"https://x/sub/y"}]}`))
+		case strings.HasPrefix(r.URL.Path, "/api/users/by-username/"):
+			// Доп-подписки нет: панель отвечает «не найден».
+			w.WriteHeader(http.StatusNotFound)
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/users/"):
 			deleteHits++
 			w.WriteHeader(http.StatusOK)

@@ -416,3 +416,93 @@ func TestInviteUses(t *testing.T) {
 		}
 	})
 }
+
+// RedeemInvite: активация и выдача доступа — одна транзакция. Сбой выдачи
+// оставляет приглашение нетронутым, повтор проходит.
+func TestRedeemInviteAtomic(t *testing.T) {
+	eachStore(t, func(t *testing.T, st Storage) {
+		ctx := context.Background()
+		var b *base
+		switch s := st.(type) {
+		case *sqliteStore:
+			b = &s.base
+		case *pgStore:
+			b = &s.base
+		default:
+			t.Fatalf("хранилище %T", st)
+		}
+		if err := st.CreateInvite(ctx, &model.Invite{Code: "one", MaxUses: 1}); err != nil {
+			t.Fatal(err)
+		}
+		const id int64 = 1000000001
+		failGrant := []string{
+			"CREATE TRIGGER no_grant BEFORE UPDATE OF whitelisted ON users BEGIN SELECT RAISE(ABORT, 'нет записи'); END",
+		}
+		dropGrant := []string{"DROP TRIGGER no_grant"}
+		if b.kind == model.DBPostgres {
+			failGrant = []string{
+				"CREATE FUNCTION no_grant() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'нет записи'; END $$ LANGUAGE plpgsql",
+				"CREATE TRIGGER no_grant BEFORE UPDATE OF whitelisted ON users FOR EACH ROW EXECUTE FUNCTION no_grant()",
+			}
+			dropGrant = []string{"DROP TRIGGER IF EXISTS no_grant ON users", "DROP FUNCTION IF EXISTS no_grant()"}
+		}
+		drop := func() {
+			for _, q := range dropGrant {
+				_, _ = b.db.ExecContext(ctx, q)
+			}
+		}
+		t.Cleanup(drop)
+		for _, q := range failGrant {
+			if _, err := b.db.ExecContext(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ok, err := st.RedeemInvite(ctx, "one", id); err == nil || ok {
+			t.Fatalf("сбой выдачи доступа не дошёл: ok=%v err=%v", ok, err)
+		}
+		inv, _ := st.GetInvite(ctx, "one")
+		if inv == nil || inv.Used != 0 {
+			t.Fatalf("активация списана без выданного доступа: %+v", inv)
+		}
+		if u, _ := st.GetUser(ctx, id); u != nil {
+			t.Fatalf("строка пользователя осталась после отката: %+v", u)
+		}
+		drop()
+		if ok, err := st.RedeemInvite(ctx, "one", id); err != nil || !ok {
+			t.Fatalf("повтор: ok=%v err=%v", ok, err)
+		}
+		if u, _ := st.GetUser(ctx, id); u == nil || !u.Whitelisted {
+			t.Fatalf("после активации нет доступа: %+v", u)
+		}
+		if inv, _ := st.GetInvite(ctx, "one"); inv == nil || inv.Used != 1 {
+			t.Fatalf("активация: %+v", inv)
+		}
+		if ok, _ := st.RedeemInvite(ctx, "one", 1000000002); ok {
+			t.Fatal("одноразовое приглашение сработало дважды")
+		}
+	})
+}
+
+// ImportUser заводит строку сразу с суммами и блокировкой; на существующей
+// ничего не меняет.
+func TestImportUser(t *testing.T) {
+	eachStore(t, func(t *testing.T, st Storage) {
+		ctx := context.Background()
+		const id int64 = 1000000021
+		ok, err := st.ImportUser(ctx, id, true, 5000, 700)
+		if err != nil || !ok {
+			t.Fatalf("ok=%v err=%v", ok, err)
+		}
+		u, err := st.GetUser(ctx, id)
+		if err != nil || u == nil || !u.Blocked || u.Balance != 5000 || u.RefEarned != 700 {
+			t.Fatalf("user=%+v err=%v", u, err)
+		}
+		if ok, err := st.ImportUser(ctx, id, false, 9000, 9000); err != nil || ok {
+			t.Fatalf("повтор: ok=%v err=%v", ok, err)
+		}
+		u, _ = st.GetUser(ctx, id)
+		if !u.Blocked || u.Balance != 5000 || u.RefEarned != 700 {
+			t.Fatalf("повтор изменил строку: %+v", u)
+		}
+	})
+}

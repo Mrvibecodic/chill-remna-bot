@@ -77,7 +77,7 @@ func (a *App) reconcileStarTx(ctx context.Context, tx *models.StarTransaction) {
 	if tx.Receiver != nil {
 		if a.store != nil {
 			if done, _ := a.store.PaymentByExtID(ctx, tx.ID); done {
-				if err := a.store.SetPaymentStatus(ctx, tx.ID, model.PaymentRefunded); err != nil {
+				if err := a.store.SetPaymentStatus(ctx, model.PayMethodStars, tx.ID, model.PaymentRefunded); err != nil {
 					a.log.Warn("сверка звёзд: платёж не помечен возвращённым", "err", err, "id", tx.ID)
 				}
 			}

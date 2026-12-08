@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strconv"
+	"time"
 
 	"remnabot/internal/crypto"
 	"remnabot/internal/model"
@@ -18,7 +19,10 @@ func openPostgres(dsn string, crypter *crypto.Crypter) (Storage, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(10)
-	if err := db.Ping(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
 	return &pgStore{base{

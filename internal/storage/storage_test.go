@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"remnabot/internal/crypto"
@@ -470,6 +471,36 @@ func TestPaymentsLog(t *testing.T) {
 	})
 }
 
+func TestListPaymentsByExternalID(t *testing.T) {
+	eachStore(t, func(t *testing.T, st Storage) {
+		ctx := context.Background()
+		search := st.(interface {
+			ListPaymentsByExternalID(context.Context, string, int, int) ([]model.Payment, int, error)
+		})
+		for _, p := range []model.Payment{
+			{TelegramID: 1, Method: model.PayMethodStars, ExtID: "external-1"},
+			{TelegramID: 2, Method: model.PayMethodP2P, ExtID: "external-1"},
+			{TelegramID: 3, Method: model.PayMethodP2P, ExtID: "external-12"},
+		} {
+			if err := st.AddPayment(ctx, &p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		first, total, err := search.ListPaymentsByExternalID(ctx, "external-1", 1, 0)
+		if err != nil || total != 2 || len(first) != 1 {
+			t.Fatalf("first page: total=%d items=%v err=%v", total, first, err)
+		}
+		second, total, err := search.ListPaymentsByExternalID(ctx, "external-1", 1, 1)
+		if err != nil || total != 2 || len(second) != 1 || first[0].ID == second[0].ID {
+			t.Fatalf("second page: total=%d items=%v err=%v", total, second, err)
+		}
+		empty, total, err := search.ListPaymentsByExternalID(ctx, "external", 20, 0)
+		if err != nil || total != 0 || len(empty) != 0 {
+			t.Fatalf("exact match: total=%d items=%v err=%v", total, empty, err)
+		}
+	})
+}
+
 // PayLogsFiltered отбирает НА СТОРОНЕ БД и отдаёт полное число подходящих
 // записей — без этого выгрузка на нагруженном боте молча теряла бы всё, что не
 // поместилось в лимит.
@@ -535,6 +566,74 @@ func TestPayLogsFiltered(t *testing.T) {
 		}
 		if total != 52 {
 			t.Fatalf("без фильтра по этапам: total=%d (ожидалось 52)", total)
+		}
+	})
+}
+
+func TestStarsRefundOffersAndGuardsSurvivePayLogPurge(t *testing.T) {
+	eachStore(t, func(t *testing.T, st Storage) {
+		ctx := context.Background()
+		add := func(charge, stage, detail string) {
+			t.Helper()
+			if err := st.AddPayLog(ctx, &model.PayLogEntry{
+				ExtID: charge, TelegramID: 555, Method: model.PayMethodStars,
+				Stage: stage, Detail: detail, CreatedAt: "2024-01-01T00:00:00Z",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		add("stuck", model.StarsRefundOffered, "20")
+		add("stuck", model.StarsRefundOffered, "25")
+		add("stuck", model.StarsRefundStarted, "")
+		add("rate-limited", model.StarsRefundOffered, "35")
+		add("rate-limited", model.StarsRefundStarted, "")
+		add("rate-limited", model.StarsRefundRateLimited, "")
+		add("paid", model.StarsRefundOffered, "45")
+		if err := st.AddPayment(ctx, &model.Payment{
+			TelegramID: 555, Method: model.PayMethodStars, Amount: "45 ⭐", Status: model.PaymentPaid, ExtID: "paid",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		add("manual-pack", model.StarsRefundOffered, "65")
+		if err := st.AddPayment(ctx, &model.Payment{
+			TelegramID: 555, Method: model.PayMethodStars, Amount: "65 ⭐", Status: model.PaymentRejected,
+			ExtID: "manual-pack", Comment: model.PaymentCommentPackManual,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for charge, want := range map[string]bool{"manual-pack": false, "paid": true, "stuck": false} {
+			if got, err := st.StarsRefundBlockedByPayment(ctx, charge); err != nil || got != want {
+				t.Fatalf("%s: blocked=%v err=%v", charge, got, err)
+			}
+		}
+		for i := range 101 {
+			charge := "returned-" + strconv.Itoa(i)
+			add(charge, model.StarsRefundOffered, "55")
+			add(charge, model.StarsRefundStarted, "")
+			add(charge, model.StarsRefundCompleted, "")
+		}
+		checkOffers := func() {
+			t.Helper()
+			offers, err := st.PendingStarsRefundOffers(ctx)
+			if err != nil || len(offers) != 3 || offers[0].ExtID != "manual-pack" || offers[1].ExtID != "rate-limited" || offers[2].ExtID != "stuck" || offers[2].Detail != "25" {
+				t.Fatalf("unresolved offers: %+v, %v", offers, err)
+			}
+		}
+		checkOffers()
+		if err := st.PurgePayLogs(ctx, "2025-01-01T00:00:00Z"); err != nil {
+			t.Fatal(err)
+		}
+		checkOffers()
+		for charge, want := range map[string]string{
+			"stuck": model.StarsRefundStarted, "returned-0": model.StarsRefundCompleted, "rate-limited": "",
+		} {
+			got, err := st.StarsRefundStage(ctx, charge)
+			if err != nil || got != want {
+				t.Errorf("%s refund guard = %q, want %q, error %v", charge, got, want, err)
+			}
+		}
+		if offer, err := st.StarsRefundOffer(ctx, "returned-0"); err != nil || offer != nil {
+			t.Fatalf("resolved offer survived purge: %+v, %v", offer, err)
 		}
 	})
 }
@@ -1262,6 +1361,40 @@ func TestAddPaymentAndBalanceAtomic(t *testing.T) {
 		}
 		if u, _ := st.GetUser(ctx, fresh); u == nil || u.Balance != 70000 {
 			t.Fatalf("новый пользователь: %+v", u)
+		}
+	})
+}
+
+func TestGeneratedRecordIDsUniqueConcurrently(t *testing.T) {
+	const count = 1000
+	ids := make(chan int64, count)
+	var wg sync.WaitGroup
+	for i := 0; i < count; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); ids <- nextRecordID() }()
+	}
+	wg.Wait()
+	close(ids)
+	seen := make(map[int64]bool, count)
+	for id := range ids {
+		if seen[id] {
+			t.Fatalf("duplicate ID %d", id)
+		}
+		seen[id] = true
+	}
+}
+
+func TestAdminAuditPersistsAndPaginates(t *testing.T) {
+	eachStore(t, func(t *testing.T, st Storage) {
+		ctx := context.Background()
+		for i := 0; i < 3; i++ {
+			if err := st.AddAdminAudit(ctx, 42, "web", "POST /api/admin/users/{id}/access", "123", 200); err != nil {
+				t.Fatal(err)
+			}
+		}
+		items, total, err := st.ListAdminAudit(ctx, 2, 1)
+		if err != nil || total != 3 || len(items) != 2 || items[0].ActorID != "42" || items[0].Target != "123" {
+			t.Fatalf("items=%+v total=%d err=%v", items, total, err)
 		}
 	})
 }

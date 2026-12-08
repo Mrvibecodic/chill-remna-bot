@@ -136,7 +136,7 @@ func (a *App) ykRefunded(ctx context.Context, extID string, chatID int64, pay *y
 		"по платежу возвращено %s — выдача не проводится", amount)
 	if a.store != nil {
 		a.resolveExt(ctx, a.store, extID)
-		if err := a.store.SetPaymentStatus(ctx, extID, model.PaymentRefunded); err != nil {
+		if err := a.store.SetPaymentStatus(ctx, model.PayMethodYooKassa, extID, model.PaymentRefunded); err != nil {
 			a.log.Warn("платёж не помечен возвращённым", "err", err, "ext_id", extID)
 		}
 	}

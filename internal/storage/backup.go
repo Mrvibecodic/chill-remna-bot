@@ -77,7 +77,15 @@ var backupTables = []string{
 	"torrent_reports",
 	"torrent_strikes",
 	"screen_state",
+	"admin_audit",
 }
+
+// keptOnRestore — таблицы, которые восстановление не очищает, а дополняет
+// строками архива. Журнал действий администратора — история, а не состояние:
+// откат базы к дате архива не должен стирать записи после неё, включая
+// запись о самом восстановлении. Ключ id строк журнала уникален между
+// базами (время в наносекундах), поэтому строки архива просто доливаются.
+var keptOnRestore = map[string]bool{"admin_audit": true}
 
 var (
 	// ErrBackupFormat — файл не бэкап бота или повреждён.
@@ -746,10 +754,12 @@ func restoreValue(v any, c colInfo) (any, error) {
 // guard — метка восстановления: пишется в состояние бэкапа в той же
 // транзакции, что и замена (метка не может разойтись с самой заменой).
 func (b *base) RestoreBackup(ctx context.Context, open func() (io.Reader, error), guard *model.RestoreGuard) error {
-	return b.restoreBackup(ctx, open, guard, true)
+	return b.restoreBackup(ctx, open, guard, true, true)
 }
 
-func (b *base) restoreBackup(ctx context.Context, open func() (io.Reader, error), guard *model.RestoreGuard, strict bool) error {
+// keep — оставить строки таблиц keptOnRestore, дополнив их строками архива.
+// Перенос базы между движками (Transfer) переносит всё как есть.
+func (b *base) restoreBackup(ctx context.Context, open func() (io.Reader, error), guard *model.RestoreGuard, strict, keep bool) error {
 	info, err := b.checkBackup(ctx, open, strict)
 	if err != nil {
 		return err
@@ -765,6 +775,9 @@ func (b *base) restoreBackup(ctx context.Context, open func() (io.Reader, error)
 	defer func() { _ = tx.Rollback() }()
 
 	for _, t := range backupTables {
+		if keep && keptOnRestore[t] {
+			continue
+		}
 		// #nosec G202 -- имя таблицы из фиксированного backupTables
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+t); err != nil {
 			return fmt.Errorf("очистка %s: %w", t, err)
@@ -812,8 +825,12 @@ func (b *base) restoreBackup(ctx context.Context, open func() (io.Reader, error)
 					}
 				}
 			}
+			q := "INSERT INTO " + name + " (" + quoteCols(cols) + ") VALUES (" + strings.Join(ph, ", ") + ")"
+			if keep && keptOnRestore[name] {
+				q += " ON CONFLICT DO NOTHING"
+			}
 			// #nosec G202 -- имя таблицы проверено по backupTables, колонки — по схеме базы, значения идут параметрами
-			s, err := tx.PrepareContext(ctx, "INSERT INTO "+name+" ("+quoteCols(cols)+") VALUES ("+strings.Join(ph, ", ")+")")
+			s, err := tx.PrepareContext(ctx, q)
 			if err != nil {
 				return fmt.Errorf("вставка в %s: %w", name, err)
 			}

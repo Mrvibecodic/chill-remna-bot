@@ -239,7 +239,7 @@ func (a *App) handleRefundedPayment(ctx context.Context, m *models.Message) {
 	// «оплаченным»: человек считался покупателем, тариф «только новым» ему был
 	// закрыт, а возвращённые звёзды продолжали числиться выручкой.
 	if a.store != nil && rp.TelegramPaymentChargeID != "" {
-		if err := a.store.SetPaymentStatus(ctx, rp.TelegramPaymentChargeID, model.PaymentRefunded); err != nil {
+		if err := a.store.SetPaymentStatus(ctx, model.PayMethodStars, rp.TelegramPaymentChargeID, model.PaymentRefunded); err != nil {
 			a.log.Warn("платёж не помечен возвращённым", "err", err, "charge_id", rp.TelegramPaymentChargeID)
 		}
 	}
@@ -396,7 +396,7 @@ func (a *App) starsRefund(ctx context.Context, adminID int64, arg string) {
 	// безвредна.
 	a.payLog(ctx, model.PayMethodStars, chargeID, payerID, "refunded", "возврат сделан админом")
 	if a.store != nil {
-		if serr := a.store.SetPaymentStatus(ctx, chargeID, model.PaymentRefunded); serr != nil {
+		if serr := a.store.SetPaymentStatus(ctx, model.PayMethodStars, chargeID, model.PaymentRefunded); serr != nil {
 			a.log.Warn("платёж не помечен возвращённым", "err", serr, "charge_id", chargeID)
 		}
 	}
