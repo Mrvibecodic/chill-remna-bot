@@ -762,16 +762,17 @@ function planAddSubTab(p) {
   // а «Как в общих» и «Включена» при нём работают одинаково.
   request('/api/admin/addsub').then(g => {
     const inherit = mode.options[0];
-    inherit.textContent = t('Как в общих') + ' (' + (g.enabled ? t('включена') : t('выключена')) + ')';
+    inherit.textContent = (g.enabled ? t('Включена') : t('Выключена')) + ' (' + t('общие настройки') + ')';
     modeHint.textContent = g.enabled
-      ? t('«Как в общих» и «Включена» работают одинаково; «Выключена» убирает опцию из тарифа.')
+      ? t('«Выключена» убирает опцию из этого тарифа.')
       : t('Общий переключатель выключен — опции нет ни у одного тарифа.');
-    traffic.placeholder = t('как в общих') + ': ' + (g.traffic_gb > 0 ? g.traffic_gb + ' ' + t('ГБ') : t('безлимит'));
-    if (g.name) name.placeholder = t('как в общих') + ': ' + g.name;
-    if (g.description) desc.placeholder = t('как в общих') + ': ' + g.description;
+    const general = v => v + ' (' + t('общие настройки') + ')';
+    traffic.placeholder = general(g.traffic_gb > 0 ? g.traffic_gb + ' ' + t('ГБ') : t('безлимит'));
+    if (g.name) name.placeholder = general(g.name);
+    if (g.description) desc.placeholder = general(g.description);
     squadsLive.then(live => {
       const list = (g.squads || []).map(id => live[id] || id);
-      squadsHint.textContent = t('Ничего не выбрано — как в общих') + ': ' + (list.length ? list.join(', ') : t('сквады не выбраны')) + '.';
+      squadsHint.textContent = t('Ничего не выбрано') + ' — ' + general(list.length ? list.join(', ') : t('сквады не выбраны')) + '.';
     }).catch(() => {});
   }).catch(() => {});
   const view = h('div', {class: 'plan-tab grid2'},
