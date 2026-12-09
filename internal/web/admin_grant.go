@@ -37,9 +37,7 @@ func (s *Server) handleAdminGrantOptions(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) adminGrantRequest(w http.ResponseWriter, r *http.Request) (adminGrantProvider, int64, bool) {
-	w.Header().Set("Cache-Control", "no-store")
-	if !s.adminRequestSafe(r) || !s.getAdminSession(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !s.adminWrite(w, r) {
 		return nil, 0, false
 	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -47,12 +45,8 @@ func (s *Server) adminGrantRequest(w http.ResponseWriter, r *http.Request) (admi
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return nil, 0, false
 	}
-	p, ok := s.handlers.(adminGrantProvider)
-	if !ok {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-		return nil, 0, false
-	}
-	return p, id, true
+	p, ok := adminProvider[adminGrantProvider](s, w)
+	return p, id, ok
 }
 func (s *Server) handleAdminGrantPreview(w http.ResponseWriter, r *http.Request) {
 	p, id, ok := s.adminGrantRequest(w, r)

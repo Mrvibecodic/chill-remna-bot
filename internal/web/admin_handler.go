@@ -34,3 +34,21 @@ func adminProvider[T any](s *Server, w http.ResponseWriter) (T, bool) {
 	}
 	return p, ok
 }
+
+// adminAllowed — adminWrite для изменения, adminRead для чтения: для
+// обработчиков, которые на одном маршруте и читают, и пишут.
+func (s *Server) adminAllowed(w http.ResponseWriter, r *http.Request, mutate bool) bool {
+	if mutate {
+		return s.adminWrite(w, r)
+	}
+	return s.adminRead(w, r)
+}
+
+// adminAccess проверяет доступ и возвращает провайдер одним вызовом.
+func adminAccess[T any](s *Server, w http.ResponseWriter, r *http.Request, mutate bool) (T, bool) {
+	if !s.adminAllowed(w, r, mutate) {
+		var zero T
+		return zero, false
+	}
+	return adminProvider[T](s, w)
+}

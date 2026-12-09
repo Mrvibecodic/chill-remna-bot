@@ -14,21 +14,8 @@ type adminInvitesProvider interface {
 	AdminWebInviteUses(context.Context, string, int) ([]model.InviteUse, int, error)
 }
 
-func (s *Server) adminInvites(w http.ResponseWriter, r *http.Request, mutate bool) (adminInvitesProvider, bool) {
-	w.Header().Set("Cache-Control", "no-store")
-	if !s.getAdminSession(r) || (mutate && !s.adminRequestSafe(r)) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return nil, false
-	}
-	p, ok := s.handlers.(adminInvitesProvider)
-	if !ok {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-		return nil, false
-	}
-	return p, true
-}
 func (s *Server) handleAdminInvites(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminInvites(w, r, false)
+	p, ok := adminAccess[adminInvitesProvider](s, w, r, false)
 	if !ok {
 		return
 	}
@@ -44,7 +31,7 @@ func (s *Server) handleAdminInvites(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "bot_username": username})
 }
 func (s *Server) handleAdminInviteCreate(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminInvites(w, r, true)
+	p, ok := adminAccess[adminInvitesProvider](s, w, r, true)
 	if !ok {
 		return
 	}
@@ -73,7 +60,7 @@ func (s *Server) handleAdminInviteDelete(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleAdminInviteEdit(w http.ResponseWriter, r *http.Request, action string) {
-	p, ok := s.adminInvites(w, r, true)
+	p, ok := adminAccess[adminInvitesProvider](s, w, r, true)
 	if !ok {
 		return
 	}
@@ -92,7 +79,7 @@ func (s *Server) handleAdminInviteEdit(w http.ResponseWriter, r *http.Request, a
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 func (s *Server) handleAdminInviteUses(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminInvites(w, r, false)
+	p, ok := adminAccess[adminInvitesProvider](s, w, r, false)
 	if !ok {
 		return
 	}

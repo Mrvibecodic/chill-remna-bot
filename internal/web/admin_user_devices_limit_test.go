@@ -34,7 +34,7 @@ func TestAdminUserDeviceLimitProtection(t *testing.T) {
 		auth, safe   bool
 		status       int
 	}{
-		{"GET", "", false, false, 403}, {"GET", "", true, false, 200},
+		{"GET", "", false, false, 401}, {"GET", "", true, false, 200},
 		{"POST", `{"ref":"ref","expected":"default","limit":"0","confirm":true}`, true, false, 403},
 		{"POST", `{"ref":"ref","expected":"default","limit":"0","confirm":false}`, true, true, 400},
 		{"POST", `{"ref":"ref","expected":"default","limit":"0","confirm":true,"other":1}`, true, true, 400},

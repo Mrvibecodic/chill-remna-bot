@@ -14,28 +14,14 @@ type adminBannersProvider interface {
 	AdminWebBannerReset(context.Context, string) error
 }
 
-func (s *Server) adminBanners(w http.ResponseWriter, r *http.Request, mutate bool) (adminBannersProvider, bool) {
-	w.Header().Set("Cache-Control", "no-store")
-	if !s.getAdminSession(r) || (mutate && !s.adminRequestSafe(r)) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return nil, false
-	}
-	p, ok := s.handlers.(adminBannersProvider)
-	if !ok {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-		return nil, false
-	}
-	return p, true
-}
-
 func (s *Server) handleAdminBanners(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminBanners(w, r, false)
+	p, ok := adminAccess[adminBannersProvider](s, w, r, false)
 	if ok {
 		writeJSON(w, http.StatusOK, map[string]any{"items": p.AdminWebBanners()})
 	}
 }
 func (s *Server) handleAdminBannerImage(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminBanners(w, r, false)
+	p, ok := adminAccess[adminBannersProvider](s, w, r, false)
 	if !ok {
 		return
 	}
@@ -54,7 +40,7 @@ func (s *Server) handleAdminBannerImage(w http.ResponseWriter, r *http.Request) 
 	_, _ = w.Write(data)
 }
 func (s *Server) handleAdminBannerUpload(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminBanners(w, r, true)
+	p, ok := adminAccess[adminBannersProvider](s, w, r, true)
 	if !ok {
 		return
 	}
@@ -70,7 +56,7 @@ func (s *Server) handleAdminBannerUpload(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 func (s *Server) handleAdminBannerReset(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminBanners(w, r, true)
+	p, ok := adminAccess[adminBannersProvider](s, w, r, true)
 	if !ok {
 		return
 	}

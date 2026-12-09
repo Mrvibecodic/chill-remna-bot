@@ -15,27 +15,14 @@ type adminBroadcastProvider interface {
 	AdminWebBroadcastStatus() model.AdminBroadcastStatus
 }
 
-func (s *Server) adminBroadcastProvider(w http.ResponseWriter, r *http.Request, mutate bool) (adminBroadcastProvider, bool) {
-	w.Header().Set("Cache-Control", "no-store")
-	if !s.getAdminSession(r) || (mutate && !s.adminRequestSafe(r)) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return nil, false
-	}
-	p, ok := s.handlers.(adminBroadcastProvider)
-	if !ok {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-		return nil, false
-	}
-	return p, true
-}
 func (s *Server) handleAdminBroadcastStatus(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminBroadcastProvider(w, r, false)
+	p, ok := adminAccess[adminBroadcastProvider](s, w, r, false)
 	if ok {
 		writeJSON(w, http.StatusOK, p.AdminWebBroadcastStatus())
 	}
 }
 func (s *Server) handleAdminBroadcastPreview(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminBroadcastProvider(w, r, true)
+	p, ok := adminAccess[adminBroadcastProvider](s, w, r, true)
 	if !ok {
 		return
 	}
@@ -57,7 +44,7 @@ func (s *Server) handleAdminBroadcastPreview(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, out)
 }
 func (s *Server) handleAdminBroadcastStart(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminBroadcastProvider(w, r, true)
+	p, ok := adminAccess[adminBroadcastProvider](s, w, r, true)
 	if !ok {
 		return
 	}
@@ -76,7 +63,7 @@ func (s *Server) handleAdminBroadcastStart(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 func (s *Server) handleAdminBroadcastStop(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminBroadcastProvider(w, r, true)
+	p, ok := adminAccess[adminBroadcastProvider](s, w, r, true)
 	if !ok {
 		return
 	}

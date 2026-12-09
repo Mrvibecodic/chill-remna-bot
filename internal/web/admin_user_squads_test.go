@@ -34,7 +34,7 @@ func TestAdminUserSquadsProtection(t *testing.T) {
 		auth, safe   bool
 		status       int
 	}{
-		{"GET", "", false, false, 403}, {"GET", "", true, false, 200},
+		{"GET", "", false, false, 401}, {"GET", "", true, false, 200},
 		{"HEAD", `{"ref":"ref","expected":[],"selected":[],"confirm":true}`, true, false, 200},
 		{"POST", `{"ref":"ref","expected":[],"selected":[],"confirm":true}`, true, false, 403},
 		{"POST", `{"ref":"ref","selected":[],"confirm":true}`, true, true, 400},

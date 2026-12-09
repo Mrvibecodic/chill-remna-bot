@@ -49,10 +49,8 @@ func (s *Server) handleAdminUserExternalSquad(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleAdminUserSquads(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
-	if !s.getAdminSession(r) || (!read && (r.Method != http.MethodPost || !s.adminRequestSafe(r))) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	if !s.adminAllowed(w, r, !read) {
 		return
 	}
 	uid, err := strconv.ParseInt(r.PathValue("id"), 10, 64)

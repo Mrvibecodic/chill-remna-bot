@@ -16,21 +16,8 @@ type adminWhitelistProvider interface {
 	AdminWebWhitelistRemoveID(context.Context, int64) error
 }
 
-func (s *Server) adminWhitelist(w http.ResponseWriter, r *http.Request, mutate bool) (adminWhitelistProvider, bool) {
-	w.Header().Set("Cache-Control", "no-store")
-	if !s.getAdminSession(r) || (mutate && !s.adminRequestSafe(r)) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return nil, false
-	}
-	p, ok := s.handlers.(adminWhitelistProvider)
-	if !ok {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-		return nil, false
-	}
-	return p, true
-}
 func (s *Server) handleAdminWhitelist(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminWhitelist(w, r, false)
+	p, ok := adminAccess[adminWhitelistProvider](s, w, r, false)
 	if !ok {
 		return
 	}
@@ -51,7 +38,7 @@ func (s *Server) handleAdminWhitelist(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"users": users, "ids": ids, "total": total, "page": page})
 }
 func (s *Server) handleAdminWhitelistAdd(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminWhitelist(w, r, true)
+	p, ok := adminAccess[adminWhitelistProvider](s, w, r, true)
 	if !ok {
 		return
 	}
@@ -75,7 +62,7 @@ func (s *Server) handleAdminWhitelistAdd(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]int{"count": n})
 }
 func (s *Server) handleAdminWhitelistClear(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminWhitelist(w, r, true)
+	p, ok := adminAccess[adminWhitelistProvider](s, w, r, true)
 	if !ok {
 		return
 	}
@@ -99,7 +86,7 @@ func (s *Server) handleAdminWhitelistClear(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]int64{"count": n})
 }
 func (s *Server) handleAdminWhitelistRemove(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminWhitelist(w, r, true)
+	p, ok := adminAccess[adminWhitelistProvider](s, w, r, true)
 	if !ok {
 		return
 	}

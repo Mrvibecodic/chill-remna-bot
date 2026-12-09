@@ -21,7 +21,7 @@ type adminP2PAmountProvider interface {
 }
 
 func (s *Server) handleAdminP2PAmount(w http.ResponseWriter, r *http.Request) {
-	_, ok := s.adminP2P(w, r, true)
+	_, ok := adminAccess[adminP2PProvider](s, w, r, true)
 	if !ok {
 		return
 	}
@@ -49,21 +49,8 @@ func (s *Server) handleAdminP2PAmount(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) adminP2P(w http.ResponseWriter, r *http.Request, mutate bool) (adminP2PProvider, bool) {
-	w.Header().Set("Cache-Control", "no-store")
-	if !s.getAdminSession(r) || (mutate && !s.adminRequestSafe(r)) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return nil, false
-	}
-	p, ok := s.handlers.(adminP2PProvider)
-	if !ok {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-		return nil, false
-	}
-	return p, true
-}
 func (s *Server) handleAdminP2PList(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminP2P(w, r, false)
+	p, ok := adminAccess[adminP2PProvider](s, w, r, false)
 	if !ok {
 		return
 	}
@@ -75,7 +62,7 @@ func (s *Server) handleAdminP2PList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 func (s *Server) handleAdminP2PReceipt(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.adminP2P(w, r, false)
+	p, ok := adminAccess[adminP2PProvider](s, w, r, false)
 	if !ok {
 		return
 	}
@@ -100,7 +87,7 @@ func (s *Server) handleAdminP2PReceipt(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 func (s *Server) adminP2PDecision(w http.ResponseWriter, r *http.Request, approve bool) {
-	p, ok := s.adminP2P(w, r, true)
+	p, ok := adminAccess[adminP2PProvider](s, w, r, true)
 	if !ok {
 		return
 	}

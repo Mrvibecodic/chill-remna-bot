@@ -30,9 +30,9 @@ func TestAdminCabinetListsEveryProvider(t *testing.T) {
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch x := n.(type) {
-			case *ast.IndexExpr: // adminProvider[T](s, w)
-				if fn, ok := x.X.(*ast.Ident); ok && fn.Name == "adminProvider" {
-					if id, ok := x.Index.(*ast.Ident); ok {
+			case *ast.IndexExpr: // adminProvider[T](s, w), adminAccess[T](s, w, r, mutate)
+				if fn, ok := x.X.(*ast.Ident); ok && (fn.Name == "adminProvider" || fn.Name == "adminAccess") {
+					if id, ok := x.Index.(*ast.Ident); ok && id.Name != "T" {
 						used[id.Name] = name
 					}
 				}

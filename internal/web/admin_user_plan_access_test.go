@@ -37,7 +37,7 @@ func TestAdminUserPlanAccessProtection(t *testing.T) {
 		auth, safe   bool
 		status       int
 	}{
-		{"GET", "", false, false, 403}, {"GET", "", true, false, 200},
+		{"GET", "", false, false, 401}, {"GET", "", true, false, 200},
 		{"POST", `{"code":"vip","enabled":true}`, true, false, 403},
 		{"POST", `{"code":"vip"}`, true, true, 400},
 		{"POST", `{"code":"vip","enabled":true,"extra":1}`, true, true, 400},
