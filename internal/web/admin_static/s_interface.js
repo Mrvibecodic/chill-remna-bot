@@ -196,9 +196,7 @@
       }
       upload.disabled = true;
       try {
-        const r = await fetch('/api/admin/web-ui/logo/' + variant, {method: 'POST', credentials: 'same-origin', cache: 'no-store',
-          headers: {'X-Admin-Request': '1', 'X-Admin-CSRF': adminCSRF, 'Content-Type': 'application/octet-stream'}, body: file});
-        if (!r.ok) throw Error('upload failed');
+        await upload('/api/admin/web-ui/logo/' + variant, file);
         input.value = '';
         await loadWebStyle();
         logoStatus.textContent = t('Изображение сохранено.');
@@ -264,9 +262,7 @@
         }
         upload.disabled = true;
         try {
-          const r = await fetch('/api/admin/banners/' + encodeURIComponent(item.key) + '/image', {method: 'POST', credentials: 'same-origin', cache: 'no-store',
-            headers: {'X-Admin-Request': '1', 'X-Admin-CSRF': adminCSRF, 'Content-Type': 'application/octet-stream'}, body: file});
-          if (!r.ok) throw Error('upload');
+          await upload('/api/admin/banners/' + encodeURIComponent(item.key) + '/image', file);
           img.src = imageURL();
           input.value = '';
           info.textContent = t('Изображение сохранено.');

@@ -183,22 +183,14 @@
     if (!welcomeRevision || !await uiConfirm(t('Сохранить текст приветствия?'))) return;
     welcomeEditor.disabled = welcomeTextSave.disabled = welcomeTextReload.disabled = true;
     try {
-      const response = await fetch('/api/admin/welcome', {
-        method: 'POST', credentials: 'same-origin', cache: 'no-store',
-        headers: {'Content-Type': 'application/json', 'X-Admin-Request': '1', 'X-Admin-CSRF': adminCSRF},
-        body: JSON.stringify({field: 'text', confirm: true, revision: welcomeRevision, value: welcomeDirty ? welcomeText.value : welcomeOriginalText,
-          entities: welcomeDirty ? welcomeRanges : welcomeOriginalRanges}),
-      });
-      if (response.status === 409) {
-        welcomeTextInfo.textContent = t('Приветствие изменилось. Загрузите сохранённый текст перед повторной правкой.');
-        return;
-      }
-      if (!response.ok) throw Error('welcome text save failed');
+      await request('/api/admin/welcome', {field: 'text', confirm: true, revision: welcomeRevision, value: welcomeDirty ? welcomeText.value : welcomeOriginalText,
+        entities: welcomeDirty ? welcomeRanges : welcomeOriginalRanges});
       welcomeDirty = false;
       welcomeTextInfo.textContent = t('Текст сохранён.');
       await loadWelcome().catch(() => {});
-    } catch (_) {
-      welcomeTextInfo.textContent = t('Не удалось сохранить текст. Проверьте диапазоны форматирования и ссылки.');
+    } catch (e) {
+      welcomeTextInfo.textContent = e.status === 409 ? t('Приветствие изменилось. Загрузите сохранённый текст перед повторной правкой.')
+        : t('Не удалось сохранить текст. Проверьте диапазоны форматирования и ссылки.');
     } finally {
       welcomeEditor.disabled = welcomeTextSave.disabled = welcomeTextReload.disabled = false;
     }
@@ -238,9 +230,7 @@
     }
     welcomeUpload.disabled = true;
     try {
-      const r = await fetch('/api/admin/welcome/image', {method: 'POST', credentials: 'same-origin', cache: 'no-store',
-        headers: {'X-Admin-Request': '1', 'X-Admin-CSRF': adminCSRF, 'Content-Type': 'application/octet-stream'}, body: file});
-      if (!r.ok) throw Error('upload failed');
+      await upload('/api/admin/welcome/image', file);
       welcomeFile.value = '';
       await loadWelcome(false);
       welcomeInfo.textContent = t('Изображение сохранено.');

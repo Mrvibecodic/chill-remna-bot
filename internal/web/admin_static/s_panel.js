@@ -44,20 +44,19 @@
           q.force = true;
           q.expected = expected;
         }
-        const r = await fetch('/api/admin/panel', {
-          method: 'POST', credentials: 'same-origin', cache: 'no-store',
-          headers: {'Content-Type': 'application/json', 'X-Admin-Request': '1', 'X-Admin-CSRF': adminCSRF},
-          body: JSON.stringify(q),
-        });
-        const res = r.status === 409 || r.status === 400 ? await r.json().catch(() => ({})) : {};
-        if (res.changed) throw Error('changed');
-        if (res.token_required) throw Error('token');
-        if (r.status === 409 && res.verification_failed && !force) {
-          if (await uiConfirm(t('Проверка связи не прошла. Сохранить значение без проверки?'))) return send(true, res.expected);
-          return false;
+        try {
+          await request('/api/admin/panel', q);
+          return true;
+        } catch (e) {
+          const res = (e.status === 409 || e.status === 400) && e.data || {};
+          if (res.changed) throw Error('changed');
+          if (res.token_required) throw Error('token');
+          if (e.status === 409 && res.verification_failed && !force) {
+            if (await uiConfirm(t('Проверка связи не прошла. Сохранить значение без проверки?'))) return send(true, res.expected);
+            return false;
+          }
+          throw Error('failed');
         }
-        if (!r.ok) throw Error('failed');
-        return true;
       }
       save.onclick = async () => {
         if ((fieldKey === 'url' || fieldKey === 'token') && !input.value.trim()) {

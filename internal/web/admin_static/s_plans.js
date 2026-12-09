@@ -553,13 +553,7 @@ planRowAction(95, code => h('a', {class: 'btn sec sm', href: '/api/admin/plans/'
     planImportPreview.disabled = true;
     planImportInfo.replaceChildren();
     try {
-      const r = await fetch('/api/admin/plans/import/preview', {
-        method: 'POST', credentials: 'same-origin', cache: 'no-store',
-        headers: {'Content-Type': 'application/json', 'X-Admin-Request': '1', 'X-Admin-CSRF': adminCSRF},
-        body: await file.text(),
-      });
-      if (!r.ok) throw Error('invalid file');
-      const d = await r.json();
+      const d = await upload('/api/admin/plans/import/preview', await file.text(), 'application/json');
       if (planImportFile.files[0] !== file) return;
       planImportInfo.append(text('p', t('Тариф: ') + d.name + ' (' + d.code + '), ' + (d.kind === 'traffic' ? t('трафиковый') : t('по сроку')) + t('. Допущенных: ') + d.access_count + '. ' +
         (d.overwrite ? t('Существующий тариф будет перезаписан; его состояние и порядок сохранятся.') : t('Будет создан выключенный тариф.')) +

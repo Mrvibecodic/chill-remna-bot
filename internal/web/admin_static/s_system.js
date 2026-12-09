@@ -2,22 +2,6 @@
 // Система: журнал панели, обновления, Mini App, кабинет пользователей,
 // резервные копии, торрент-блокер, почта.
 
-// Скачивание файла, который сервер отдаёт на POST с CSRF.
-async function downloadPost(path, filename) {
-  const response = await fetch(path, {method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: {'X-Admin-Request': '1', 'X-Admin-CSRF': adminCSRF}});
-  if (!response.ok) throw Error('download failed');
-  const url = URL.createObjectURL(await response.blob());
-  const link = h('a', {href: url, download: filename});
-  document.body.append(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  }
-  return response;
-}
-
 {
   // Журнал запросов к панели.
   const panelLogBody = h('div', {class: 'log'});
@@ -484,9 +468,7 @@ const backupMessage = statusLine();
       const form = new FormData();
       form.append('file', file);
       form.append('password', restorePass.value);
-      const r = await fetch('/api/admin/backup/restore/preview', {method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: {'X-Admin-Request': '1', 'X-Admin-CSRF': adminCSRF}, body: form});
-      if (!r.ok) throw Error('invalid');
-      const d = await r.json();
+      const d = await upload('/api/admin/backup/restore/preview', form);
       if (restoreFile.files[0] !== file) return;
       restoreResult.replaceChildren(text('p', t('Копия: ') + d.created_at + t(' · версия: ') + d.app + t(' · база: ') + d.db));
       const kv = h('dl', {class: 'kv'});
@@ -838,10 +820,7 @@ userCardPart('panel', 50, (id, area) => {
     rsPreview.disabled = true;
     rsResult.textContent = t('Проверка…');
     try {
-      const r = await fetch('/api/admin/rsimport/preview', {method: 'POST', credentials: 'same-origin', cache: 'no-store',
-        headers: {'X-Admin-Request': '1', 'X-Admin-CSRF': adminCSRF, 'Content-Type': 'application/octet-stream'}, body: file});
-      if (!r.ok) throw Error('invalid');
-      const d = await r.json(), plans = await request('/api/admin/plans');
+      const d = await upload('/api/admin/rsimport/preview', file), plans = await request('/api/admin/plans');
       if (rsFile.files[0] !== file) return;
       rsResult.replaceChildren(
         text('p', t('Пользователей: ') + d.users + t(' из ') + d.total_users + t(' · без Telegram пропущено: ') + d.skipped_web + t(' · с подпиской: ') + d.with_sub +

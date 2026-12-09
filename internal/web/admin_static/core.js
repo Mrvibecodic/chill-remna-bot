@@ -21,15 +21,17 @@ function translateStatic(root) {
   }
 }
 
-// Запросы. POST несёт CSRF и заголовок X-Admin-Request; ошибка содержит
-// статус и тело ответа (error.status, error.data).
+// Запросы. Все обращения к API идут через apiFetch: POST несёт CSRF и
+// заголовок X-Admin-Request; ошибка содержит статус и тело ответа
+// (error.status, error.data).
 let adminCSRF = '';
-async function request(path, body) {
+async function apiFetch(path, body, type) {
   const options = {credentials: 'same-origin', cache: 'no-store', headers: {'X-Admin-Language': document.documentElement.lang}};
   if (body !== undefined) {
     options.method = 'POST';
-    Object.assign(options.headers, {'Content-Type': 'application/json', 'X-Admin-Request': '1', 'X-Admin-CSRF': adminCSRF});
-    options.body = JSON.stringify(body);
+    Object.assign(options.headers, {'X-Admin-Request': '1', 'X-Admin-CSRF': adminCSRF});
+    if (type) options.headers['Content-Type'] = type;
+    options.body = body;
   }
   const r = await fetch(path, options);
   if (!r.ok) {
@@ -38,7 +40,32 @@ async function request(path, body) {
     e.data = await r.json().catch(() => null);
     throw e;
   }
+  return r;
+}
+// JSON-запрос: без тела — GET, с телом — POST.
+async function request(path, body) {
+  const r = await apiFetch(path, body === undefined ? undefined : JSON.stringify(body), 'application/json');
   return r.json();
+}
+// Отправка файла: Blob уходит как поток байт, FormData — формой, строка —
+// с указанным типом. Ответ — JSON или пустой объект.
+async function upload(path, body, type = 'application/octet-stream') {
+  const r = await apiFetch(path, body, body instanceof FormData ? '' : type);
+  return r.json().catch(() => ({}));
+}
+// Скачивание файла, который сервер отдаёт на POST с CSRF.
+async function downloadPost(path, filename) {
+  const response = await apiFetch(path, '');
+  const url = URL.createObjectURL(await response.blob());
+  const link = h('a', {href: url, download: filename});
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  return response;
 }
 // Номер запроса: ответ, пришедший после более нового запроса того же списка,
 // не рисуется. const next = sequence(); const current = next(); … if (!current()) return;

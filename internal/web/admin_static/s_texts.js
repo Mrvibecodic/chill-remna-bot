@@ -15,20 +15,16 @@
   let textsPage = 0;
   const textsSeq = sequence();
   async function changeText(q) {
-    const r = await fetch('/api/admin/texts', {
-      method: 'POST', credentials: 'same-origin', cache: 'no-store',
-      headers: {'Content-Type': 'application/json', 'X-Admin-Request': '1', 'X-Admin-CSRF': adminCSRF},
-      body: JSON.stringify(q),
-    });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) {
+    try {
+      return await request('/api/admin/texts', q);
+    } catch (e) {
+      const d = e.data || {};
       if (!q.confirm_warnings && d.confirmation_required && await uiConfirm((d.messages || []).join('\n') + t('\nСохранить всё равно?'))) {
         return changeText({...q, confirm_warnings: true});
       }
       if (d.language_changed) throw Error(t('Язык бота изменился. Обновите список текстов.'));
       throw Error((d.messages || []).join('\n') || t('Не удалось выполнить действие.'));
     }
-    return d;
   }
   function renderTextItem(item, language) {
     const flags = [item.custom ? t('Свой текст') : t('Стандартный')];
