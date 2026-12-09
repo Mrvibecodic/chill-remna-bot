@@ -148,3 +148,60 @@ test('трафик-тариф: пакеты меняются, добавляют
     {action: 'pack_add', id: '', value: '100 / 499 / 0', confirm: false},
   ]);
 });
+
+test('после сбоя обновления списка окно не даёт сохранить второй раз', async ({page}) => {
+  const traffic = {Code: 'gb', Name: 'Трафик', Enabled: true, Kind: 'traffic', TrafficGB: 50, Durations: [], Traffic: {price: '99', packs: []}};
+  let saved = false;
+  const api = await start(page, {routes: {
+    'GET /api/admin/plans': () => (saved ? {status: 500} : {json: {items: [traffic], stats: {}}}),
+    'POST /api/admin/plans/gb/traffic': () => { saved = true; return {json: {ok: true}}; },
+  }});
+  const plans = await open(page, 'plans');
+  await plans.locator('[data-plan-code="gb"]').click();
+  const dlg = page.locator('dialog.plan-dlg');
+  await dlg.getByRole('tab', {name: 'Трафик и пакеты'}).click();
+  await dlg.getByRole('button', {name: 'Добавить пакет'}).click();
+  await dlg.locator('.plan-pack').getByLabel('ГБ').fill('10');
+  // Новый пакет без цены не отправляется.
+  await dlg.getByRole('button', {name: 'Сохранить'}).click();
+  await expect.poll(() => api.dialogs.length).toBe(1);
+  expect(api.dialogs[0]).toContain('укажите трафик и цену');
+  expect(api.posts('/api/admin/plans/gb/traffic')).toHaveLength(0);
+  await dlg.locator('.plan-pack').getByLabel('Цена').fill('99');
+  await dlg.getByRole('button', {name: 'Сохранить'}).click();
+  await expect(dlg.getByRole('status')).toContainText('Обновите страницу');
+  await expect(dlg.getByRole('button', {name: 'Сохранить'})).toBeDisabled();
+  expect(api.posts('/api/admin/plans/gb/traffic')).toHaveLength(1);
+  // Закрытие не спрашивает о «несохранённых» правках, которые уже записаны.
+  await dlg.getByRole('button', {name: 'Закрыть'}).click();
+  await expect(dlg).toHaveCount(0);
+  expect(api.dialogs).toHaveLength(1);
+});
+
+test('Escape закрывает меню «⋯», а не окно; пункт меню срабатывает', async ({page}) => {
+  const api = await start(page, {routes: ROUTES});
+  const plans = await open(page, 'plans');
+  await plans.locator('[data-plan-code="vip"]').click();
+  const dlg = page.locator('dialog.plan-dlg');
+  await dlg.getByRole('button', {name: 'Ещё'}).click();
+  await expect(dlg.getByRole('menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dlg.getByRole('menu')).toBeHidden();
+  await expect(dlg).toBeVisible();
+  await dlg.getByRole('button', {name: 'Ещё'}).click();
+  await dlg.getByRole('menuitem', {name: 'Выше в списке'}).click();
+  await expect.poll(() => api.posts('/api/admin/plans/vip/move').length).toBe(1);
+  expect(api.posts('/api/admin/plans/vip/move')[0].body).toEqual({delta: -1});
+});
+
+test('нечисловой трафик доп-подписки не превращается в «как в общих»', async ({page}) => {
+  const api = await start(page, {routes: ROUTES});
+  const plans = await open(page, 'plans');
+  await plans.locator('[data-plan-code="vip"]').click();
+  const dlg = page.locator('dialog.plan-dlg');
+  await dlg.getByRole('tab', {name: 'Доп-подписка'}).click();
+  await dlg.getByLabel('Трафик, ГБ').pressSequentially('1e');
+  await dlg.getByRole('button', {name: 'Сохранить'}).click();
+  await expect.poll(() => api.dialogs.length).toBe(1);
+  expect(api.posts('/api/admin/plans/vip/addsub')).toHaveLength(0);
+});

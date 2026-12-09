@@ -216,7 +216,7 @@ function openPlanEditor(code, tab = 'main') {
   dialog.showModal();
 }
 function planEditorDirty() {
-  return !!planEditor && [...planEditor.tabs.values()].some(x => x.dirty());
+  return !!planEditor && !planEditor.stale && [...planEditor.tabs.values()].some(x => x.dirty());
 }
 async function closePlanEditor() {
   if (!planEditor) return;
@@ -312,6 +312,10 @@ async function savePlanEditor(save, status) {
   try {
     await loadPlans();
   } catch (_) {
+    // Без свежего тарифа окно сравнивает с прежними значениями, и повтор
+    // отправил бы записанное ещё раз (новый пакет — вторым пакетом).
+    ed.stale = true;
+    save.disabled = true;
     status.textContent = message + ' ' + t('Список не обновился. Обновите страницу.');
     return;
   }
@@ -325,6 +329,12 @@ function planTrack(input, initial) {
 }
 function planChanged(input) {
   return !input.disabled && input.value.trim() !== (input.dataset.initial || '').trim();
+}
+// Числовое поле, в которое что-то введено: браузер отдаёт пустое значение и
+// для пустого поля, и для нечислового ввода, а пустое здесь значит «как у
+// тарифа» — нечисловой ввод не должен молча превращаться в него.
+function planNumberEntered(input) {
+  return input.value.trim() !== '' || input.validity.badInput;
 }
 async function planSend(problems, label, path, body) {
   try {
@@ -433,7 +443,7 @@ function planPricesTab(p) {
           uiAlert(r.months + t(' мес.') + ': ' + t('укажите базовую цену или снимите срок с продажи.'));
           return false;
         }
-        if (r.enabled.checked && !filledNumbers(...[r.inputs.stars, r.inputs.devices].filter(x => x.value.trim() !== ''))) return false;
+        if (r.enabled.checked && !filledNumbers(...[r.inputs.stars, r.inputs.devices].filter(planNumberEntered))) return false;
       }
       return true;
     },
@@ -513,6 +523,13 @@ function planTrafficTab(p) {
     el: view,
     dirty: () => fieldsList.some(([, input]) => planChanged(input)) || packRows.some(packDirty),
     check() {
+      for (const r of packRows) {
+        if (!r.pk && (!r.gb.value.trim() || !r.price.value.trim()) && !r.gb.validity.badInput) {
+          (r.gb.value.trim() ? r.price : r.gb).focus();
+          uiAlert(t('У нового пакета укажите трафик и цену.'));
+          return false;
+        }
+      }
       const numbers = [gb, stars, refGB].filter(planChanged);
       for (const r of packRows) if (!r.removed && packDirty(r)) numbers.push(r.gb, r.stars);
       return filledNumbers(...numbers);
@@ -729,10 +746,11 @@ function planAddSubTab(p) {
   const view = h('div', {class: 'plan-tab grid2'},
     field(t('Доп-подписка'), mode), field(t('Трафик, ГБ'), traffic, t('Пусто — как в общих, 0 — безлимит.')),
     field(t('Название в боте'), name), field(t('Описание в боте'), desc), squadsArea);
-  const settingsDirty = () => planChanged(mode) || planChanged(traffic) || squads() !== state.initial;
+  const settingsDirty = () => planChanged(mode) || planChanged(traffic) || traffic.validity.badInput || squads() !== state.initial;
   return {
     el: view,
     dirty: () => settingsDirty() || planChanged(name) || planChanged(desc),
+    check: () => !planNumberEntered(traffic) || filledNumbers(traffic),
     async save() {
       const problems = [];
       if (settingsDirty()) {
@@ -751,11 +769,18 @@ function planAddSubTab(p) {
 // Меню «⋯»: копия, экспорт, порядок, удаление.
 function planMoreMenu(p) {
   const index = planView.items.findIndex(item => item.Code === p.Code);
+  const wrap = h('div', {class: 'plan-more'});
   const menu = h('div', {class: 'plan-menu', role: 'menu', hidden: true});
   const toggle = h('button', {type: 'button', class: 'ib', 'aria-label': t('Ещё'), title: t('Ещё'), 'aria-haspopup': 'menu', 'aria-expanded': 'false'}, icon('dots'));
+  // Меню закрывается нажатием вне его. Не по потере фокуса: Safari не
+  // фокусирует кнопку при нажатии, и меню пряталось бы раньше, чем дойдёт
+  // нажатие на пункт.
+  const outside = event => { if (!wrap.contains(event.target)) setOpen(false); };
   const setOpen = open => {
     menu.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
+    if (open) document.addEventListener('pointerdown', outside, true);
+    else document.removeEventListener('pointerdown', outside, true);
   };
   toggle.onclick = event => {
     event.stopPropagation();
@@ -804,18 +829,20 @@ function planMoreMenu(p) {
         if (!await uiConfirm(t('Удалить тариф ') + pre.name + t('? Активных подписчиков: ') + pre.active_users + t('. Допущенных: ') + pre.allowed_users +
           t('. Продление и автосписание по нему могут перестать работать.'), {ok: t('Удалить'), danger: true})) return;
         await request(planPath(p.Code, '/delete'), {confirm: true, version: pre.version});
-        if (planEditor && planEditor.code === p.Code) planEditor.dialog.close();
-        await loadPlans();
       } catch (e) {
         uiAlert(t('Не удалось удалить тариф: он изменился после подтверждения или это базовый тариф. Обновите список и повторите.'));
         await loadPlans().catch(() => {});
+        return;
       }
+      if (planEditor && planEditor.code === p.Code) planEditor.dialog.close();
+      await loadPlans().catch(() => uiAlert(t('Тариф удалён, но список не обновился. Обновите страницу.')));
     }, 'danger-text'));
   }
-  const wrap = h('div', {class: 'plan-more'}, toggle, menu);
-  wrap.addEventListener('focusout', event => { if (!wrap.contains(event.relatedTarget)) setOpen(false); });
-  menu.addEventListener('keydown', event => {
-    if (event.key === 'Escape') {
+  wrap.append(toggle, menu);
+  wrap.addEventListener('focusout', event => { if (event.relatedTarget && !wrap.contains(event.relatedTarget)) setOpen(false); });
+  // Escape закрывает сначала меню, а не всё окно.
+  wrap.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !menu.hidden) {
       event.stopPropagation();
       event.preventDefault();
       setOpen(false);
