@@ -201,9 +201,8 @@
       invitee_value: Number(refFields.invitee_value.value),
       percent: Number(refFields.percent.value),
     };
-    refSave.disabled = true;
-    await saveThenReload(() => request('/api/admin/referral', payload), loadReferral, t('Не удалось сохранить настройки.'));
-    refSave.disabled = false;
+    await saveThenReload({button: refSave, status: refStatus, save: () => request('/api/admin/referral', payload), reload: loadReferral,
+      fail: t('Не удалось сохранить настройки.')});
   };
   section({id: 'referral', narrow: true, group: 'marketing', title: 'Рефералы', icon: 'users', cards: [referralCard],
     load: () => loadReferral().catch(() => { refStatus.textContent = t('Не удалось загрузить настройки.'); })});
@@ -244,9 +243,8 @@
       trial_days_before: Number(reminderTrialDays.value),
       days_list: [7, 3, 1].filter(n => reminderDays[n].checked),
     };
-    reminderSave.disabled = true;
-    await saveThenReload(() => request('/api/admin/reminders', payload), loadReminders, t('Не удалось сохранить уведомления.'));
-    reminderSave.disabled = false;
+    await saveThenReload({button: reminderSave, status: reminderStatus, save: () => request('/api/admin/reminders', payload), reload: loadReminders,
+      fail: t('Не удалось сохранить уведомления.')});
   };
   section({id: 'reminders', narrow: true, group: 'marketing', title: 'Напоминания', icon: 'bell', cards: [reminderCard],
     load: () => loadReminders().catch(() => { reminderStatus.textContent = t('Не удалось загрузить уведомления.'); })});

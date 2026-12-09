@@ -104,24 +104,8 @@
       panelCheck.disabled = false;
     }
   };
-  subdomainSave.onclick = async () => {
-    subdomainSave.disabled = true;
-    try {
-      await request('/api/admin/panel/subdomain', {domain: subdomainInput.value});
-    } catch (e) {
-      subdomainStatus.textContent = t('Не удалось сохранить домен подписки.');
-      subdomainSave.disabled = false;
-      return;
-    }
-    try {
-      await loadPanel();
-      subdomainStatus.textContent = t('Домен подписки сохранён.');
-    } catch (_) {
-      subdomainStatus.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
-    } finally {
-      subdomainSave.disabled = false;
-    }
-  };
+  subdomainSave.onclick = () => saveThenReload({button: subdomainSave, status: subdomainStatus, reload: loadPanel,
+    save: () => request('/api/admin/panel/subdomain', {domain: subdomainInput.value}), fail: t('Не удалось сохранить домен подписки.'), done: t('Домен подписки сохранён.')});
   on('panel-reload', () => { loadPanel().catch(() => {}); });
   section({id: 'panel', group: 'system', title: 'Подключение панели', icon: 'plug', cards: [panelCard],
     load: () => loadPanel().catch(() => { panelMessage.textContent = t('Не удалось загрузить настройки панели.'); })});
@@ -167,25 +151,12 @@
       if (!await uiConfirm(t('Удалить секрет вебхука? Входящие запросы могут перестать обрабатываться.'), {ok: t('Удалить'), danger: true})) return;
       q.secret = '';
     } else if (webhookSecret.value) q.secret = webhookSecret.value;
-    webhookSave.disabled = true;
-    try {
-      await request('/api/admin/webhook', q);
-    } catch (e) {
-      webhookInfo.textContent = t('Не удалось сохранить настройки. Проверьте адрес и домен.');
-      webhookSecret.value = '';
-      webhookSave.disabled = false;
-      return;
-    }
-    webhookClear.input.checked = false;
+    await saveThenReload({button: webhookSave, status: webhookInfo, reload: loadWebhook,
+      save: async () => {
+        await request('/api/admin/webhook', q);
+        webhookClear.input.checked = false;
+      }, fail: t('Не удалось сохранить настройки. Проверьте адрес и домен.')});
     webhookSecret.value = '';
-    try {
-      await loadWebhook();
-      webhookInfo.textContent += t(' Сохранено.');
-    } catch (_) {
-      webhookInfo.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
-    } finally {
-      webhookSave.disabled = false;
-    }
   };
   webhookPortApply.onclick = async () => {
     if (!await uiConfirm(t('Изменить порт и применить его? Бот и кабинет могут перезапуститься; результат придёт в Telegram.'))) return;

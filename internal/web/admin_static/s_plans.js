@@ -345,23 +345,6 @@ planRowAction(60, code => button(t('Доступность'), () => openPlanAcce
 
 // Сквады тарифа целиком или отдельного срока.
 const planSquadsCard = h('section', {class: 'card', hidden: true});
-function squadChecks(container, available, selected) {
-  const checks = [];
-  const box = h('div', {class: 'checks'});
-  for (const [id, name] of Object.entries(available || {})) {
-    const c = checkbox(name, selected.includes(id));
-    box.append(c.wrap);
-    checks.push([id, c.input]);
-  }
-  container.append(box);
-  return checks;
-}
-function squadSelect(external, value, emptyLabel) {
-  const select = h('select', {}, option('', emptyLabel));
-  for (const [id, name] of Object.entries(external || {})) select.append(option(id, name));
-  select.value = value;
-  return select;
-}
 let planSquadVersion = 0;
 async function openPlanSquads(code, months = 0, isCurrent = () => true) {
   const version = ++planSquadVersion;
@@ -400,17 +383,9 @@ async function openPlanSquads(code, months = 0, isCurrent = () => true) {
   if (ext && !(ext in (live.external || {}))) gone.push(ext);
   if (gone.length) planSquadsCard.append(muted(t('Удалённые в панели сквады будут сняты при сохранении: ') + gone.join(', ')));
   const save = button(t('Сохранить'), null, 'btn');
-  save.onclick = async () => {
-    save.disabled = true;
-    try {
-      await request('/api/admin/plans/' + encodeURIComponent(code) + '/squads', {months, internal: checks.filter(([, i]) => i.checked).map(([id]) => id), external: select.value});
-      await openPlanSquads(code, months);
-      toast(t('Сохранено.'));
-    } catch (e) {
-      uiAlert(t('Не удалось сохранить сквады. Обновите список панели.'));
-      save.disabled = false;
-    }
-  };
+  save.onclick = () => saveThenReload({button: save, reload: () => openPlanSquads(code, months),
+    save: () => request('/api/admin/plans/' + encodeURIComponent(code) + '/squads', {months, internal: checkedIds(checks), external: select.value}),
+    fail: t('Не удалось сохранить сквады. Обновите список панели.')});
   planSquadsCard.append(h('div', {class: 'actions'}, save));
   planSquadsCard.scrollIntoView({behavior: 'smooth', block: 'start'});
   return true;
@@ -447,16 +422,9 @@ async function openPlanAddSub(code) {
   const save = button(t('Сохранить'), null, 'btn');
   save.onclick = async () => {
     const q = {mode: mode.value, traffic: traffic.value === '' ? null : Number(traffic.value)};
-    if (checks !== null) q.squads = checks.filter(([, i]) => i.checked).map(([id]) => id);
-    save.disabled = true;
-    try {
-      await request('/api/admin/plans/' + encodeURIComponent(code) + '/addsub', q);
-      await openPlanAddSub(code);
-      toast(t('Сохранено.'));
-    } catch (e) {
-      uiAlert(t('Не удалось сохранить доп-подписку.'));
-      save.disabled = false;
-    }
+    if (checks !== null) q.squads = checkedIds(checks);
+    await saveThenReload({button: save, save: () => request('/api/admin/plans/' + encodeURIComponent(code) + '/addsub', q), reload: () => openPlanAddSub(code),
+      fail: t('Не удалось сохранить доп-подписку.')});
   };
   planAddSubCard.append(h('div', {class: 'actions'}, save));
   planAddSubCard.scrollIntoView({behavior: 'smooth', block: 'start'});

@@ -141,7 +141,7 @@ userCardPart('sub', 30, (id, area) => {
       internal.append(h('div', {class: 'actions'}, save), status);
       let current = data.selected;
       save.onclick = async () => {
-        const selected = checks.filter(([, input]) => input.checked).map(([key]) => key);
+        const selected = checkedIds(checks);
         const removesUnavailable = current.some(key => gone.includes(key));
         if (!await uiConfirm(t('Сохранить внутренние сквады пользователя ') + id + '?' + (removesUnavailable ? t(' Недоступные сквады будут сняты.') : ''))) return;
         save.disabled = true;

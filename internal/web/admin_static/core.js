@@ -304,22 +304,39 @@ document.addEventListener('click', event => {
     : t('Настройки раздела не загрузились. Обновите страницу: сохранение сейчас записало бы пустые значения.'));
 }, true);
 
-// Сохранение с перечитыванием: ошибка перечитывания после успешной записи
-// не выдаётся за ошибку сохранения.
-async function saveThenReload(save, reload, failMessage) {
+// Сохранение настройки с перечитыванием раздела — один порядок для всех форм:
+// кнопка заблокирована на время запроса; итог пишется в строку статуса
+// карточки (status), а без неё — коротким уведомлением или диалогом.
+// Перечитывание может само заполнить строку статуса сведениями раздела —
+// тогда итог дописывается после них. Ошибка перечитывания после успешной
+// записи не выдаётся за ошибку сохранения.
+async function saveThenReload({button, status, save, reload, fail, done = t('Сохранено.')}) {
+  const say = (message, bad) => {
+    if (status) status.textContent = message;
+    else if (bad) uiAlert(message);
+    else toast(message);
+  };
+  if (button) button.disabled = true;
+  if (status) status.textContent = '';
   try {
-    await save();
-  } catch (error) {
-    uiAlert(failMessage);
-    return false;
+    try {
+      await save();
+    } catch (_) {
+      say(fail, true);
+      return false;
+    }
+    try {
+      if (reload) await reload();
+    } catch (_) {
+      say(t('Сохранено, но данные раздела не обновились. Обновите страницу.'), true);
+      return true;
+    }
+    if (status?.textContent) status.textContent += ' ' + done;
+    else say(done);
+    return true;
+  } finally {
+    if (button) button.disabled = false;
   }
-  try {
-    await reload();
-    toast(t('Сохранено.'));
-  } catch (_) {
-    uiAlert(t('Сохранено, но данные раздела не обновились. Обновите страницу.'));
-  }
-  return true;
 }
 
 // Карточка раздела: <section class="card"> с заголовком.
@@ -372,6 +389,31 @@ function fields(...children) {
 // Список переключателей настройки.
 function switches(...children) {
   return h('div', {class: 'switches'}, ...children);
+}
+// Плитка со значением: подпись, число, необязательная приписка.
+function tile(label, value, note) {
+  return h('div', {class: 'tile'}, h('span', {text: label}), h('b', {text: String(value)}), note ? h('small', {text: note}) : null);
+}
+// Сквады панели флажками: [[id, input], …]; checkedIds — отмеченные.
+function squadChecks(container, available, selected) {
+  const checks = [];
+  const box = h('div', {class: 'checks'});
+  for (const [id, name] of Object.entries(available || {})) {
+    const c = checkbox(name, selected.includes(id));
+    box.append(c.wrap);
+    checks.push([id, c.input]);
+  }
+  container.append(box);
+  return checks;
+}
+function checkedIds(checks) {
+  return checks.filter(([, input]) => input.checked).map(([id]) => id);
+}
+function squadSelect(external, value, emptyLabel) {
+  const select = h('select', {}, option('', emptyLabel));
+  for (const [id, name] of Object.entries(external || {})) select.append(option(id, name));
+  select.value = value;
+  return select;
 }
 function checkbox(label, checked) {
   const input = h('input', {type: 'checkbox'});

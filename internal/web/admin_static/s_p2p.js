@@ -85,25 +85,12 @@ const p2pSideColumn = h('div', {class: 'col'});
   needsLoad('loadP2PSettings', p2pSettingsSave);
   p2pSettingsSave.onclick = async () => {
     if (p2pOpen.input.checked && !await uiConfirm(t('Показывать реквизиты всем пользователям без отдельного одобрения?'))) return;
-    p2pSettingsSave.disabled = true;
-    try {
-      await request('/api/admin/p2p/settings', {
-        enabled: p2pEnabled.input.checked, open_for_all: p2pOpen.input.checked, rotate: p2pRotate.input.checked, currency: p2pCurrency.value,
-        cards: p2pCards.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
-      });
-    } catch (e) {
-      p2pSettingsInfo.textContent = t('Не удалось сохранить настройки.');
-      p2pSettingsSave.disabled = false;
-      return;
-    }
-    try {
-      await loadP2PSettings();
-      p2pSettingsInfo.textContent = t('Настройки сохранены.');
-    } catch (_) {
-      p2pSettingsInfo.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
-    } finally {
-      p2pSettingsSave.disabled = false;
-    }
+    const q = {
+      enabled: p2pEnabled.input.checked, open_for_all: p2pOpen.input.checked, rotate: p2pRotate.input.checked, currency: p2pCurrency.value,
+      cards: p2pCards.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
+    };
+    await saveThenReload({button: p2pSettingsSave, status: p2pSettingsInfo, save: () => request('/api/admin/p2p/settings', q), reload: loadP2PSettings,
+      fail: t('Не удалось сохранить настройки.'), done: t('Настройки сохранены.')});
   };
   extendSection('p2p', null, () => loadP2PSettings().catch(() => { p2pSettingsInfo.textContent = t('Не удалось загрузить настройки.'); }));
 }

@@ -26,12 +26,11 @@
   const resetUnused = checkbox(t('Возвращать неиспользованный триал'));
   trialFields.reset_unused = resetUnused.input;
   const resetFields = fields(field(t('Порог использованного трафика, %'), numberInput('reset_unused_pct', 99)), field(t('Максимум возвратов'), numberInput('reset_unused_max', 10)));
-  // Сквады выбираются и видны в соседней карточке; здесь — только итог загрузки.
-  const trialSquads = statusLine();
+  const trialStatus = statusLine();
   const trialSave = button(t('Сохранить'), null, 'btn');
   const trialForm = group(t('Настройки триала'), null, trialSwitches, numbers,
     h('div', {class: 'sub'}, text('h3', t('Возврат неиспользованного триала')), resetUnused.wrap, resetFields),
-    h('div', {class: 'actions'}, trialSave, trialSquads));
+    trialStatus, h('div', {class: 'actions'}, trialSave));
 
   // Быстрая настройка: длительность, трафик, устройства и включение одним запросом.
   const quickTrialForm = h('form', {class: 'form'});
@@ -50,7 +49,7 @@
   }
   const quickTrialSubmit = h('button', {class: 'btn', type: 'submit', text: t('Сохранить и включить триал')});
   quickTrialForm.append(quickGrid, h('div', {class: 'actions'}, quickTrialSubmit));
-  let trialSeq = sequence();
+  const trialSeq = sequence();
   let quickTrialSaveVersion = 0;
   const quickTrialSettings = new Set(['enabled', 'days', 'traffic_gb', 'device_limit']);
   function refreshQuickTrialDraft() {
@@ -93,7 +92,7 @@
       if (input.type === 'checkbox') input.checked = !!data[key];
       else input.value = String(data[key] ?? (key === 'strategy' ? '' : 0));
     }
-    trialSquads.textContent = '';
+    trialStatus.textContent = '';
     refreshQuickTrialDraft();
   });
   needsLoad('loadTrial', trialSave);
@@ -101,9 +100,8 @@
     if (!filledNumbers(...Object.values(trialFields).filter(i => i.type === 'number'))) return;
     const q = {};
     for (const [k, i] of Object.entries(trialFields)) q[k] = i.type === 'checkbox' ? i.checked : i.type === 'number' ? Number(i.value) : i.value;
-    trialSave.disabled = true;
-    await saveThenReload(() => request('/api/admin/trial', q), loadTrial, t('Не удалось сохранить настройки. Проверьте диапазоны и максимум возвратов.'));
-    trialSave.disabled = false;
+    await saveThenReload({button: trialSave, status: trialStatus, save: () => request('/api/admin/trial', q), reload: loadTrial,
+      fail: t('Не удалось сохранить настройки. Проверьте диапазоны и максимум возвратов.')});
   };
 
   // Сквады триала.
@@ -124,25 +122,15 @@
     const select = squadSelect(available.external, current.external_squad_uuid || '', t('Нет'));
     const save = button(t('Сохранить сквады'), null, 'btn');
     trialSquadContent.append(field(t('Внешний сквад'), select), h('div', {class: 'actions foot'}, save));
-    save.onclick = async () => {
-      save.disabled = true;
-      try {
-        await request('/api/admin/trial/squads', {internal: checks.filter(([, i]) => i.checked).map(([id]) => id), external: select.value});
-        await loadTrial();
-        await loadTrialSquads();
-        toast(t('Сохранено.'));
-      } catch (e) {
-        uiAlert(t('Не удалось сохранить сквады. Проверьте подключение панели и обновите список.'));
-        save.disabled = false;
-      }
-    };
+    save.onclick = () => saveThenReload({button: save, save: () => request('/api/admin/trial/squads', {internal: checkedIds(checks), external: select.value}),
+      reload: () => Promise.all([loadTrial(), loadTrialSquads()]), fail: t('Не удалось сохранить сквады. Проверьте подключение панели и обновите список.')});
   }
   const reloadTrialSquads = () => loadTrialSquads().catch(() => { trialSquadContent.textContent = t('Не удалось загрузить сквады.'); });
   trialSquadReload.onclick = reloadTrialSquads;
 
   const trialCard = columns([trialForm], [quickTrial, trialSquadEditor]);
   section({id: 'trial', group: 'sales', title: 'Пробный период', icon: 'gift', cards: [trialCard], load: async () => {
-    await loadTrial().catch(() => { trialSquads.textContent = t('Не удалось загрузить настройки триала.'); });
+    await loadTrial().catch(() => { trialStatus.textContent = t('Не удалось загрузить настройки триала.'); });
     await reloadTrialSquads();
   }});
 }

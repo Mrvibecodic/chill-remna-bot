@@ -18,12 +18,11 @@
     for (const k of Object.keys(devicesFields)) devicesFields[k].checked = !!d[k];
   });
   needsLoad('loadDevices', devicesSave);
-  devicesSave.onclick = async () => {
+  devicesSave.onclick = () => {
     const payload = {};
     for (const k of Object.keys(devicesFields)) payload[k] = devicesFields[k].checked;
-    devicesSave.disabled = true;
-    await saveThenReload(() => request('/api/admin/devices', payload), loadDevices, t('Не удалось сохранить настройки устройств.'));
-    devicesSave.disabled = false;
+    return saveThenReload({button: devicesSave, status: devicesStatus, save: () => request('/api/admin/devices', payload), reload: loadDevices,
+      fail: t('Не удалось сохранить настройки устройств.')});
   };
   section({id: 'devices', narrow: true, group: 'appearance', title: 'Устройства', icon: 'phone', cards: [devicesCard],
     load: () => loadDevices().catch(() => { devicesStatus.textContent = t('Не удалось загрузить настройки.'); })});
@@ -41,12 +40,8 @@
     contactSupport.value = d.support;
   });
   needsLoad('loadContacts', contactsSave);
-  contactsSave.onclick = async () => {
-    contactsSave.disabled = true;
-    await saveThenReload(() => request('/api/admin/contacts', {group: contactGroup.value, support: contactSupport.value}), loadContacts,
-      t('Не удалось сохранить контакты: проверьте адреса.'));
-    contactsSave.disabled = false;
-  };
+  contactsSave.onclick = () => saveThenReload({button: contactsSave, status: contactsStatus, reload: loadContacts,
+    save: () => request('/api/admin/contacts', {group: contactGroup.value, support: contactSupport.value}), fail: t('Не удалось сохранить контакты: проверьте адреса.')});
   section({id: 'contacts', narrow: true, group: 'appearance', title: 'Контакты', icon: 'mail', cards: [contactsCard],
     load: () => loadContacts().catch(() => { contactsStatus.textContent = t('Не удалось загрузить контакты.'); })});
 }
@@ -81,22 +76,21 @@
     for (const k of ['in_menu', 'gate_buy', 'gate_start', 'on_pay']) legalFields[k].checked = d[k];
   });
   needsLoad('loadLegal', legalSave);
-  legalSave.onclick = async () => {
+  legalSave.onclick = () => {
     const q = {};
     for (const k of ['terms', 'privacy']) q[k] = {text: legalFields[k].area.value, url: legalFields[k].url.value};
     for (const k of ['in_menu', 'gate_buy', 'gate_start', 'on_pay']) q[k] = legalFields[k].checked;
-    legalSave.disabled = true;
-    await saveThenReload(() => request('/api/admin/legal', q), loadLegal, t('Не удалось сохранить документы. Проверьте ссылки.'));
-    legalSave.disabled = false;
+    return saveThenReload({button: legalSave, status: legalStatus, save: () => request('/api/admin/legal', q), reload: loadLegal,
+      fail: t('Не удалось сохранить документы. Проверьте ссылки.')});
   };
   legalReset.onclick = async () => {
     if (!await uiConfirm(t('Сбросить согласия всех пользователей? Это действие нельзя отменить.'), {ok: t('Сбросить'), danger: true})) return;
     legalReset.disabled = true;
     try {
       await request('/api/admin/legal/reset-consent', {confirm: true});
-      uiAlert(t('Согласия сброшены.'));
+      legalStatus.textContent = t('Согласия сброшены.');
     } catch (e) {
-      uiAlert(t('Не удалось сбросить согласия.'));
+      legalStatus.textContent = t('Не удалось сбросить согласия.');
     } finally {
       legalReset.disabled = false;
     }
@@ -146,25 +140,11 @@
     emit('web-ui-loaded', d);
   });
   needsLoad('loadWebStyle', webStyleSave);
-  webStyleSave.onclick = async () => {
+  webStyleSave.onclick = () => {
     const q = {};
     for (const [k, i] of Object.entries(webStyleFields)) q[k] = i.type === 'checkbox' ? i.checked : i.value;
-    webStyleSave.disabled = true;
-    try {
-      await request('/api/admin/web-ui', q);
-    } catch (e) {
-      webStyleStatus.textContent = t('Не удалось сохранить: проверьте название, цвет и ссылки.');
-      webStyleSave.disabled = false;
-      return;
-    }
-    try {
-      await loadWebStyle();
-      webStyleStatus.textContent += t(' Настройки сохранены.');
-    } catch (_) {
-      webStyleStatus.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
-    } finally {
-      webStyleSave.disabled = false;
-    }
+    return saveThenReload({button: webStyleSave, status: webStyleStatus, save: () => request('/api/admin/web-ui', q), reload: loadWebStyle,
+      fail: t('Не удалось сохранить: проверьте название, цвет и ссылки.'), done: t('Настройки сохранены.')});
   };
 
   // Загрузка логотипов файлом.
@@ -219,19 +199,11 @@
     botLanguage.value = d.language;
   });
   needsLoad('loadBotLanguage', botLanguageSave);
-  botLanguageSave.onclick = async () => {
-    botLanguageSave.disabled = true;
-    try {
+  botLanguageSave.onclick = () => saveThenReload({button: botLanguageSave, status: botLanguageStatus, reload: loadBotLanguage,
+    save: async () => {
       await request('/api/admin/bot-language', {language: botLanguage.value});
-      await loadBotLanguage();
-      botLanguageStatus.textContent = t('Язык бота сохранён.');
       emit('bot-language-changed');
-    } catch (e) {
-      botLanguageStatus.textContent = t('Не удалось сохранить язык бота.');
-    } finally {
-      botLanguageSave.disabled = false;
-    }
-  };
+    }, fail: t('Не удалось сохранить язык бота.'), done: t('Язык бота сохранён.')});
   section({id: 'web-style', group: 'appearance', title: 'Оформление', icon: 'palette', cards: [columns([webStyleCard], [botLanguageCard, logos])], loads: [
     () => loadWebStyle().catch(() => { webStyleStatus.textContent = t('Не удалось загрузить оформление.'); }),
     () => loadBotLanguage().catch(() => { botLanguageStatus.textContent = t('Не удалось загрузить язык бота.'); }),
@@ -310,16 +282,8 @@
           emojiInfo.textContent = t('ID должен состоять из цифр.');
           return;
         }
-        save.disabled = true;
-        try {
-          await request('/api/admin/emojis', {emoji: item.emoji, id: input.value.trim()});
-          await loadEmojis();
-          emojiInfo.textContent = t('Эмодзи сохранён.');
-        } catch (e) {
-          emojiInfo.textContent = t('Не удалось сохранить эмодзи.');
-        } finally {
-          save.disabled = false;
-        }
+        await saveThenReload({button: save, status: emojiInfo, save: () => request('/api/admin/emojis', {emoji: item.emoji, id: input.value.trim()}),
+          reload: loadEmojis, fail: t('Не удалось сохранить эмодзи.'), done: t('Эмодзи сохранён.')});
       };
     }
   }

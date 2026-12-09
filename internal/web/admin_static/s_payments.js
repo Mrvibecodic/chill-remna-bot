@@ -342,26 +342,11 @@ userCardPart('payments', 0, (id, area) => {
   });
   needsLoad('loadTax', taxSave);
   taxSave.onclick = async () => {
-    taxSave.disabled = true;
     const q = {enabled: taxEnabled.input.checked, login: taxLogin.value, service_name: taxName.value};
     if (taxPass.value) q.password = taxPass.value;
-    try {
-      await request('/api/admin/moynalog', q);
-    } catch (e) {
-      taxInfo.textContent = t('Не удалось сохранить настройки.');
-      taxPass.value = '';
-      taxSave.disabled = false;
-      return;
-    }
     taxPass.value = '';
-    try {
-      await loadTax();
-      taxInfo.textContent += t(' Настройки сохранены.');
-    } catch (_) {
-      taxInfo.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
-    } finally {
-      taxSave.disabled = false;
-    }
+    await saveThenReload({button: taxSave, status: taxInfo, save: () => request('/api/admin/moynalog', q), reload: loadTax,
+      fail: t('Не удалось сохранить настройки.'), done: t('Настройки сохранены.')});
   };
   section({id: 'tax', narrow: true, group: 'sales', title: 'Мой налог', icon: 'doc', cards: [taxCard],
     load: () => loadTax().catch(() => { taxInfo.textContent = t('Не удалось загрузить настройки.'); })});

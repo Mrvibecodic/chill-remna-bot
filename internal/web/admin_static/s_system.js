@@ -152,24 +152,9 @@
     if (d.running && !updatesWatch) watchUpdate(d);
   });
   needsLoad('loadUpdates', updatesSave);
-  updatesSave.onclick = async () => {
-    updatesSave.disabled = true;
-    try {
-      await request('/api/admin/updates', {enabled: updatesOn.input.checked, channel: updatesChannel.value});
-    } catch (e) {
-      updatesMessage.textContent = t('Не удалось сохранить настройки.');
-      updatesSave.disabled = false;
-      return;
-    }
-    try {
-      await loadUpdates();
-      updatesMessage.textContent = t('Настройки сохранены.');
-    } catch (_) {
-      updatesMessage.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
-    } finally {
-      updatesSave.disabled = false;
-    }
-  };
+  updatesSave.onclick = () => saveThenReload({button: updatesSave, status: updatesMessage, reload: loadUpdates,
+    save: () => request('/api/admin/updates', {enabled: updatesOn.input.checked, channel: updatesChannel.value}),
+    fail: t('Не удалось сохранить настройки.'), done: t('Настройки сохранены.')});
   updatesCheck.onclick = async () => {
     updatesCheck.disabled = true;
     updatesCheckResult.textContent = t('Проверка…');
@@ -221,14 +206,11 @@
     miniAdminStatus.textContent = d.url ? t('Адрес: ') + d.url : t('Публичный адрес не настроен; кнопка запуска не появится.');
   });
   needsLoad('loadMiniAdmin', miniAdminSave);
-  miniAdminSave.onclick = async () => {
-    miniAdminSave.disabled = true;
-    await saveThenReload(() => request('/api/admin/miniapp', {enabled: miniAdminEnabled.input.checked}), loadMiniAdmin, t('Не удалось сохранить настройки.'));
-    miniAdminSave.disabled = false;
-  };
+  miniAdminSave.onclick = () => saveThenReload({button: miniAdminSave, status: miniAdminStatus, reload: loadMiniAdmin,
+    save: () => request('/api/admin/miniapp', {enabled: miniAdminEnabled.input.checked}), fail: t('Не удалось сохранить настройки.')});
 
   const userCabFields = {};
-  const userCabCard = group(t('Кабинет пользователей'), null);
+  const userCabCard = group(t('Кабинет пользователей'), t('Настройки относятся к кабинету клиентов; доступ в админку задаётся в боте.'));
   const userCabSwitches = switches();
   for (const [key, label] of [['enabled', 'Включён'], ['anti_fp', 'Антифингерпринт'], ['tg_login_new', 'Новый вход Telegram'], ['chat_all', 'Показывать чат до входа']]) {
     const c = checkbox(t(label));
@@ -254,28 +236,13 @@
       if (i.type === 'checkbox') i.checked = !!d[k];
       else i.value = d[k] || '';
     }
-    userCabStatus.textContent = t('Настройки относятся к кабинету клиентов; доступ в админку задаётся в боте.');
   });
   needsLoad('loadUserCab', userCabSave);
-  userCabSave.onclick = async () => {
+  userCabSave.onclick = () => {
     const q = {};
     for (const [k, i] of Object.entries(userCabFields)) q[k] = i.type === 'checkbox' ? i.checked : i.value;
-    userCabSave.disabled = true;
-    try {
-      await request('/api/admin/user-cabinet', q);
-    } catch (e) {
-      userCabStatus.textContent = t('Не удалось сохранить настройки. Проверьте адрес скрипта чата.');
-      userCabSave.disabled = false;
-      return;
-    }
-    try {
-      await loadUserCab();
-      userCabStatus.textContent = t('Настройки сохранены.');
-    } catch (_) {
-      userCabStatus.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
-    } finally {
-      userCabSave.disabled = false;
-    }
+    return saveThenReload({button: userCabSave, status: userCabStatus, save: () => request('/api/admin/user-cabinet', q), reload: loadUserCab,
+      fail: t('Не удалось сохранить настройки. Проверьте адрес скрипта чата.'), done: t('Настройки сохранены.')});
   };
   userCabRevoke.onclick = async () => {
     if (!await uiConfirm(t('Завершить все сеансы пользовательского кабинета и Mini App? Пользователям придётся войти снова.'), {ok: t('Завершить'), danger: true})) return;
@@ -319,36 +286,13 @@ const backupMessage = statusLine();
     emit('backup-loaded', d);
   });
   needsLoad('loadBackup', backupSave);
-  backupSave.onclick = async () => {
-    backupSave.disabled = true;
-    try {
-      await request('/api/admin/backup', {hours: Number(backupInterval.value)});
-    } catch (e) {
-      backupMessage.textContent = t('Не удалось сохранить расписание.');
-      backupSave.disabled = false;
-      return;
-    }
-    try {
-      await loadBackup();
-      backupMessage.textContent = t('Расписание сохранено.');
-    } catch (_) {
-      backupMessage.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
-    } finally {
-      backupSave.disabled = false;
-    }
-  };
+  backupSave.onclick = () => saveThenReload({button: backupSave, status: backupMessage, reload: loadBackup,
+    save: () => request('/api/admin/backup', {hours: Number(backupInterval.value)}), fail: t('Не удалось сохранить расписание.'), done: t('Расписание сохранено.')});
   backupPasswordSave.onclick = async () => {
-    backupPasswordSave.disabled = true;
-    try {
-      await request('/api/admin/backup', {password: backupPassword.value});
-      backupPasswordStatus.textContent = t('Пароль изменён. Старые копии сохраняют прежний пароль.');
-      await loadBackup().catch(() => {});
-    } catch (e) {
-      backupPasswordStatus.textContent = t('Не удалось сохранить пароль. Требуется от 8 до 128 символов.');
-    } finally {
-      backupPassword.value = '';
-      backupPasswordSave.disabled = false;
-    }
+    const password = backupPassword.value;
+    backupPassword.value = '';
+    await saveThenReload({button: backupPasswordSave, status: backupPasswordStatus, save: () => request('/api/admin/backup', {password}), reload: loadBackup,
+      fail: t('Не удалось сохранить пароль. Требуется от 8 до 128 символов.'), done: t('Пароль изменён. Старые копии сохраняют прежний пароль.')});
   };
   backupDownload.onclick = async () => {
     backupDownload.disabled = true;
@@ -416,25 +360,12 @@ const backupMessage = statusLine();
     const q = {chat_id: id, confirm: true};
     if (backupUseMain.input.checked) q.token = '';
     else if (backupBot.value) q.token = backupBot.value;
-    backupDestSave.disabled = true;
-    try {
-      await request('/api/admin/backup/destination', q);
-    } catch (e) {
-      backupDestStatus.textContent = t('Не удалось проверить получателя или сохранить настройки.');
-      backupBot.value = '';
-      backupDestSave.disabled = false;
-      return;
-    }
     backupBot.value = '';
-    backupUseMain.input.checked = false;
-    try {
-      await loadBackup();
-      backupDestStatus.textContent = t('Получатель сохранён.');
-    } catch (_) {
-      backupDestStatus.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
-    } finally {
-      backupDestSave.disabled = false;
-    }
+    await saveThenReload({button: backupDestSave, status: backupDestStatus, reload: loadBackup,
+      save: async () => {
+        await request('/api/admin/backup/destination', q);
+        backupUseMain.input.checked = false;
+      }, fail: t('Не удалось проверить получателя или сохранить настройки.'), done: t('Получатель сохранён.')});
   };
   backupSend.onclick = async () => {
     if (!await uiConfirm(t('Создать резервную копию и отправить настроенному получателю?'))) return;
@@ -584,27 +515,11 @@ const backupMessage = statusLine();
     }
     await counts;
   }
-  torSave.onclick = async () => {
-    if (!torLimit.value || !Number.isSafeInteger(Number(torLimit.value)) || Number(torLimit.value) < 0) {
-      torStatus.textContent = t('Введите целое неотрицательное число.');
-      return;
-    }
-    torSave.disabled = true;
-    try {
-      await request('/api/admin/torrent', {notify_admin: torAdmin.input.checked, notify_user: torUser.input.checked, strike_limit: Number(torLimit.value)});
-    } catch (_) {
-      torStatus.textContent = t('Не удалось сохранить настройки.');
-      torSave.disabled = false;
-      return;
-    }
-    try {
-      await loadTorrent();
-      if (!torStatus.textContent) torStatus.textContent = t('Настройки сохранены.');
-    } catch (_) {
-      torStatus.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
-    } finally {
-      torSave.disabled = false;
-    }
+  torSave.onclick = () => {
+    if (!filledNumbers(torLimit)) return;
+    return saveThenReload({button: torSave, status: torStatus, reload: loadTorrent,
+      save: () => request('/api/admin/torrent', {notify_admin: torAdmin.input.checked, notify_user: torUser.input.checked, strike_limit: Number(torLimit.value)}),
+      fail: t('Не удалось сохранить настройки.'), done: t('Настройки сохранены.')});
   };
   torPrev.onclick = () => { if (torPage > 0) { torPage--; return loadTorrentReports(); } };
   torNext.onclick = () => { torPage++; return loadTorrentReports(); };
@@ -642,22 +557,8 @@ const backupMessage = statusLine();
   };
   torTextSave.onclick = async () => {
     if (!await uiConfirm(t('Сохранить текст? Форматирование Telegram будет снято.'))) return;
-    torTextSave.disabled = true;
-    try {
-      await request('/api/admin/torrent/text', {text: torText.value, confirm: true});
-    } catch (e) {
-      torTextInfo.textContent = t('Не удалось сохранить текст.');
-      torTextSave.disabled = false;
-      return;
-    }
-    try {
-      await loadTorrent();
-      torTextInfo.textContent = t('Текст сохранён.');
-    } catch (_) {
-      torTextInfo.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
-    } finally {
-      torTextSave.disabled = false;
-    }
+    await saveThenReload({button: torTextSave, status: torTextInfo, save: () => request('/api/admin/torrent/text', {text: torText.value, confirm: true}),
+      reload: loadTorrent, fail: t('Не удалось сохранить текст.'), done: t('Текст сохранён.')});
   };
   const torTextTest = button(t('Отправить тест в Telegram'), async () => {
     torTextTest.disabled = true;
@@ -735,24 +636,9 @@ const backupMessage = statusLine();
     for (const [k, i] of Object.entries(mailFields)) q[k] = i.type === 'checkbox' ? i.checked : i.type === 'number' ? Number(i.value) : i.value;
     if (mailPass.value) q.password = mailPass.value;
     if (mailKey.value) q.api_key = mailKey.value;
-    mailSave.disabled = true;
-    try {
-      await request('/api/admin/mail', q);
-    } catch (e) {
-      mailInfo.textContent = t('Не удалось сохранить настройки. Проверьте адрес API и порт.');
-      mailPass.value = mailKey.value = '';
-      mailSave.disabled = false;
-      return;
-    }
     mailPass.value = mailKey.value = '';
-    try {
-      await loadMail();
-      mailInfo.textContent += t(' Сохранено.');
-    } catch (_) {
-      mailInfo.textContent = t('Сохранено, но данные раздела не обновились. Обновите страницу.');
-    } finally {
-      mailSave.disabled = false;
-    }
+    await saveThenReload({button: mailSave, status: mailInfo, save: () => request('/api/admin/mail', q), reload: loadMail,
+      fail: t('Не удалось сохранить настройки. Проверьте адрес API и порт.')});
   };
   const mailTest = button(t('Отправить пробное письмо'), async () => {
     if (!await uiConfirm(t('Отправить пробное письмо на сохранённый адрес отправителя?'))) return;
