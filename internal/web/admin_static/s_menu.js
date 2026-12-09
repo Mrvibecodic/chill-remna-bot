@@ -8,7 +8,7 @@
   const menuButtonsAdd = h('form', {class: 'card', hidden: true});
   const menuButtonsCard = h('div', {class: 'cols with-aside'},
     h('div', {class: 'col'}, group(t('Расположение'), null, menuButtonsTop.wrap), menuButtonsAdd),
-    h('div', {class: 'col'}, card('', muted(t('Ссылки на канал, инструкцию, сайт или чужой мини-апп в главном меню пользователя.')), menuButtonsList)));
+    h('div', {class: 'col'}, card(muted(t('Ссылки на канал, инструкцию, сайт или чужой мини-апп в главном меню пользователя.')), menuButtonsList)));
   const menuKinds = [['url', 'Ссылка'], ['webapp', 'Мини-апп (только https)']];
   const menuAudiences = [['', 'Всем'], ['sub', 'Только с подпиской'], ['nosub', 'Только без подписки']];
   const menuStyles = [['', 'Цвет Telegram'], ['primary', 'Синий'], ['success', 'Зелёный'], ['danger', 'Красный']];
@@ -59,7 +59,7 @@
         audience: menuSelect(menuAudiences, b.audience),
         style: menuSelect(menuStyles, b.style),
       };
-      const grid = h('div', {class: 'grid2'});
+      const grid = fields();
       for (const [key, label] of [['text', 'Подпись'], ['url', 'Адрес'], ['kind', 'Вид'], ['audience', 'Кому показывать'], ['style', 'Цвет']]) grid.append(field(t(label), fields[key]));
       form.append(grid);
       const checks = {};
@@ -121,7 +121,7 @@
     const label = h('input', {maxLength: 256});
     const url = h('input', {maxLength: 2048, placeholder: t('https://… , @канал или t.me/…')});
     const add = h('button', {class: 'btn', type: 'submit', text: t('Добавить кнопку')});
-    menuButtonsAdd.append(h('div', {class: 'card-head'}, text('h2', t('Новая кнопка'))), h('div', {class: 'grid2'}, field(t('Вид'), kind), field(t('Подпись'), label)), field(t('Адрес'), url), h('div', {class: 'actions'}, add));
+    menuButtonsAdd.append(h('div', {class: 'card-head'}, text('h2', t('Новая кнопка'))), fields(field(t('Вид'), kind), field(t('Подпись'), label)), field(t('Адрес'), url), h('div', {class: 'actions'}, add));
     menuButtonsAdd.onsubmit = async event => {
       event.preventDefault();
       add.disabled = true;
@@ -140,7 +140,7 @@
   // Предпросмотр главного экрана бота.
   const refresh = button(t('Загрузить предпросмотр'), null, 'btn sec');
   const body = h('div', {class: 'tg-preview', 'aria-live': 'polite'});
-  const previewCard = card('', h('div', {class: 'actions'}, refresh), body);
+  const previewCard = card(h('div', {class: 'actions'}, refresh), body);
   const seq = sequence();
   async function loadClientPreviewHome() {
     const current = seq();

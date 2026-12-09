@@ -2,130 +2,124 @@
 // Способы оплаты: ЮKassa, Crypto Bot, Platega, Heleket, Tribute.
 // Секрет не показывается: пустое поле — не менять, флажок — удалить.
 
-// Каждый способ — сворачиваемая карточка; карточки идут в две колонки
-// по очереди, чтобы раскрытая не растягивала соседнюю.
-const gatewayColumns = [h('div', {class: 'col'}), h('div', {class: 'col'})];
-const gatewaysStatus = statusLine();
-const gatewaysCard = h('div', {}, gatewaysStatus, h('div', {class: 'cols interleave'}, ...gatewayColumns));
-let gatewayCount = 0;
+{
+  // Каждый способ — сворачиваемая карточка; карточки идут в две колонки
+  // по очереди, чтобы раскрытая не растягивала соседнюю.
+  const gatewayColumns = [h('div', {class: 'col'}), h('div', {class: 'col'})];
+  const gatewaysStatus = statusLine();
+  const gatewaysCard = h('div', {}, gatewaysStatus, h('div', {class: 'cols interleave'}, ...gatewayColumns));
+  let gatewayCount = 0;
 
-function gatewayForm(title) {
-  const switchList = switches(), grid = fields();
-  const body = h('div', {class: 'form'}, switchList, grid);
-  const group = h('details', {class: 'card fold'}, h('summary', {}, h('span', {text: title}), h('span', {class: 'pill mut gw-state', text: '…'})), body);
-  group.style.order = String(gatewayCount);
-  gatewayColumns[gatewayCount++ % 2].append(group);
-  const formFields = {};
-  const add = (label, key, type) => {
-    if (type === 'checkbox') {
-      const box = checkbox(label);
-      switchList.append(box.wrap);
-      formFields[key] = box.input;
-      return box.input;
-    }
-    const input = type === 'select' ? h('select') : h('input', {type: type || 'text'});
-    if (type === 'number') input.inputMode = 'numeric';
-    grid.append(field(label, input));
-    formFields[key] = input;
-    return input;
-  };
-  const status = statusLine();
-  const save = button(t('Сохранить'), null, 'btn');
-  const actions = h('div', {class: 'actions'}, save);
-  return {group, body, grid, fields: formFields, add, status, save, actions, pill: group.querySelector('.gw-state')};
-}
-function gatewayPill(form, enabled) {
-  form.pill.textContent = enabled ? t('включено') : t('выключено');
-  form.pill.className = 'pill gw-state ' + (enabled ? 'good' : 'mut');
-}
+  function gatewayForm(title) {
+    const switchList = switches(), grid = fields();
+    const body = h('div', {class: 'form'}, switchList, grid);
+    const group = h('details', {class: 'card fold'}, h('summary', {}, h('span', {text: title}), h('span', {class: 'pill mut gw-state', text: '…'})), body);
+    group.style.order = String(gatewayCount);
+    gatewayColumns[gatewayCount++ % 2].append(group);
+    const formFields = {};
+    const add = (label, key, type) => {
+      if (type === 'checkbox') {
+        const box = checkbox(label);
+        switchList.append(box.wrap);
+        formFields[key] = box.input;
+        return box.input;
+      }
+      const input = type === 'select' ? h('select') : h('input', {type: type || 'text'});
+      if (type === 'number') input.inputMode = 'numeric';
+      grid.append(field(label, input));
+      formFields[key] = input;
+      return input;
+    };
+    const status = statusLine();
+    const save = button(t('Сохранить'), null, 'btn');
+    const actions = h('div', {class: 'actions'}, save);
+    return {group, body, grid, fields: formFields, add, status, save, actions, pill: group.querySelector('.gw-state')};
+  }
+  function gatewayPill(form, enabled) {
+    form.pill.textContent = enabled ? t('включено') : t('выключено');
+    form.pill.className = 'pill gw-state ' + (enabled ? 'good' : 'mut');
+  }
 
-// Способы с одним секретом: поля по порядку — [ключ, подпись, тип].
-// Пустое поле секрета не меняет сохранённый, флажок удаляет его.
-// Поле с отметкой «changed» отправляется, только если его изменили.
-const gatewayDefs = [
-  ['yookassa', 'ЮKassa', [['identifier', 'Shop ID'], ['return_url', 'Адрес возврата'], ['currency', 'Валюта'],
-    ['autopay', 'Автопродление', 'checkbox'], ['autopay_days', 'Списывать за дней до окончания', 'number']]],
-  ['cryptobot', 'Crypto Bot', [['asset', 'Актив']]],
-  ['platega', 'Platega', [['identifier', 'ID мерчанта'], ['return_url', 'Адрес возврата'], ['method', 'Метод оплаты', 'select']]],
-  ['heleket', 'Heleket', [['identifier', 'ID мерчанта'], ['return_url', 'Адрес возврата'], ['asset', 'Валюта получения', 'text', 'changed'],
-    ['subtract', 'Комиссия клиента, %', 'number'], ['lifetime', 'Срок счёта, минут', 'number']]],
-  ['tribute', 'Tribute', [['return_url', 'Ссылка оплаты']]],
-];
-const gatewayForms = {};
-const loadGateway = gatedLoad(kind => 'gateway:' + kind, async kind => {
-  const d = await request('/api/admin/gateways/' + kind), g = gatewayForms[kind];
-  g.loaded = d;
-  gatewayPill(g.form, d.enabled);
-  g.secretState.textContent = d.secret_set ? t('Секрет сохранён') : t('Секрет не задан');
-  showSecret(g.form.fields.secret, d.secret_set, d.secret_hint);
-  for (const [key, input] of Object.entries(g.form.fields)) {
-    if (key === 'secret') continue;
-    if (input.type === 'checkbox') input.checked = !!d[key];
-    else if (key === 'method') input.value = String(d.method === 11 || d.method === 10 ? 11 : 2);
-    else input.value = String(d[key] ?? '');
-  }
-});
-for (const [kind, title, list] of gatewayDefs) {
-  const form = gatewayForm(t(title));
-  const f = form.fields;
-  form.add(t('Включено'), 'enabled', 'checkbox');
-  const changedOnly = new Set();
-  for (const [key, label, type, mark] of list) {
-    form.add(t(label), key, type);
-    if (mark === 'changed') changedOnly.add(key);
-  }
-  if (f.autopay_days) Object.assign(f.autopay_days, {min: '0', max: '14'});
-  if (f.method) f.method.append(option('2', t('СБП')), option('11', t('Карты')));
-  form.add(t('Новый секрет (пусто — не менять)'), 'secret', 'password').autocomplete = 'new-password';
-  const secretState = muted('');
-  const clear = checkbox(t('Удалить сохранённый секрет'));
-  form.body.append(secretState, clear.wrap, form.status, form.actions);
-  const g = gatewayForms[kind] = {form, secretState, clear: clear.input, loaded: {}};
-  needsLoad('gateway:' + kind, form.save);
-  form.save.onclick = async () => {
-    if (!filledNumbers(...Object.values(f).filter(i => i.type === 'number'))) return;
-    const q = {};
-    for (const [key, input] of Object.entries(f)) {
+  // Способы с одним секретом: поля по порядку — [ключ, подпись, тип].
+  // Пустое поле секрета не меняет сохранённый, флажок удаляет его.
+  // Поле с отметкой «changed» отправляется, только если его изменили.
+  const gatewayDefs = [
+    ['yookassa', 'ЮKassa', [['identifier', 'Shop ID'], ['return_url', 'Адрес возврата'], ['currency', 'Валюта'],
+      ['autopay', 'Автопродление', 'checkbox'], ['autopay_days', 'Списывать за дней до окончания', 'number']]],
+    ['cryptobot', 'Crypto Bot', [['asset', 'Актив']]],
+    ['platega', 'Platega', [['identifier', 'ID мерчанта'], ['return_url', 'Адрес возврата'], ['method', 'Метод оплаты', 'select']]],
+    ['heleket', 'Heleket', [['identifier', 'ID мерчанта'], ['return_url', 'Адрес возврата'], ['asset', 'Валюта получения', 'text', 'changed'],
+      ['subtract', 'Комиссия клиента, %', 'number'], ['lifetime', 'Срок счёта, минут', 'number']]],
+    ['tribute', 'Tribute', [['return_url', 'Ссылка оплаты']]],
+  ];
+  const gatewayForms = {};
+  const loadGateway = gatedLoad(kind => 'gateway:' + kind, async kind => {
+    const d = await request('/api/admin/gateways/' + kind), g = gatewayForms[kind];
+    g.loaded = d;
+    gatewayPill(g.form, d.enabled);
+    g.secretState.textContent = d.secret_set ? t('Секрет сохранён') : t('Секрет не задан');
+    showSecret(g.form.fields.secret, d.secret_set, d.secret_hint);
+    for (const [key, input] of Object.entries(g.form.fields)) {
       if (key === 'secret') continue;
-      if (changedOnly.has(key) && input.value.trim() === g.loaded[key]) continue;
-      q[key] = input.type === 'checkbox' ? input.checked : input.type === 'number' || key === 'method' ? Number(input.value) : input.value;
+      if (input.type === 'checkbox') input.checked = !!d[key];
+      else if (key === 'method') input.value = String(d.method === 11 || d.method === 10 ? 11 : 2);
+      else input.value = String(d[key] ?? '');
     }
-    if (g.clear.checked) q.secret = '';
-    else if (f.secret.value) q.secret = f.secret.value;
-    if (g.clear.checked && !await uiConfirm(t('Удалить сохранённый секрет ') + title + '?', {ok: t('Удалить'), danger: true})) return;
-    await saveThenReload({button: form.save, status: form.status, reload: () => loadGateway(kind),
-      save: async () => {
-        await request('/api/admin/gateways/' + kind, q);
-        f.secret.value = '';
-        g.clear.checked = false;
-      }, fail: t('Не удалось сохранить настройки. Проверьте поля и подключение провайдера.')});
-  };
-}
-{
-  const heleket = gatewayForms.heleket.form;
-  const heleketProbe = button(t('Проверить подключение Heleket'), null, 'btn sec');
-  heleket.actions.append(heleketProbe);
-  heleketProbe.onclick = async () => {
-    heleketProbe.disabled = true;
-    heleket.status.textContent = t('Проверка сохранённых настроек…');
-    try {
-      const d = await request('/api/admin/gateways/heleket/probe', {});
-      heleket.status.textContent = t('Подключение работает. Доступных услуг: ') + d.available + (d.currencies.length ? t(' · валюты: ') + d.currencies.join(', ') : '');
-    } catch (e) {
-      heleket.status.textContent = t('Не удалось проверить подключение. Проверьте сохранённые реквизиты и доступность Heleket.');
-    } finally {
-      heleketProbe.disabled = false;
+  });
+  for (const [kind, title, list] of gatewayDefs) {
+    const form = gatewayForm(t(title));
+    const f = form.fields;
+    form.add(t('Включено'), 'enabled', 'checkbox');
+    const changedOnly = new Set();
+    for (const [key, label, type, mark] of list) {
+      form.add(t(label), key, type);
+      if (mark === 'changed') changedOnly.add(key);
     }
-  };
-}
+    if (f.autopay_days) Object.assign(f.autopay_days, {min: '0', max: '14'});
+    if (f.method) f.method.append(option('2', t('СБП')), option('11', t('Карты')));
+    form.add(t('Новый секрет (пусто — не менять)'), 'secret', 'password').autocomplete = 'new-password';
+    const secretState = muted('');
+    const clear = checkbox(t('Удалить сохранённый секрет'));
+    form.body.append(secretState, clear.wrap, form.status, form.actions);
+    const g = gatewayForms[kind] = {form, secretState, clear: clear.input, loaded: {}};
+    needsLoad('gateway:' + kind, form.save);
+    form.save.onclick = async () => {
+      if (!filledNumbers(...Object.values(f).filter(i => i.type === 'number'))) return;
+      const q = {};
+      for (const [key, input] of Object.entries(f)) {
+        if (key === 'secret') continue;
+        if (changedOnly.has(key) && input.value.trim() === g.loaded[key]) continue;
+        q[key] = input.type === 'checkbox' ? input.checked : input.type === 'number' || key === 'method' ? Number(input.value) : input.value;
+      }
+      if (g.clear.checked) q.secret = '';
+      else if (f.secret.value) q.secret = f.secret.value;
+      if (g.clear.checked && !await uiConfirm(t('Удалить сохранённый секрет ') + title + '?', {ok: t('Удалить'), danger: true})) return;
+      await saveThenReload({button: form.save, status: form.status, reload: () => loadGateway(kind),
+        save: async () => {
+          await request('/api/admin/gateways/' + kind, q);
+          f.secret.value = '';
+          g.clear.checked = false;
+        }, fail: t('Не удалось сохранить настройки. Проверьте поля и подключение провайдера.')});
+    };
+  }
+  {
+    const heleket = gatewayForms.heleket.form;
+    const heleketProbe = button(t('Проверить подключение Heleket'), null, 'btn sec');
+    heleket.actions.append(heleketProbe);
+    heleketProbe.onclick = async () => {
+      heleketProbe.disabled = true;
+      heleket.status.textContent = t('Проверка сохранённых настроек…');
+      try {
+        const d = await request('/api/admin/gateways/heleket/probe', {});
+        heleket.status.textContent = t('Подключение работает. Доступных услуг: ') + d.available + (d.currencies.length ? t(' · валюты: ') + d.currencies.join(', ') : '');
+      } catch (e) {
+        heleket.status.textContent = t('Не удалось проверить подключение. Проверьте сохранённые реквизиты и доступность Heleket.');
+      } finally {
+        heleketProbe.disabled = false;
+      }
+    };
+  }
 
-section({id: 'gateways', group: 'sales', title: 'Способы оплаты', icon: 'card', cards: [gatewaysCard], load: async () => {
-  const results = await Promise.allSettled(gatewayDefs.map(([kind]) => loadGateway(kind)));
-  const failed = results.filter(r => r.status === 'rejected').length;
-  gatewaysStatus.textContent = failed === results.length ? t('Не удалось загрузить способы оплаты.') : failed ? t('Не удалось загрузить некоторые способы оплаты.') : '';
-}});
-
-{
   // ЮMoney: три секрета, номер кошелька и Client ID отправляются, только если изменились.
   const ym = gatewayForm(t('ЮMoney'));
   const ymFields = ym.fields;
@@ -188,43 +182,7 @@ section({id: 'gateways', group: 'sales', title: 'Способы оплаты', i
       ymVerify.disabled = false;
     }
   };
-  extendSection('gateways', null, () => loadYooMoney().catch(() => { ymState.textContent = t('Не удалось загрузить настройки.'); }));
-}
 
-{
-  // Доступность способов оплаты по местам.
-  const payAccessList = h('div', {class: 'subs'});
-  const payAccessCard = card('', muted(t('Настройка действует на новые счета. Stars доступны только в Telegram.')), payAccessList);
-  async function loadPayAccess() {
-    const parts = [];
-    for (const [place, label] of [['tg', 'Telegram и мини-приложение'], ['web', 'Сайт']]) {
-      const list = h('div', {class: 'list'});
-      parts.push(h('div', {}, text('h3', t(label)), list));
-      const data = await request('/api/admin/pay-access?place=' + place);
-      if (!data.items.length) list.append(muted(t('Нет включённых способов оплаты.')));
-      for (const item of data.items) {
-        const toggle = button(item.enabled ? t('Выключить') : t('Включить'), null, 'btn sec sm');
-        toggle.onclick = async () => {
-          toggle.disabled = true;
-          try {
-            await request('/api/admin/pay-access', {place, method: item.method, enabled: !item.enabled});
-            await loadPayAccess();
-          } catch (e) {
-            uiAlert(t('Не удалось сохранить доступность.'));
-            toggle.disabled = false;
-          }
-        };
-        list.append(h('div', {class: 'row'}, h('div', {class: 'row-main'}, h('b', {text: item.method}),
-          h('span', {class: item.enabled ? 'pill good' : 'pill mut', text: item.enabled ? t('доступен') : t('скрыт')})), toggle));
-      }
-    }
-    payAccessList.replaceChildren(...parts);
-  }
-  section({id: 'pay-access', group: 'sales', title: 'Доступность оплаты', icon: 'eye', cards: [payAccessCard],
-    load: () => loadPayAccess().catch(() => { payAccessList.textContent = t('Не удалось загрузить доступность оплаты.'); })});
-}
-
-{
   // Подписки Tribute и тарифы.
   const tributeLinksList = h('div', {class: 'list'});
   const tributePlan = h('select');
@@ -326,7 +284,11 @@ section({id: 'gateways', group: 'sales', title: 'Способы оплаты', i
   const starsEnabled = checkbox(t('Включить Telegram Stars'));
   const starsSave = button(t('Сохранить'), null, 'btn');
   const starsStatus = statusLine();
-  const starsCard = group(t('Telegram Stars'), t('Цены Stars задаются в настройках сроков тарифа.'), starsEnabled.wrap, starsStatus, h('div', {class: 'actions'}, starsSave));
+  const refreshStarsRefunds = button(t('Обновить возвраты'), null, 'btn sec sm');
+  const starsRefundList = h('div', {class: 'list'});
+  const starsRefundStatus = statusLine();
+  const starsRefundPanel = h('details', {class: 'group'}, text('summary', t('Возвраты Stars')), h('div', {class: 'actions'}, starsRefundStatus, h('span', {class: 'sp'}), refreshStarsRefunds), starsRefundList);
+  const starsCard = group(t('Telegram Stars'), t('Цены Stars задаются в настройках сроков тарифа.'), starsEnabled.wrap, starsRefundPanel, starsStatus, h('div', {class: 'actions'}, starsSave));
   const loadStars = gatedLoad('loadStars', async () => {
     const d = await request('/api/admin/stars');
     starsEnabled.input.checked = d.enabled;
@@ -335,11 +297,6 @@ section({id: 'gateways', group: 'sales', title: 'Способы оплаты', i
   starsSave.onclick = () => saveThenReload({button: starsSave, status: starsStatus, reload: loadStars,
     save: () => request('/api/admin/stars', {enabled: starsEnabled.input.checked}), fail: t('Не удалось сохранить настройку.'), done: t('Настройка сохранена.')});
   // Возвраты Stars.
-  const refreshStarsRefunds = button(t('Обновить возвраты'), null, 'btn sec sm');
-  const starsRefundList = h('div', {class: 'list'});
-  const starsRefundStatus = statusLine();
-  const starsRefundPanel = h('details', {class: 'group'}, text('summary', t('Возвраты Stars')), h('div', {class: 'actions'}, starsRefundStatus, h('span', {class: 'sp'}), refreshStarsRefunds), starsRefundList);
-  starsCard.insertBefore(starsRefundPanel, starsStatus);
   async function loadStarsRefunds() {
     refreshStarsRefunds.disabled = true;
     starsRefundList.replaceChildren();
@@ -378,6 +335,48 @@ section({id: 'gateways', group: 'sales', title: 'Способы оплаты', i
   }
   refreshStarsRefunds.onclick = loadStarsRefunds;
   starsRefundPanel.ontoggle = () => { if (starsRefundPanel.open) loadStarsRefunds(); };
-  extendSection('gateways', columns([starsCard], [tributeCard]), () => loadStars().catch(() => { starsStatus.textContent = t('Не удалось загрузить настройку.'); }));
-  extendSection('gateways', null, () => loadTributeLinks().catch(() => { tributeInfo.textContent = t('Не удалось загрузить привязки.'); }));
+
+  section({id: 'gateways', group: 'sales', title: 'Способы оплаты', icon: 'card', cards: [gatewaysCard, columns([starsCard], [tributeCard])], loads: [
+    async () => {
+      const results = await Promise.allSettled(gatewayDefs.map(([kind]) => loadGateway(kind)));
+      const failed = results.filter(r => r.status === 'rejected').length;
+      gatewaysStatus.textContent = failed === results.length ? t('Не удалось загрузить способы оплаты.') : failed ? t('Не удалось загрузить некоторые способы оплаты.') : '';
+    },
+    () => loadYooMoney().catch(() => { ymState.textContent = t('Не удалось загрузить настройки.'); }),
+    () => loadStars().catch(() => { starsStatus.textContent = t('Не удалось загрузить настройку.'); }),
+    () => loadTributeLinks().catch(() => { tributeInfo.textContent = t('Не удалось загрузить привязки.'); }),
+  ]});
+}
+
+{
+  // Доступность способов оплаты по местам.
+  const payAccessList = h('div', {class: 'subs'});
+  const payAccessCard = card(muted(t('Настройка действует на новые счета. Stars доступны только в Telegram.')), payAccessList);
+  async function loadPayAccess() {
+    const parts = [];
+    for (const [place, label] of [['tg', 'Telegram и мини-приложение'], ['web', 'Сайт']]) {
+      const list = h('div', {class: 'list'});
+      parts.push(h('div', {}, text('h3', t(label)), list));
+      const data = await request('/api/admin/pay-access?place=' + place);
+      if (!data.items.length) list.append(muted(t('Нет включённых способов оплаты.')));
+      for (const item of data.items) {
+        const toggle = button(item.enabled ? t('Выключить') : t('Включить'), null, 'btn sec sm');
+        toggle.onclick = async () => {
+          toggle.disabled = true;
+          try {
+            await request('/api/admin/pay-access', {place, method: item.method, enabled: !item.enabled});
+            await loadPayAccess();
+          } catch (e) {
+            uiAlert(t('Не удалось сохранить доступность.'));
+            toggle.disabled = false;
+          }
+        };
+        list.append(h('div', {class: 'row'}, h('div', {class: 'row-main'}, h('b', {text: item.method}),
+          h('span', {class: item.enabled ? 'pill good' : 'pill mut', text: item.enabled ? t('доступен') : t('скрыт')})), toggle));
+      }
+    }
+    payAccessList.replaceChildren(...parts);
+  }
+  section({id: 'pay-access', group: 'sales', title: 'Доступность оплаты', icon: 'eye', cards: [payAccessCard],
+    load: () => loadPayAccess().catch(() => { payAccessList.textContent = t('Не удалось загрузить доступность оплаты.'); })});
 }

@@ -1,6 +1,46 @@
 'use strict';
-// Части карточки пользователя: срок, лимиты трафика и устройств, сквады, допуски к тарифам.
+// Части карточки пользователя по вкладкам: «Подписка», «Доступ», «Панель»,
+// «Платежи». Карточку и вкладки строит s_users.js, части объявлены здесь
+// через userCardPart(вкладка, порядок, render).
 
+// ——— Подписка ———
+
+// Сводка: срок, баланс, трафик, ссылка на подписку.
+userCardPart('sub', 0, (id, area, data) => {
+  const subscription = data.subscription_state === 'unavailable' ? t('панель недоступна')
+    : data.subscription_state === 'missing' ? t('не найдена')
+      : data.subscription_status + ' · ' + data.subscription_expires;
+  const kv = h('dl', {class: 'kv'});
+  const add = (label, value) => kv.append(h('dt', {text: label}), h('dd', {text: value}));
+  add(t('ID'), data.user.id);
+  add(t('Создан'), data.created_at || '—');
+  add(t('Доступ к боту'), data.user.blocked ? t('заблокирован') : t('разрешён'));
+  add(t('Подписка'), subscription);
+  if (data.balance !== undefined) add(t('Баланс'), data.balance + ' ₽');
+  if (data.ref_earned !== undefined) add(t('Заработано на рефералах'), data.ref_earned + ' ₽');
+  area.append(kv);
+  if (data.subscription_state === 'present' && data.traffic_used_bytes !== undefined) {
+    const gib = value => (Number(value) / 1073741824).toFixed(2);
+    const limit = BigInt(data.traffic_limit_bytes);
+    const used = Number(data.traffic_used_bytes);
+    const share = limit === 0n ? 0 : Math.min(100, used / Number(limit) * 100);
+    area.append(h('div', {class: 'traffic'},
+      h('div', {class: 'traffic-head'}, h('span', {text: t('Трафик текущего периода')}),
+        h('b', {text: gib(data.traffic_used_bytes) + t(' ГБ из ') + (limit === 0n ? t('безлимита') : gib(limit) + ' ГБ')})),
+      limit === 0n ? null : h('div', {class: 'meter'}, h('i', {style: {width: share.toFixed(1) + '%'}})),
+      data.traffic_next_reset ? muted(t('следующий сброс: ') + data.traffic_next_reset) : null));
+  }
+  if (data.subscription_url) {
+    try {
+      const url = new URL(data.subscription_url);
+      if (url.protocol === 'https:' || url.protocol === 'http:') {
+        area.append(h('a', {class: 'btn sec', href: url.href, target: '_blank', rel: 'noopener noreferrer', text: t('Открыть подписку')}));
+      }
+    } catch (_) {}
+  }
+});
+
+// Срок подписки: сокращение со сверкой текущего срока.
 userCardPart('sub', 10, (id, area, data, detail) => {
   const edit = button(t('Сократить срок'), null, 'btn sec');
   const box = h('div');
@@ -54,6 +94,7 @@ userCardPart('sub', 10, (id, area, data, detail) => {
   };
 });
 
+// Лимиты трафика и устройств.
 userCardPart('sub', 20, (id, area, data, detail) => {
   const traffic = button(t('Изменить лимит трафика'), null, 'btn sec');
   const devices = button(t('Изменить лимит устройств'), null, 'btn sec');
@@ -119,6 +160,7 @@ userCardPart('sub', 20, (id, area, data, detail) => {
   };
 });
 
+// Внутренние и внешний сквады пользователя.
 userCardPart('sub', 30, (id, area) => {
   const show = button(t('Настроить сквады'), null, 'btn sec');
   const box = h('div');
@@ -192,6 +234,201 @@ userCardPart('sub', 30, (id, area) => {
   };
 });
 
+// Выдача подписки или пакета: предпросмотр условий, подтверждение, выдача.
+userCardPart('sub', 90, (id, pane) => {
+  const box = h('div', {class: 'sub'});
+  const show = button(t('Выбрать подписку или пакет'), null, 'btn');
+  const area = h('div', {'aria-live': 'polite'});
+  box.append(text('h3', t('Выдача подписки')), show, area);
+  pane.append(box);
+  const owner = activeUserCard;
+  const base = '/api/admin/users/' + encodeURIComponent(id);
+  show.onclick = async () => {
+    show.disabled = true;
+    area.textContent = t('Загрузка…');
+    try {
+      const options = await request(base + '/grant-options');
+      if (options.refusal) {
+        area.textContent = options.refusal;
+        return;
+      }
+      const choices = [
+        ...options.plans.map(plan => ({...plan, label: plan.title})),
+        ...options.packs.map(pack => ({code: pack.plan, pack: pack.id, label: t('Пакет ') + pack.gb + ' ГБ'})),
+      ];
+      if (!choices.length) {
+        area.textContent = t('Нет доступных тарифов или пакетов.');
+        return;
+      }
+      const plan = h('select');
+      for (const [index, choice] of choices.entries()) plan.append(option(String(index), choice.label));
+      const term = h('select');
+      const days = h('input', {type: 'number', min: '1', max: String(options.max_days), value: '1', required: true});
+      const planLabel = field(t('Тариф или пакет'), plan);
+      const termLabel = field(t('Срок'), term);
+      const daysLabel = field(t('Количество дней'), days);
+      const previewButton = h('button', {class: 'btn', type: 'submit', text: t('Проверить условия')});
+      const status = statusLine();
+      const form = h('form', {class: 'form'}, planLabel, termLabel, daysLabel, previewButton, status);
+      area.replaceChildren(form);
+      function updateDays() {
+        const enabled = !term.disabled && term.value === 'days';
+        daysLabel.hidden = days.disabled = !enabled;
+      }
+      function updateTerms() {
+        const choice = choices[Number(plan.value)];
+        term.replaceChildren();
+        termLabel.hidden = term.disabled = !!(choice.traffic || choice.pack);
+        if (!term.disabled) {
+          for (const months of choice.months || []) term.append(option(String(months), months + t(' мес.')));
+          term.append(option('days', t('Свой срок в днях')));
+        }
+        updateDays();
+      }
+      plan.onchange = updateTerms;
+      term.onchange = updateDays;
+      updateTerms();
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const choice = choices[Number(plan.value)];
+        const termValue = term.disabled ? '' : term.value;
+        const payload = {
+          code: choice.code,
+          pack: choice.pack || '',
+          months: termValue === 'days' || !termValue ? 0 : Number(termValue),
+          days: termValue === 'days' ? days.valueAsNumber : 0,
+        };
+        const previouslyDisabled = [plan, term, days].map(control => control.disabled);
+        previewButton.disabled = plan.disabled = term.disabled = days.disabled = true;
+        status.textContent = t('Проверяем условия…');
+        try {
+          const preview = await request(base + '/grant/preview', payload);
+          if (owner !== activeUserCard) return;
+          const snapshot = preview.snapshot || {};
+          const summary = [
+            t('Тариф или пакет: ') + choice.label,
+            t('Текущий срок: ') + (preview.current_expiry || t('нет')),
+            t('Расчётный срок: ') + (preview.estimated_expiry || t('без срока')),
+            t('Трафик: ') + (snapshot.pack_gb || snapshot.traffic_gb || t('безлимит')) + (snapshot.pack_gb || snapshot.traffic_gb ? ' ГБ' : ''),
+            t('Лимит устройств: ') + (snapshot.device_limit || t('настройка панели')),
+            ...(preview.warnings || []),
+          ];
+          if (!await uiConfirm(t('Выдать подписку или пакет пользователю ') + id + '?\n' + summary.join('\n'), {ok: t('Выдать')})) {
+            status.textContent = t('Выдача отменена.');
+            return;
+          }
+          try {
+            const result = await request(base + '/grant/commit', {nonce: preview.nonce});
+            const messages = [t('Выдача пользователю ') + id + t(' завершена. Срок: ') + (result.expire_at || t('см. карточку'))];
+            if (result.list_state === 5) messages.push(t('Не удалось добавить пользователя в список тарифа.'));
+            if (result.list_state === 4) messages.push(t('Пользователь добавлен в список тарифа.'));
+            if (result.list_state === 3) messages.push(t('Нет адреса для внесения в список тарифа.'));
+            if (result.client_state === 0) messages.push(t('Уведомление отправлено в Telegram.'));
+            if (result.client_state === 1) messages.push(t('Не удалось уведомить пользователя.'));
+            if (result.client_state === 2) messages.push(t('Аккаунт не связан с Telegram.'));
+            if (result.autopay_moved) messages.push(t('Автоплатёж переведён на выданный тариф.'));
+            messages.push(...(result.warnings || []));
+            uiAlert(messages.join('\n'));
+            await refreshUserCard(id, owner).catch(() => {});
+          } catch (_) {
+            status.textContent = t('Результат выдачи не подтверждён. Проверьте подписку перед повтором.');
+          }
+        } catch (_) {
+          status.textContent = t('Не удалось проверить условия. Обновите список тарифов и состояние панели.');
+        } finally {
+          [plan, term, days].forEach((control, index) => { control.disabled = previouslyDisabled[index]; });
+          previewButton.disabled = false;
+        }
+      };
+    } catch (_) {
+      area.textContent = t('Не удалось загрузить доступные тарифы.');
+    } finally {
+      show.disabled = false;
+    }
+  };
+});
+
+// ——— Доступ ———
+
+// Блокировка и белый список, ручные платежи.
+userCardPart('access', 0, (id, area, data, detail) => {
+  const block = h('div', {class: 'sub'}, text('h3', t('Блокировка')));
+  const choose = h('div', {class: 'seg', role: 'radiogroup', 'aria-label': t('Область блокировки')});
+  let target = 'both';
+  for (const [value, label] of [['bot', 'Бот'], ['sub', 'Подписка'], ['both', 'Бот и подписка']]) {
+    const b = h('button', {type: 'button', role: 'radio', text: t(label), 'aria-checked': String(value === target)});
+    b.onclick = () => {
+      target = value;
+      for (const x of choose.children) x.setAttribute('aria-checked', String(x === b));
+    };
+    choose.append(b);
+  }
+  const act = blocked => async () => {
+    if (!await uiConfirm((blocked ? t('Заблокировать') : t('Разблокировать')) + t(' пользователя ') + id + '?', {ok: blocked ? t('Заблокировать') : t('Разблокировать'), danger: blocked})) return;
+    blockButton.disabled = unblockButton.disabled = true;
+    try {
+      const r = await request('/api/admin/users/' + encodeURIComponent(id) + '/access', {target, blocked});
+      if (r.result.addon_error) uiAlert(t('Доп-подписка в панели не изменена. Повторите операцию.'));
+      else if (r.partial || (!r.result.bot_applied && !r.result.subscription_applied)) uiAlert(t('Операция выполнена частично или не выполнена. Проверьте состояние пользователя.'));
+      else toast(t('Готово'));
+    } catch (e) {
+      uiAlert(t('Не удалось выполнить операцию. Проверьте состояние пользователя.'));
+    } finally {
+      blockButton.disabled = unblockButton.disabled = false;
+    }
+    reloadUsers();
+    refreshUserCard(id, detail).catch(() => {});
+  };
+  const blockButton = button(t('Заблокировать'), act(true), 'btn sec danger-text');
+  const unblockButton = button(t('Разблокировать'), act(false), 'btn sec');
+  block.append(choose, h('div', {class: 'actions'}, blockButton, unblockButton));
+  area.append(block);
+  const flags = h('div', {class: 'sub'});
+  for (const [flag, label, state] of [['whitelist', 'Белый список', data.whitelisted], ['p2p', 'Ручные платежи', data.p2p_approved]]) {
+    const toggle = button(state ? t('Выключить') : t('Включить'), null, 'btn sec sm');
+    toggle.onclick = async () => {
+      toggle.disabled = true;
+      try {
+        const result = await request('/api/admin/users/' + encodeURIComponent(id) + '/' + flag, {enabled: !state});
+        if (result.partial && detail === activeUserCard) uiAlert(t(whitelistPartialMessage));
+        await refreshUserCard(id, detail);
+      } catch (_) {
+        if (detail === activeUserCard) uiAlert(t('Не удалось изменить настройку.'));
+      } finally {
+        toggle.disabled = false;
+      }
+    };
+    flags.append(h('div', {class: 'row'}, h('span', {text: t(label) + ': ' + (state ? t('да') : t('нет'))}), toggle));
+  }
+  area.append(flags);
+});
+
+// Доступ к пользовательскому кабинету.
+userCardPart('access', 10, (id, area, data, detail) => {
+  const state = data.web_approved ? t('одобрен') : data.web_denied ? t('отклонён') : t('ожидает решения');
+  const box = h('div', {class: 'row'}, h('span', {text: t('Доступ к пользовательскому кабинету: ') + state}));
+  const actions = h('div', {class: 'actions'});
+  for (const [enabled, label] of [[true, 'Одобрить'], [false, 'Отклонить']]) {
+    const b = button(t(label), null, 'btn sec sm');
+    b.onclick = async () => {
+      if (!await uiConfirm(t(label) + t(' доступ к кабинету для пользователя ') + id + '?', {ok: t(label)})) return;
+      b.disabled = true;
+      try {
+        await request('/api/admin/users/' + encodeURIComponent(id) + '/cabinet', {enabled});
+        await refreshUserCard(id, detail);
+      } catch (e) {
+        uiAlert(t('Не удалось изменить доступ к кабинету.'));
+      } finally {
+        b.disabled = false;
+      }
+    };
+    actions.append(b);
+  }
+  box.append(actions);
+  area.append(h('div', {class: 'sub'}, box));
+});
+
+// Допуски к тарифам по списку.
 userCardPart('access', 20, (id, area) => {
   const show = button(t('Показать допуски'), null, 'btn sec');
   const list = h('div', {class: 'list'});
@@ -224,4 +461,148 @@ userCardPart('access', 20, (id, area) => {
     }
   }
   show.onclick = loadUserPlanAccess;
+});
+
+// Удаление пользователя.
+userCardPart('access', 100, (id, area, data, detail) => {
+  const box = h('div', {class: 'sub danger-zone'}, text('h3', t('Удаление пользователя')));
+  const mode = h('select', {'aria-label': t('Что удалить')}, option('bot', t('Только данные бота')), option('full', t('Данные бота и подписку')));
+  const b = button(t('Удалить'), null, 'btn danger');
+  b.onclick = async () => {
+    const full = mode.value === 'full';
+    if (!await uiConfirm(t('Удалить пользователя ') + id + (full ? t(' вместе с подпиской') : t(' только из бота')) +
+      t('? История платежей и заявки пользователя также будут удалены.'), {ok: t('Удалить'), danger: true})) return;
+    b.disabled = true;
+    try {
+      const r = await request('/api/admin/users/' + encodeURIComponent(id) + '/delete', {delete_subscription: full, confirm: true});
+      if (r.partial && !r.result.user_deleted) {
+        uiAlert(t('Подписка в панели удалена не полностью, данные пользователя в боте не тронуты. Повторите удаление.'));
+        return;
+      }
+      if (r.partial) uiAlert(t('Удаление выполнено частично. Проверьте состояние в боте и панели.'));
+      closeUserCard(detail, true);
+      await loadUsers();
+    } catch (e) {
+      uiAlert(t('Результат удаления неизвестен или операция не выполнена. Проверьте пользователя и панель перед повтором.'));
+    } finally {
+      b.disabled = false;
+    }
+  };
+  box.append(h('div', {class: 'inline-form'}, mode, b));
+  area.append(box);
+});
+
+// ——— Панель ———
+
+// Привязка и отвязка аккаунта панели в карточке пользователя.
+userCardPart('panel', 0, (id, area, data, detail) => {
+  const unlink = button(t('Отвязать аккаунт панели'), null, 'btn sec');
+  const input = h('input', {placeholder: t('Имя, ID или UUID аккаунта панели'), 'aria-label': t('Аккаунт панели для привязки'), maxLength: 256});
+  const link = button(t('Найти аккаунт панели'), null, 'btn');
+  area.append(h('div', {class: 'sub'}, text('h3', t('Аккаунт панели')), h('div', {class: 'actions'}, unlink), h('div', {class: 'inline-form'}, input, link)));
+  unlink.onclick = async () => {
+    unlink.disabled = true;
+    try {
+      const preview = await request('/api/admin/users/' + encodeURIComponent(id) + '/unlink');
+      if (detail !== activeUserCard) return;
+      if (!await uiConfirm(t('Отвязать аккаунт панели «') + preview.username + t('» от пользователя ') + id + t('? Аккаунт и срок в панели сохранятся.'))) return;
+      try {
+        const r = await request('/api/admin/users/' + encodeURIComponent(id) + '/unlink', {ref: preview.ref, confirm: true});
+        await refreshUserCard(id, detail);
+        uiAlert(r.partial ? t('Аккаунт отвязан в панели, но срок подписки в боте не очищен. Проверьте срок в карточке пользователя.') : t('Аккаунт отвязан.'));
+      } catch (e) {
+        uiAlert(t('Операция не подтверждена или аккаунт изменился. Проверьте состояние перед повтором.'));
+      }
+    } catch (e) {
+      uiAlert(t('Нет доступного для отвязки аккаунта или панель недоступна.'));
+    } finally {
+      unlink.disabled = false;
+    }
+  };
+  link.onclick = async () => {
+    const value = input.value.trim();
+    if (!value) return;
+    link.disabled = true;
+    try {
+      const preview = await request('/api/admin/users/' + encodeURIComponent(id) + '/link', {input: value});
+      if (detail !== activeUserCard) return;
+      if (!await uiConfirm(t('Привязать аккаунт панели «') + preview.username + t('» к пользователю ') + id + '?')) return;
+      try {
+        await request('/api/admin/users/' + encodeURIComponent(id) + '/link', {input: value, ref: preview.ref, confirm: true});
+        await refreshUserCard(id, detail);
+        uiAlert(t('Аккаунт привязан.'));
+      } catch (e) {
+        uiAlert(t('Операция не подтверждена или аккаунт изменился. Проверьте состояние перед повтором.'));
+      }
+    } catch (e) {
+      uiAlert(t('Аккаунт не найден, запрос неоднозначен или панель недоступна.'));
+    } finally {
+      link.disabled = false;
+    }
+  };
+});
+
+// Нарушения торрент-блокера в карточке пользователя.
+userCardPart('panel', 50, (id, area) => {
+  const show = button(t('Показать нарушения'), null, 'btn sec');
+  const list = h('div', {class: 'list'});
+  const pages = pager(() => loadUserTorrent(), {size: 10});
+  pages.el.hidden = true;
+  area.append(h('div', {class: 'sub'}, text('h3', t('Нарушения торрент-блокера')), show, list, pages.el));
+  async function loadUserTorrent() {
+    const current = pages.page;
+    show.disabled = true;
+    pages.busy();
+    list.textContent = t('Загрузка…');
+    try {
+      const d = await request('/api/admin/users/' + encodeURIComponent(id) + '/torrent?page=' + current);
+      list.replaceChildren();
+      if (!d.items.length) list.append(muted(t('Нарушений нет.')));
+      for (const r of d.items) list.append(text('p', r.created_at + ' · ' + r.ip + ' · ' + r.node + ' · ' + r.block_seconds + t(' сек.')));
+      pages.show(current, d.total);
+      pages.el.hidden = false;
+    } catch (e) {
+      list.textContent = t('Не удалось загрузить нарушения.');
+      pages.el.hidden = true;
+    } finally {
+      show.disabled = false;
+    }
+  }
+  show.onclick = () => {
+    pages.page = 0;
+    loadUserTorrent();
+  };
+});
+
+// ——— Платежи ———
+
+// История платежей в карточке пользователя.
+userCardPart('payments', 0, (id, area) => {
+  const owner = activeUserCard;
+  const list = h('div', {class: 'list'});
+  const pages = pager(() => loadUserPayments(), {size: 10});
+  area.append(text('h3', t('История платежей')), list, pages.el);
+  const seq = sequence();
+  async function loadUserPayments() {
+    const current = seq();
+    const requestedPage = pages.page;
+    pages.busy();
+    let data;
+    try {
+      data = await request('/api/admin/users/' + encodeURIComponent(id) + '/payments?page=' + requestedPage);
+    } catch (_) {
+      if (!current() || owner !== activeUserCard) return;
+      list.textContent = t('Не удалось загрузить платежи.');
+      pages.fail(requestedPage);
+      return;
+    }
+    if (!current() || owner !== activeUserCard) return;
+    list.replaceChildren();
+    list.append(text('p', t('Оплачено: ') + (data.paid || '—') + (data.refunded ? t(' · Возвращено: ') + data.refunded : '') + (data.totals_truncated ? t(' · итоги по последним 5000 записям') : '')));
+    if (data.has_balance) list.append(muted(t('Оплата с баланса не прибавляется повторно к сумме пополнений.')));
+    for (const payment of data.items || []) list.append(paymentRow(payment, (payment.amount || '—') + ' · ' + payment.method, payment.created_at));
+    if (!data.items.length) list.append(muted(t('Платежей нет.')));
+    pages.show(requestedPage, data.total);
+  }
+  loadUserPayments();
 });

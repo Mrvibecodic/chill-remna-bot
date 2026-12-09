@@ -39,7 +39,7 @@
     muted(t('Длительность, трафик и устройства одним сохранением; триал сразу включается.')), quickTrialForm, quickTrialStatus);
   const quickTrialInputs = {};
   const quickTrialTouched = new Set();
-  const quickGrid = h('div', {class: 'grid2'});
+  const quickGrid = fields();
   for (const [key, labelText, min, max] of [['days', 'Длительность, дней', 1, 30], ['traffic_gb', 'Трафик, ГБ (0 — безлимит)', 0], ['device_limit', 'Лимит устройств (0 — настройка панели)', 0]]) {
     const input = h('input', {type: 'number', min: String(min), required: true, inputMode: 'numeric'});
     if (max !== undefined) input.max = String(max);
@@ -107,7 +107,7 @@
   // Сквады триала.
   const trialSquadContent = h('div');
   const trialSquadReload = button(t('Обновить сквады'), null, 'btn sec sm');
-  const trialSquadEditor = h('section', {class: 'card'}, h('div', {class: 'card-head'}, text('h2', t('Сквады триала')), trialSquadReload), trialSquadContent);
+  const trialSquadEditor = toolGroup(t('Сквады триала'), null, [trialSquadReload], trialSquadContent);
   async function loadTrialSquads() {
     const [available, current] = await Promise.all([request('/api/admin/trial/squads'), request('/api/admin/trial')]);
     trialSquadContent.replaceChildren();

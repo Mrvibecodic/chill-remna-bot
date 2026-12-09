@@ -1,6 +1,9 @@
 'use strict';
 // Доступ к боту: режим, приглашения, белый список.
 
+// Итог частичного изменения белого списка (раздел и карточка пользователя).
+const whitelistPartialMessage = 'Изменения применены частично. Проверьте текущий белый список.';
+
 {
   const accessSelect = h('select', {'aria-label': t('Режим доступа')},
     option('public', t('Открыт всем')), option('invite', t('По приглашениям')), option('whitelist', t('Белый список')));
@@ -23,7 +26,6 @@
     ref.input.checked = !!d.ref_access;
     ref.input.disabled = false;
     showRefAccessNote(d);
-    emit('access-mode', d.mode);
   });
   needsLoad('loadAccess', accessSave);
   ref.input.onchange = async () => {
@@ -69,7 +71,7 @@
   const invitesCard = h('div', {class: 'cols with-aside'},
     h('div', {class: 'col'}, group(t('Создать приглашение'), null, fields(field(t('Срок в днях (0 — без ограничения)'), inviteDays), field(t('Число использований (0 — без ограничения)'), inviteUses)),
       h('div', {class: 'actions'}, inviteCreate))),
-    h('div', {class: 'col'}, card('', inviteList)));
+    h('div', {class: 'col'}, card(inviteList)));
   async function loadInvites() {
     const d = await request('/api/admin/invites');
     inviteList.replaceChildren();
@@ -127,7 +129,7 @@
   const whitePages = pager(() => reloadWhitelist(), {caption: (page, total) => t('Страница ') + (page + 1) + t(' · зарегистрированных ') + total});
   const whiteCard = h('div', {class: 'cols with-aside'},
     h('div', {class: 'col'}, group(t('Добавить ID'), null, field(t('ID через пробел или запятую'), whiteInput), h('div', {class: 'actions'}, whiteAdd, h('div', {class: 'sp'}), whiteClear))),
-    h('div', {class: 'col'}, card('', whiteItems, whitePages.el)));
+    h('div', {class: 'col'}, card(whiteItems, whitePages.el)));
   const whiteSeq = sequence();
   async function loadWhitelist() {
     const current = whiteSeq(), page = whitePages.page;

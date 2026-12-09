@@ -86,7 +86,7 @@
   }
   const walletStatus = statusLine();
   const walletSave = button(t('Сохранить'), null, 'btn');
-  const walletCard = card('', walletTiles, walletSwitches, walletStatus, h('div', {class: 'actions'}, walletSave));
+  const walletCard = card(walletTiles, walletSwitches, walletStatus, h('div', {class: 'actions'}, walletSave));
   const loadWallet = gatedLoad('loadWallet', async () => {
     const d = await request('/api/admin/wallet');
     const k = BigInt(d.held_kopecks), abs = k < 0n ? -k : k;

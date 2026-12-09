@@ -143,7 +143,6 @@ fieldset.bare { border: 0; padding: 0; margin: 0; min-width: 0; }
 
 /* Карточки и списки */
 .card { background: var(--surface); border: 1px solid var(--stroke); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; margin-bottom: 16px; min-width: 0; overflow-wrap: anywhere; }
-.card > h2 { margin-bottom: 12px; }
 .card > .muted:first-child { margin-top: 0; }
 /* Шапка группы: заголовок и пояснение. */
 .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 14px; }
@@ -175,8 +174,6 @@ details.card.fold > summary + .muted { margin-top: -6px; font-size: 13.5px; }
 .pane { display: flex; flex-direction: column; gap: 16px; }
 .pane > * { margin-top: 0; margin-bottom: 0; }
 .pane > div:not([class]):empty { display: none; }
-.ch { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.ch h2, .ch h3 { margin: 0; }
 .sp { flex: 1; }
 .sub { border-top: 1px solid var(--stroke); margin-top: 16px; padding-top: 14px; }
 .sub:first-child { border-top: 0; margin-top: 0; padding-top: 0; }

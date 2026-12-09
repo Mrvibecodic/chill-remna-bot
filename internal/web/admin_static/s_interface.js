@@ -12,7 +12,7 @@
   }
   const devicesSave = button(t('Сохранить'), null, 'btn');
   const devicesStatus = statusLine();
-  const devicesCard = card('', devicesList, devicesStatus, h('div', {class: 'actions'}, devicesSave));
+  const devicesCard = card(devicesList, devicesStatus, h('div', {class: 'actions'}, devicesSave));
   const loadDevices = gatedLoad('loadDevices', async () => {
     const d = await request('/api/admin/devices');
     for (const k of Object.keys(devicesFields)) devicesFields[k].checked = !!d[k];
@@ -33,7 +33,7 @@
   const contactGroup = h('input'), contactSupport = h('input');
   const contactsSave = button(t('Сохранить'), null, 'btn');
   const contactsStatus = statusLine();
-  const contactsCard = card('', fields(field(t('Группа'), contactGroup), field(t('Поддержка'), contactSupport)), contactsStatus, h('div', {class: 'actions'}, contactsSave));
+  const contactsCard = card(fields(field(t('Группа'), contactGroup), field(t('Поддержка'), contactSupport)), contactsStatus, h('div', {class: 'actions'}, contactsSave));
   const loadContacts = gatedLoad('loadContacts', async () => {
     const d = await request('/api/admin/contacts');
     contactGroup.value = d.group;
@@ -48,7 +48,7 @@
 
 {
   // Правовые документы.
-  const legalCard = card('');
+  const legalCard = card();
   const legalFields = {};
   const legalDocs = h('div', {class: 'subs'});
   for (const [key, title] of [['terms', 'Соглашение'], ['privacy', 'Политика конфиденциальности']]) {
@@ -137,7 +137,6 @@
     }
     webStyleStatus.textContent = t('Загруженный логотип: ') + (d.logo_uploaded ? t('есть') : t('нет')) + t(' · тёмный: ') + (d.logo_dark_uploaded ? t('есть') : t('нет')) +
       t('. Загруженные через бота изображения сохраняются, пока их не удалить или заменить ссылкой.');
-    emit('web-ui-loaded', d);
   });
   needsLoad('loadWebStyle', webStyleSave);
   webStyleSave.onclick = () => {
@@ -154,20 +153,7 @@
     const input = h('input', {type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml'});
     const upload = button(t('Загрузить'), null, 'btn sec');
     const preview = h('img', {alt: t('Предпросмотр логотипа'), class: 'logo-preview', hidden: true});
-    let previewURL = '';
-    input.onchange = () => {
-      if (previewURL) URL.revokeObjectURL(previewURL);
-      previewURL = '';
-      const f = input.files[0];
-      if (f && f.size <= 1024 * 1024) {
-        previewURL = URL.createObjectURL(f);
-        preview.src = previewURL;
-        preview.hidden = false;
-      } else {
-        preview.removeAttribute('src');
-        preview.hidden = true;
-      }
-    };
+    imagePreview(input, preview, 1024 * 1024);
     upload.onclick = async () => {
       const file = input.files[0];
       if (!file || file.size > 1024 * 1024) {
@@ -268,7 +254,7 @@
   // Премиум-эмодзи.
   const emojiBody = h('div', {class: 'list'});
   const emojiInfo = statusLine();
-  const emojiCard = card('', muted(t('Укажите числовой ID пользовательского эмодзи Telegram для замены обычного символа. Пустое поле удаляет сохранённую замену; если задано значение в окружении, оно снова будет использовано.')),
+  const emojiCard = card(muted(t('Укажите числовой ID пользовательского эмодзи Telegram для замены обычного символа. Пустое поле удаляет сохранённую замену; если задано значение в окружении, оно снова будет использовано.')),
     emojiBody, emojiInfo);
   async function loadEmojis() {
     const d = await request('/api/admin/emojis');

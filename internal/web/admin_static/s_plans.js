@@ -3,7 +3,6 @@
 // Остальные карточки тарифа (доступ, сквады, доп-подписка, трафик, импорт)
 // добавляют свои кнопки в строку тарифа через planRowAction().
 
-const plansCard = card('');
 const planItems = h('div', {class: 'plan-grid'});
 const planPricingCard = h('section', {class: 'card', hidden: true});
 const planRowActions = [];
@@ -31,7 +30,13 @@ async function loadPlans() {
     row.append(buttons);
     planItems.append(row);
   }
-  emit('plans-loaded', data.items || []);
+  // Крайние тарифы не двигаются дальше края.
+  const rows = [...planItems.querySelectorAll('.plan-row')];
+  rows.forEach((row, idx) => {
+    const [up, down] = row.querySelectorAll('.move button');
+    if (up) up.disabled = idx === 0;
+    if (down) down.disabled = idx === rows.length - 1;
+  });
 }
 // Кратко о тарифе в карточке списка: сроки с базовой ценой и лимиты.
 // Пустая валюта тарифа — валюта сетки, её странице не видно: цена без знака.
@@ -124,13 +129,11 @@ newPlan.onclick = async () => {
   }
   await loadPlans().catch(() => uiAlert(t('Тариф создан, но список не обновился. Обновите страницу, прежде чем создавать ещё один.')));
 };
-const plansToolbar = h('div', {class: 'card-head'}, text('h2', t('Тарифы')), newPlan);
-plansCard.append(plansToolbar, planItems);
+const plansCard = toolGroup(t('Тарифы'), null, [newPlan], planItems);
 
 // Карточка «Цены и лимиты» открывается под списком.
 function planPanelHeader(panel, title) {
-  const close = h('button', {type: 'button', class: 'ib', 'aria-label': t('Закрыть'), title: t('Закрыть'), onclick: () => { panel.hidden = true; }}, icon('close'));
-  return h('div', {class: 'ch'}, text('h2', title), h('div', {class: 'sp'}), close);
+  return h('div', {class: 'card-head'}, text('h2', title), closeButton(() => { panel.hidden = true; }));
 }
 async function openPlanPricing(code) {
   const {items} = await request('/api/admin/plans');
@@ -259,14 +262,6 @@ planRowAction(50, (code, p, row) => {
   }
   return box;
 });
-on('plans-loaded', () => {
-  const rows = [...planItems.querySelectorAll('.plan-row')];
-  rows.forEach((row, idx) => {
-    const [up, down] = row.querySelectorAll('.move button');
-    if (up) up.disabled = idx === 0;
-    if (down) down.disabled = idx === rows.length - 1;
-  });
-});
 
 // Доступность тарифа: режим, ссылка, список допущенных.
 const planAccessCard = h('section', {class: 'card', hidden: true});
@@ -353,7 +348,7 @@ async function openPlanSquads(code, months = 0, isCurrent = () => true) {
   const p = plans.items.find(x => x.Code === code);
   if (!p) throw Error('plan missing');
   planSquadsCard.replaceChildren(planPanelHeader(planSquadsCard, t('Сквады тарифа ') + (p.Name || code)));
-  planSquadsCard.querySelector('.ch .ib').addEventListener('click', () => { planSquadVersion++; });
+  planSquadsCard.querySelector('.card-head .ib').addEventListener('click', () => { planSquadVersion++; });
   planSquadsCard.hidden = false;
   const period = h('select', {'aria-label': t('Период')});
   for (const n of [0, 1, 3, 6, 12]) period.append(option(String(n), n === 0 ? t('Тариф целиком') : n + t(' мес.')));

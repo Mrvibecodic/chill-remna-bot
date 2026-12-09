@@ -95,7 +95,7 @@ function paymentRow(payment, main, sub) {
   const paymentSearchMode = h('select', {'aria-label': t('Тип поиска')}, option('user_id', t('Пользователь')), option('external_id', t('Внешний номер')));
   const paymentSearch = h('form', {class: 'toolbar'}, paymentSearchMode, h('label', {class: 'search'}, icon('search'), paymentUser), h('button', {class: 'btn', type: 'submit', text: t('Найти')}));
   const paymentMatches = h('div', {'aria-live': 'polite'});
-  const paymentCard = card('', paymentSearch, paymentMatches, paymentItems, payPages.el);
+  const paymentCard = card(paymentSearch, paymentMatches, paymentItems, payPages.el);
   let paymentUserID = '', paymentQueryMode = 'user_id';
   const paymentSeq = sequence();
   let paymentLookup = sequence()();
@@ -194,41 +194,7 @@ function paymentRow(payment, main, sub) {
     if (!data.items.length) paymentItems.append(muted(t('Платежей нет')));
     payPages.show(page, data.total);
   }
-  section({id: 'payments', group: 'sales', title: 'Платежи', icon: 'receipt', cards: [paymentCard], load: loadPayments});
-}
 
-// История платежей в карточке пользователя.
-userCardPart('payments', 0, (id, area) => {
-  const owner = activeUserCard;
-  const list = h('div', {class: 'list'});
-  const pages = pager(() => loadUserPayments(), {size: 10});
-  area.append(text('h3', t('История платежей')), list, pages.el);
-  const seq = sequence();
-  async function loadUserPayments() {
-    const current = seq();
-    const requestedPage = pages.page;
-    pages.busy();
-    let data;
-    try {
-      data = await request('/api/admin/users/' + encodeURIComponent(id) + '/payments?page=' + requestedPage);
-    } catch (_) {
-      if (!current() || owner !== activeUserCard) return;
-      list.textContent = t('Не удалось загрузить платежи.');
-      pages.fail(requestedPage);
-      return;
-    }
-    if (!current() || owner !== activeUserCard) return;
-    list.replaceChildren();
-    list.append(text('p', t('Оплачено: ') + (data.paid || '—') + (data.refunded ? t(' · Возвращено: ') + data.refunded : '') + (data.totals_truncated ? t(' · итоги по последним 5000 записям') : '')));
-    if (data.has_balance) list.append(muted(t('Оплата с баланса не прибавляется повторно к сумме пополнений.')));
-    for (const payment of data.items || []) list.append(paymentRow(payment, (payment.amount || '—') + ' · ' + payment.method, payment.created_at));
-    if (!data.items.length) list.append(muted(t('Платежей нет.')));
-    pages.show(requestedPage, data.total);
-  }
-  loadUserPayments();
-});
-
-{
   // Журнал платежей: поиск, выгрузка CSV, сводка ошибок.
   const payLogQuery = h('input', {type: 'search', maxLength: 256, placeholder: t('Telegram ID или внешний номер платежа'), 'aria-label': t('Запрос в журнале платежей')});
   const payLogSubmit = h('button', {class: 'btn', type: 'submit', text: t('Искать в журнале')});
@@ -309,7 +275,8 @@ userCardPart('payments', 0, (id, area) => {
       payErrorsDownload.disabled = payErrorsPeriod.disabled = false;
     }
   };
-  extendSection('payments', toolGroup(t('Журнал платежей'), null, [payLogDownload], payLogForm, payLogDownloadStatus, payLogResults, payErrorsPanel));
+  const payLogCard = toolGroup(t('Журнал платежей'), null, [payLogDownload], payLogForm, payLogDownloadStatus, payLogResults, payErrorsPanel);
+  section({id: 'payments', group: 'sales', title: 'Платежи', icon: 'receipt', cards: [paymentCard, payLogCard], load: loadPayments});
 }
 
 {
@@ -319,7 +286,7 @@ userCardPart('payments', 0, (id, area) => {
   const taxPass = h('input', {type: 'password', autocomplete: 'new-password'});
   const taxInfo = statusLine();
   const taxSave = button(t('Сохранить'), null, 'btn');
-  const taxCard = card('', taxEnabled.wrap, fields(field(t('Логин'), taxLogin), field(t('Новый пароль'), taxPass), field(t('Название услуги'), taxName)), taxInfo, h('div', {class: 'actions'}, taxSave));
+  const taxCard = card(taxEnabled.wrap, fields(field(t('Логин'), taxLogin), field(t('Новый пароль'), taxPass), field(t('Название услуги'), taxName)), taxInfo, h('div', {class: 'actions'}, taxSave));
   const loadTax = gatedLoad('loadTax', async () => {
     const d = await request('/api/admin/moynalog');
     taxEnabled.input.checked = d.enabled;

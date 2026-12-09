@@ -37,7 +37,7 @@
   const welcomePreview = h('img', {alt: t('Предпросмотр изображения приветствия'), class: 'logo-preview', hidden: true});
   const welcomeCard = h('div', {class: 'cols wide-left'},
     h('div', {class: 'col'}, group(t('Текст приветствия'), t('Выделите текст и выберите формат. Форматирование из Telegram сохраняется на неизменённых фрагментах.'),
-      welcomeEditor, h('div', {class: 'actions'}, welcomeTextSave, welcomeTextReload, welcomeTextInfo))),
+      welcomeEditor, welcomeTextInfo, h('div', {class: 'actions'}, welcomeTextSave, welcomeTextReload))),
     h('div', {class: 'col'}, group(t('Изображение'), t('Пустая ссылка возвращает стандартное изображение.'),
       h('div', {class: 'field-row'}, field(t('Ссылка на изображение приветствия'), welcomeURL), welcomeImageSave),
       h('div', {class: 'field-row'}, field(t('Изображение приветствия'), welcomeFile, t('Изображение отправляется боту в Telegram для сохранения.')), welcomeUpload), welcomePreview, welcomeInfo)));
@@ -136,7 +136,7 @@
     renderWelcomeFormatting();
     welcomeText.focus();
   };
-  const loadWelcomeGated = gatedLoad('loadWelcome', async (updateText = true) => {
+  const loadWelcome = gatedLoad('loadWelcome', async (updateText = true) => {
     const imageCurrent = welcomeImageSeq();
     const textCurrent = updateText ? welcomeTextSeq() : () => false;
     if (updateText) welcomeEditor.disabled = welcomeTextSave.disabled = true;
@@ -165,7 +165,6 @@
       if (updateText && textCurrent()) welcomeEditor.disabled = welcomeTextSave.disabled = !welcomeRevision;
     }
   });
-  const loadWelcome = updateText => loadWelcomeGated(updateText);
   needsLoad('loadWelcome', welcomeTextSave, welcomeImageSave);
   welcomeTextReload.onclick = async () => {
     if (welcomeDirty && !await uiConfirm(t('Отменить несохранённые изменения приветствия?'))) return;
@@ -208,20 +207,7 @@
       welcomeImageSave.disabled = false;
     }
   };
-  let welcomePreviewURL = '';
-  welcomeFile.onchange = () => {
-    if (welcomePreviewURL) URL.revokeObjectURL(welcomePreviewURL);
-    welcomePreviewURL = '';
-    const f = welcomeFile.files[0];
-    if (f && f.size <= 5 * 1024 * 1024) {
-      welcomePreviewURL = URL.createObjectURL(f);
-      welcomePreview.src = welcomePreviewURL;
-      welcomePreview.hidden = false;
-    } else {
-      welcomePreview.removeAttribute('src');
-      welcomePreview.hidden = true;
-    }
-  };
+  imagePreview(welcomeFile, welcomePreview, 5 * 1024 * 1024);
   welcomeUpload.onclick = async () => {
     const file = welcomeFile.files[0];
     if (!file || file.size > 5 * 1024 * 1024) {

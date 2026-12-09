@@ -9,7 +9,7 @@
   const list = h('div', {class: 'list'});
   const status = statusLine();
   const pages = pager(() => loadAccessRequests(), {caption: () => ''});
-  const requestsCard = card('', h('div', {class: 'toolbar'}, kindTabs, refresh), status, list, pages.el);
+  const requestsCard = card(h('div', {class: 'toolbar'}, kindTabs, refresh), status, list, pages.el);
   for (const [value, label] of Object.entries(accessRequestSections)) {
     const tab = h('button', {type: 'button', role: 'tab', text: t(label), 'aria-selected': String(value === kind)});
     tab.onclick = () => {

@@ -339,12 +339,9 @@ async function saveThenReload({button, status, save, reload, fail, done = t('С�
   }
 }
 
-// Карточка раздела: <section class="card"> с заголовком.
-function card(title, ...children) {
-  const c = h('section', {class: 'card'});
-  if (title) c.append(text('h2', title));
-  c.append(...children);
-  return c;
+// Карточка без заголовка; с заголовком — group().
+function card(...children) {
+  return h('section', {class: 'card'}, ...children);
 }
 function muted(value) {
   const p = text('p', value);
@@ -392,7 +389,36 @@ function switches(...children) {
 }
 // Плитка со значением: подпись, число, необязательная приписка.
 function tile(label, value, note) {
-  return h('div', {class: 'tile'}, h('span', {text: label}), h('b', {text: String(value)}), note ? h('small', {text: note}) : null);
+  return h('div', {class: 'tile'}, h('span', {text: label}), h('b', {text: String(value ?? '')}), note ? h('small', {text: note}) : null);
+}
+// Полосы по способам оплаты: {способ: число оплат}, по убыванию; limit — сколько показать.
+function methodBars(methods, limit) {
+  const entries = Object.entries(methods || {}).sort((a, b) => b[1] - a[1]);
+  const total = entries.reduce((sum, [, count]) => sum + count, 0) || 1;
+  return h('div', {class: 'bars-h'}, ...entries.slice(0, limit).map(([method, count]) => h('div', {class: 'bar-row'}, h('span', {text: method}),
+    h('div', {class: 'meter'}, h('i', {style: {width: (count / total * 100).toFixed(1) + '%'}})), h('b', {text: String(count)}))));
+}
+// Предпросмотр выбранного изображения в <img> до загрузки; файл больше
+// maxBytes не показывается.
+function imagePreview(input, img, maxBytes) {
+  let url = '';
+  input.addEventListener('change', () => {
+    if (url) URL.revokeObjectURL(url);
+    url = '';
+    const file = input.files[0];
+    if (file && file.size <= maxBytes) {
+      url = URL.createObjectURL(file);
+      img.src = url;
+      img.hidden = false;
+    } else {
+      img.removeAttribute('src');
+      img.hidden = true;
+    }
+  });
+}
+// Кнопка «Закрыть» с крестиком в шапке карточки.
+function closeButton(onclick) {
+  return h('button', {type: 'button', class: 'ib', 'aria-label': t('Закрыть'), title: t('Закрыть'), onclick}, icon('close'));
 }
 // Сквады панели флажками: [[id, input], …]; checkedIds — отмеченные.
 function squadChecks(container, available, selected) {
@@ -478,8 +504,8 @@ async function showHistoryPage(question, path, line, failMessage) {
   }
 }
 
-// Реестр разделов. Раздел объявляет свою карточку (или несколько), загрузку
-// и место в меню; загрузка запускается при первом открытии раздела.
+// Реестр разделов. Раздел объявляет свои карточки, загрузку (load или
+// несколько loads) и место в меню; загрузка запускается при первом открытии.
 const adminSections = [];
 const adminSectionByID = new Map();
 function section(def) {
@@ -488,14 +514,6 @@ function section(def) {
   adminSections.push(s);
   adminSectionByID.set(s.id, s);
   return s;
-}
-// Подключить ещё одну карточку и загрузку к уже объявленному разделу.
-function extendSection(id, cardElement, load) {
-  const s = adminSectionByID.get(id);
-  if (!s) throw Error('unknown section ' + id);
-  if (cardElement) s.cards.push(cardElement);
-  if (load) s.loads.push(load);
-  if (s.loaded && load) load();
 }
 async function loadSection(s, force) {
   if (s.loading) return s.loading;

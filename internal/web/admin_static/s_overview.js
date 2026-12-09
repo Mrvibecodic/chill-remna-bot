@@ -7,14 +7,14 @@
   const attention = h('div', {class: 'queue'});
   const system = h('div', {class: 'sys'});
   const refresh = h('button', {type: 'button', class: 'btn sec'}, icon('refresh'), h('span', {text: t('Обновить')}));
+  const attentionCard = group(t('Требует внимания'), null, attention);
+  attentionCard.classList.add('attn');
   const overviewCards = h('div', {class: 'overview'},
     h('div', {class: 'overview-head'}, muted(t('Число подписок и триалов основано на сохранённых ботом сроках и может отличаться от панели.')), refresh),
     kpis,
-    h('div', {class: 'two'},
-      h('section', {class: 'card attn'}, h('div', {class: 'ch'}, text('h2', t('Требует внимания'))), attention),
-      h('section', {class: 'card'}, h('div', {class: 'ch'}, text('h2', t('Продажи')), h('div', {class: 'sp'}),
-        h('a', {href: '#analytics', class: 'link', text: t('Аналитика →')})), sales)),
-    h('section', {class: 'card'}, h('div', {class: 'ch'}, text('h2', t('Состояние системы'))), system));
+    h('div', {class: 'two'}, attentionCard,
+      toolGroup(t('Продажи'), null, [h('a', {href: '#analytics', class: 'link', text: t('Аналитика →')})], sales)),
+    group(t('Состояние системы'), null, system));
   const kpi = (label, value, note, dot) => h('div', {class: 'card kpi'},
     h('div', {class: 'kpi-l'}, dot ? h('span', {class: 'dot ' + dot}) : null, h('span', {text: label})),
     h('div', {class: 'kpi-v', text: String(value)}), note ? h('div', {class: 'kpi-d', text: note}) : null);
@@ -39,17 +39,14 @@
     } else kpis.append(muted(t('Не удалось загрузить состояние пользователей и панели.')));
     if (analytics.status === 'fulfilled') {
       const d = analytics.value;
-      const methods = Object.entries(d.methods || {}).sort((a, b) => b[1] - a[1]);
-      const totalCount = methods.reduce((sum, [, n]) => sum + n, 0) || 1;
       sales.replaceChildren(
         h('div', {class: 'tiles'},
-          h('div', {class: 'tile'}, h('span', {text: t('Сегодня')}), h('b', {text: money(d.today_rub)}), h('small', {text: t('оплат: ') + d.payments_today})),
-          h('div', {class: 'tile'}, h('span', {text: t('7 дней')}), h('b', {text: money(d.days_7_rub)}), h('small', {text: t('оплат: ') + d.payments_7})),
-          h('div', {class: 'tile'}, h('span', {text: t('30 дней')}), h('b', {text: money(d.days_30_rub)}), h('small', {text: t('оплат: ') + d.payments_30}))),
+          tile(t('Сегодня'), money(d.today_rub), t('оплат: ') + d.payments_today),
+          tile(t('7 дней'), money(d.days_7_rub), t('оплат: ') + d.payments_7),
+          tile(t('30 дней'), money(d.days_30_rub), t('оплат: ') + d.payments_30)),
         h('dl', {class: 'kv'}, h('dt', {text: t('Конверсия, %')}), h('dd', {text: Number(d.conversion).toFixed(1)}),
           h('dt', {text: t('Популярный срок, месяцев')}), h('dd', {text: String(d.popular_months || '—')})),
-        methods.length ? h('div', {class: 'bars-h'}, ...methods.slice(0, 5).map(([method, count]) => h('div', {class: 'bar-row'}, h('span', {text: method}),
-          h('div', {class: 'meter'}, h('i', {style: {width: (count / totalCount * 100).toFixed(1) + '%'}})), h('b', {text: String(count)})))) : '');
+        Object.keys(d.methods || {}).length ? methodBars(d.methods, 5) : '');
     } else sales.replaceChildren(muted(t('Не удалось загрузить выручку.')));
     attention.replaceChildren();
     if (p2p.status === 'fulfilled') {
@@ -76,10 +73,8 @@
         return;
       }
       system.append(h('div', {class: 'tiles'},
-        h('div', {class: 'tile'}, h('span', {text: t('База')}), h('b', {text: d.database})),
-        h('div', {class: 'tile'}, h('span', {text: t('Режим панели')}), h('b', {text: d.panel_mode})),
-        h('div', {class: 'tile'}, h('span', {text: t('Способы оплаты')}), h('b', {text: d.methods || '—'})),
-        h('div', {class: 'tile'}, h('span', {text: t('Пользователей в панели')}), h('b', {text: d.panel_available ? String(d.panel_users) : t('Статистика панели недоступна.')}))));
+        tile(t('База'), d.database), tile(t('Режим панели'), d.panel_mode), tile(t('Способы оплаты'), d.methods || '—'),
+        tile(t('Пользователей в панели'), d.panel_available ? d.panel_users : t('Статистика панели недоступна.'))));
       if (d.resources) system.append(h('pre', {class: 'code', text: d.resources}));
     } catch (e) {
       system.textContent = t('Не удалось загрузить состояние системы.');

@@ -1,8 +1,6 @@
 'use strict';
-
-// Колонка настроек рядом со списком заявок.
-const p2pSideColumn = h('div', {class: 'col'});
-// Ручные платежи на проверке: чек, сумма пополнения, решение.
+// Ручные платежи: заявки на проверке (чек, сумма пополнения, решение)
+// и настройки переводов колонкой рядом со списком.
 
 {
   const p2pList = h('div', {class: 'list'});
@@ -61,10 +59,7 @@ const p2pSideColumn = h('div', {class: 'col'});
   }
   const reloadP2P = () => loadP2P().catch(() => { p2pList.textContent = t('Не удалось загрузить заявки.'); });
   p2pRefresh.onclick = reloadP2P;
-  section({id: 'p2p', group: 'sales', title: 'Ручные платежи', icon: 'hand', cards: [h('div', {class: 'cols with-aside'}, p2pSideColumn, h('div', {class: 'col'}, p2pCard))], load: reloadP2P});
-}
 
-{
   // Настройки переводов.
   const p2pEnabled = checkbox(t('Включить переводы')), p2pOpen = checkbox(t('Показывать реквизиты всем')), p2pRotate = checkbox(t('Чередовать реквизиты'));
   const p2pCurrency = h('input');
@@ -73,7 +68,6 @@ const p2pSideColumn = h('div', {class: 'col'});
   const p2pSettingsInfo = statusLine();
   const p2pSettingsCard = group(t('Настройки переводов'), null, switches(p2pEnabled.wrap, p2pOpen.wrap, p2pRotate.wrap), field(t('Валюта переводов (пусто — по умолчанию)'), p2pCurrency),
     field(t('Реквизиты для переводов, по одной строке'), p2pCards), p2pSettingsInfo, h('div', {class: 'actions'}, p2pSettingsSave));
-  p2pSideColumn.append(p2pSettingsCard);
   const loadP2PSettings = gatedLoad('loadP2PSettings', async () => {
     const d = await request('/api/admin/p2p/settings');
     p2pEnabled.input.checked = d.enabled;
@@ -92,5 +86,6 @@ const p2pSideColumn = h('div', {class: 'col'});
     await saveThenReload({button: p2pSettingsSave, status: p2pSettingsInfo, save: () => request('/api/admin/p2p/settings', q), reload: loadP2PSettings,
       fail: t('Не удалось сохранить настройки.'), done: t('Настройки сохранены.')});
   };
-  extendSection('p2p', null, () => loadP2PSettings().catch(() => { p2pSettingsInfo.textContent = t('Не удалось загрузить настройки.'); }));
+  section({id: 'p2p', group: 'sales', title: 'Ручные платежи', icon: 'hand', cards: [h('div', {class: 'cols with-aside'}, h('div', {class: 'col'}, p2pSettingsCard), h('div', {class: 'col'}, p2pCard))],
+    loads: [reloadP2P, () => loadP2PSettings().catch(() => { p2pSettingsInfo.textContent = t('Не удалось загрузить настройки.'); })]});
 }

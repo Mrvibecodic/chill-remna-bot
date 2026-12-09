@@ -141,7 +141,7 @@
     webhookPort.value = d.listen_addr || ':8080';
     webhookInfo.textContent = t('Адрес прослушивания: ') + (d.listen_addr || ':8080') + t(' · секрет панели: ') + (d.secret_set ? t('задан') : t('не задан')) +
       t('. Изменение адреса может потребовать настройки прокси и перезапуска.');
-    emit('webhook-loaded', d);
+    showWebhookAddresses(d.effective_base_url);
   });
   needsLoad('loadWebhook', webhookSave, webhookPortApply);
   webhookSave.onclick = async () => {
@@ -183,16 +183,15 @@
     }
   };
   // Адреса вебхуков и инструкция для прокси.
-  on('webhook-loaded', d => {
-    webhookAddresses.replaceChildren();
-    if (!d.effective_base_url) {
-      webhookAddresses.append(muted(t('Публичный адрес не задан.')));
+  function showWebhookAddresses(base) {
+    if (!base) {
+      webhookAddresses.replaceChildren(muted(t('Публичный адрес не задан.')));
       return;
     }
     const kv = h('dl', {class: 'kv'});
-    for (const name of ['yookassa', 'cryptobot', 'platega', 'heleket', 'tribute', 'yoomoney']) kv.append(h('dt', {text: name}), h('dd', {class: 'mono', text: d.effective_base_url + '/webhook/' + name}));
-    webhookAddresses.append(kv);
-  });
+    for (const name of ['yookassa', 'cryptobot', 'platega', 'heleket', 'tribute', 'yoomoney']) kv.append(h('dt', {text: name}), h('dd', {class: 'mono', text: base + '/webhook/' + name}));
+    webhookAddresses.replaceChildren(kv);
+  }
   webhookGuideButton.onclick = async () => {
     webhookGuideButton.disabled = true;
     webhookGuide.textContent = t('Загрузка…');
@@ -210,50 +209,3 @@
     load: () => loadWebhook().catch(() => { webhookInfo.textContent = t('Не удалось загрузить настройки вебхуков.'); })});
 }
 
-// Привязка и отвязка аккаунта панели в карточке пользователя.
-userCardPart('panel', 0, (id, area, data, detail) => {
-  const unlink = button(t('Отвязать аккаунт панели'), null, 'btn sec');
-  const input = h('input', {placeholder: t('Имя, ID или UUID аккаунта панели'), 'aria-label': t('Аккаунт панели для привязки'), maxLength: 256});
-  const link = button(t('Найти аккаунт панели'), null, 'btn');
-  area.append(h('div', {class: 'sub'}, text('h3', t('Аккаунт панели')), h('div', {class: 'actions'}, unlink), h('div', {class: 'inline-form'}, input, link)));
-  unlink.onclick = async () => {
-    unlink.disabled = true;
-    try {
-      const preview = await request('/api/admin/users/' + encodeURIComponent(id) + '/unlink');
-      if (detail !== activeUserCard) return;
-      if (!await uiConfirm(t('Отвязать аккаунт панели «') + preview.username + t('» от пользователя ') + id + t('? Аккаунт и срок в панели сохранятся.'))) return;
-      try {
-        const r = await request('/api/admin/users/' + encodeURIComponent(id) + '/unlink', {ref: preview.ref, confirm: true});
-        await refreshUserCard(id, detail);
-        uiAlert(r.partial ? t('Аккаунт отвязан в панели, но срок подписки в боте не очищен. Проверьте срок в карточке пользователя.') : t('Аккаунт отвязан.'));
-      } catch (e) {
-        uiAlert(t('Операция не подтверждена или аккаунт изменился. Проверьте состояние перед повтором.'));
-      }
-    } catch (e) {
-      uiAlert(t('Нет доступного для отвязки аккаунта или панель недоступна.'));
-    } finally {
-      unlink.disabled = false;
-    }
-  };
-  link.onclick = async () => {
-    const value = input.value.trim();
-    if (!value) return;
-    link.disabled = true;
-    try {
-      const preview = await request('/api/admin/users/' + encodeURIComponent(id) + '/link', {input: value});
-      if (detail !== activeUserCard) return;
-      if (!await uiConfirm(t('Привязать аккаунт панели «') + preview.username + t('» к пользователю ') + id + '?')) return;
-      try {
-        await request('/api/admin/users/' + encodeURIComponent(id) + '/link', {input: value, ref: preview.ref, confirm: true});
-        await refreshUserCard(id, detail);
-        uiAlert(t('Аккаунт привязан.'));
-      } catch (e) {
-        uiAlert(t('Операция не подтверждена или аккаунт изменился. Проверьте состояние перед повтором.'));
-      }
-    } catch (e) {
-      uiAlert(t('Аккаунт не найден, запрос неоднозначен или панель недоступна.'));
-    } finally {
-      link.disabled = false;
-    }
-  };
-});

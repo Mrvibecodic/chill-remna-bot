@@ -10,7 +10,7 @@
     h('div', {class: 'col'}, group(t('Создать или обновить'), null,
       field(t('Данные промокода'), promoInput, t('Формат: КОД balance|days|traffic|traffic_period значение [число применений] [срок в днях]. Код — до 40 байт.')),
       h('div', {class: 'actions'}, promoCreate))),
-    h('div', {class: 'col'}, card('', promoItems)));
+    h('div', {class: 'col'}, card(promoItems)));
   async function loadPromos() {
     const data = await request('/api/admin/promos');
     promoItems.replaceChildren();
@@ -72,7 +72,7 @@
   const broadcastPreview = button(t('Предварительный просмотр'), null, 'btn');
   const broadcastStop = button(t('Остановить'), null, 'btn sec');
   broadcastStop.disabled = true;
-  const broadcastCard = card('', field(t('Текст рассылки'), broadcastText), h('div', {class: 'sub'}, text('h3', t('Получатели')),
+  const broadcastCard = card(field(t('Текст рассылки'), broadcastText), h('div', {class: 'sub'}, text('h3', t('Получатели')),
     muted(t('Получатели: если ничего не выбрано, сообщение получат все.')), broadcastSegments), broadcastState,
     h('div', {class: 'actions'}, broadcastPreview, broadcastStop));
   function segmentCheckbox(key, label) {
@@ -148,7 +148,7 @@
 {
   // Реферальная программа.
   const refFields = {};
-  const referralCard = card('');
+  const referralCard = card();
   let target = referralCard;
   function refSelect(key, label, options) {
     const input = h('select');
@@ -200,7 +200,7 @@
 
 {
   // Уведомления о сроке подписки.
-  const reminderCard = card('');
+  const reminderCard = card();
   const trialPart = h('div', {}, text('h3', t('Пробный период'))), subPart = h('div', {}, text('h3', t('Подписка')));
   const bool = (label, parent) => {
     const box = checkbox(label);
