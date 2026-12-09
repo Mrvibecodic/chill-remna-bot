@@ -426,7 +426,37 @@ func TestAdminWebDashboardUsesCachedExpiry(t *testing.T) {
 	store.users[2].SubExpireAt = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
 	store.users[3].SubExpireAt = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 	d, err := a.AdminWebDashboard(ctx)
-	if err != nil || d.Users != 3 || d.ActiveCached != 2 || d.TrialCached != 1 || d.Panel != "not_configured" {
+	if err != nil || d.Users != 3 || d.ActiveCached != 2 || d.TrialCached != 1 || d.Panel != "not_configured" ||
+		d.NoSub != 1 || d.Blocked != 0 || d.Pending != 0 || d.AccessClosed {
 		t.Fatalf("dashboard: %+v, %v", d, err)
+	}
+}
+
+func TestAdminWebDashboardUserBreakdown(t *testing.T) {
+	a, _, store := newTestApp(t)
+	a.store = store
+	a.botCfg = &model.BotConfig{AccessMode: model.AccessWhitelist}
+	ctx := context.Background()
+	// 100 — админ, 1 — со своим доступом и подпиской, 2 — заблокирован,
+	// 3 и 4 — без доступа, -5 — e-mail ждёт одобрения, -6 — e-mail одобрен,
+	// 7 — с доступом, без подписки.
+	for _, id := range []int64{100, 1, 2, 3, 4, -5, -6, 7} {
+		if err := store.UpsertUser(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	store.users[1].Whitelisted, store.users[1].SubExpireAt = true, active
+	store.users[2].Blocked, store.users[2].SubExpireAt = true, active
+	store.users[3].SubExpireAt = active
+	store.users[-6].WebApproved = true
+	store.users[7].Whitelisted = true
+	d, err := a.AdminWebDashboard(ctx)
+	if err != nil || d.Users != 8 || d.ActiveCached != 3 || !d.AccessClosed || d.Blocked != 1 || d.Pending != 3 || d.NoSub != 3 {
+		t.Fatalf("dashboard: %+v, %v", d, err)
+	}
+	a.botCfg.AccessMode = model.AccessPublic
+	if d, err = a.AdminWebDashboard(ctx); err != nil || d.AccessClosed || d.Pending != 0 || d.Blocked != 1 || d.NoSub != 5 {
+		t.Fatalf("public dashboard: %+v, %v", d, err)
 	}
 }

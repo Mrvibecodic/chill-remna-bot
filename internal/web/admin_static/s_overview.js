@@ -7,17 +7,29 @@
   const attention = h('div', {class: 'queue'});
   const system = h('div', {class: 'sys'});
   const refresh = h('button', {type: 'button', class: 'btn sec'}, icon('refresh'), h('span', {text: t('Обновить')}));
+  const panelBadge = h('span', {class: 'pill panel-badge', hidden: true});
   const attentionCard = group(t('Требует внимания'), null, attention);
   attentionCard.classList.add('attn');
   const overviewCards = h('div', {class: 'overview'},
-    h('div', {class: 'overview-head'}, muted(t('Число подписок и триалов основано на сохранённых ботом сроках и может отличаться от панели.')), refresh),
+    h('div', {class: 'overview-head'}, muted(t('Число подписок и триалов основано на сохранённых ботом сроках и может отличаться от панели.')), panelBadge, refresh),
     kpis,
     h('div', {class: 'two'}, attentionCard,
       toolGroup(t('Продажи'), null, [h('a', {href: '#analytics', class: 'link', text: t('Аналитика →')})], sales)),
     group(t('Состояние системы'), null, system));
-  const kpi = (label, value, note, dot) => h('div', {class: 'card kpi'},
-    h('div', {class: 'kpi-l'}, dot ? h('span', {class: 'dot ' + dot}) : null, h('span', {text: label})),
-    h('div', {class: 'kpi-v', text: String(value)}), note ? h('div', {class: 'kpi-d', text: note}) : null);
+  const kpi = (label, value, note, extra) => h('div', {class: 'card kpi'},
+    h('div', {class: 'kpi-l'}, h('span', {text: label})),
+    h('div', {class: 'kpi-v', text: String(value)}), note ? h('div', {class: 'kpi-d', text: note}) : null, extra || null);
+  // Разбивка пользователей: число и подпись, ненулевые «тревожные» группы подсвечены.
+  const split = items => h('div', {class: 'kpi-split'}, ...items.filter(Boolean).map(([label, value, tone]) =>
+    h('span', {class: 'ks' + (value && tone ? ' ' + tone : '')}, h('b', {text: String(value || 0)}), h('span', {text: label}))));
+  const showPanel = state => {
+    const tone = {available: 'good', unavailable: 'bad'}[state] || '';
+    const text = {available: t('Панель доступна'), unavailable: t('Панель недоступна'), not_configured: t('Панель не настроена')}[state] || state;
+    panelBadge.className = 'pill panel-badge' + (tone ? ' ' + tone : '');
+    panelBadge.title = t('Связь с панелью');
+    panelBadge.replaceChildren(h('span', {class: 'dot' + (tone ? ' ' + tone : '')}), h('span', {text}));
+    panelBadge.hidden = false;
+  };
   const money = value => Number(value || 0).toLocaleString(document.documentElement.lang === 'en' ? 'en-GB' : 'ru-RU', {maximumFractionDigits: 2}) + ' ₽';
   const attentionItem = (iconName, tone, title, note, target) => h('div', {class: 'qi'},
     h('span', {class: 'qi-ic ' + tone}, icon(iconName)),
@@ -32,11 +44,22 @@
     kpis.replaceChildren();
     if (dashboard.status === 'fulfilled') {
       const d = dashboard.value;
-      const panelState = {available: t('доступна'), unavailable: t('недоступна'), not_configured: t('не настроена')}[d.panel] || d.panel;
-      kpis.append(kpi(t('Пользователей в боте'), d.users), kpi(t('Активных подписок по данным бота'), d.active_cached, t('Из них триалов по данным бота') + ': ' + d.trial_cached),
-        analytics.status === 'fulfilled' ? kpi(t('Выручка за 30 дней'), money(analytics.value.days_30_rub), t('Оплаченных записей') + ': ' + analytics.value.payments_30) : null,
-        kpi(t('Связь с панелью'), panelState, null, d.panel === 'available' ? 'good' : d.panel === 'unavailable' ? 'bad' : 'mut'));
-    } else kpis.append(muted(t('Не удалось загрузить состояние пользователей и панели.')));
+      showPanel(d.panel);
+      const users = kpi(t('Пользователей в боте'), d.users, null, split([
+        [t('без подписки'), d.no_sub],
+        [t('заблокированы'), d.blocked, 'bad'],
+        d.access_closed ? [t('ожидают одобрения'), d.pending, 'warn'] : null,
+      ]));
+      users.classList.add('kpi-users');
+      kpis.append(users, kpi(t('Активных подписок'), d.active_cached, t('Из них триалов') + ': ' + d.trial_cached));
+      // append(null) вставил бы текст «null»: карточку выручки добавляем, только если она есть.
+      if (analytics.status === 'fulfilled') kpis.append(kpi(t('Выручка за 30 дней'), money(analytics.value.days_30_rub), t('Оплаченных записей') + ': ' + analytics.value.payments_30));
+    } else {
+      panelBadge.hidden = true;
+      kpis.append(muted(t('Не удалось загрузить состояние пользователей и панели.')));
+    }
+    // Выручка не загрузилась — две карточки без пустой колонки справа.
+    kpis.classList.toggle('pair', kpis.children.length === 2);
     if (analytics.status === 'fulfilled') {
       const d = analytics.value;
       sales.replaceChildren(
@@ -80,7 +103,7 @@
       system.textContent = t('Не удалось загрузить состояние системы.');
     }
   }
-  const load = () => Promise.all([loadOverview().catch(() => { kpis.textContent = t('Не удалось загрузить обзор.'); }), loadSystem()]);
+  const load = () => Promise.all([loadOverview().catch(() => { kpis.classList.remove('pair'); kpis.replaceChildren(muted(t('Не удалось загрузить обзор.'))); }), loadSystem()]);
   refresh.onclick = async () => {
     refresh.disabled = true;
     await load();

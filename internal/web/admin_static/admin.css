@@ -419,11 +419,21 @@ dialog.plan-dlg > .tabs { margin: 0; padding: 0 14px; flex: none; }
 /* Обзор */
 .overview-head { display: flex; align-items: center; gap: 12px; margin: -6px 0 14px; }
 .overview-head .muted { flex: 1; margin: 0; font-size: 13.5px; }
-.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.panel-badge { gap: 7px; height: 30px; padding: 0 12px; flex: none; }
+.panel-badge .dot { width: 7px; height: 7px; box-shadow: none; }
+.kpis { display: grid; grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr)); gap: 14px; }
+.kpis.pair { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+.kpis > .muted { grid-column: 1 / -1; margin: 0; }
 .kpi { margin: 0; }
 .kpi-l { color: var(--muted); font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
 .kpi-v { font-size: 26px; font-weight: 680; letter-spacing: -.02em; margin-top: 6px; overflow-wrap: anywhere; }
 .kpi-d { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.kpi-split { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.ks { display: inline-flex; align-items: baseline; gap: 5px; padding: 4px 10px; border-radius: 9px; background: var(--surface-2); color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.ks b { color: var(--text); font-size: 13.5px; font-weight: 650; }
+.ks.bad { background: var(--bad-soft); color: var(--bad); }
+.ks.warn { background: var(--warn-soft); color: var(--warn); }
+.ks.bad b, .ks.warn b { color: inherit; }
 .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 14px; margin-top: 14px; }
 .two > .card { margin: 0; }
 .overview > .card { margin-top: 14px; }
@@ -483,6 +493,8 @@ dialog.dlg::backdrop { background: var(--scrim); }
 @media (max-width: 1180px) {
   .plan-period-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-users { grid-column: 1 / -1; }
+  .kpis.pair { grid-template-columns: minmax(0, 1fr); }
   .users-split.user-open { grid-template-columns: minmax(0, 1fr); }
   .users-split.user-open .users-list { display: none; }
   .user-detail { position: static; max-height: none; }
@@ -518,10 +530,14 @@ dialog.dlg::backdrop { background: var(--scrim); }
   .two { grid-template-columns: 1fr; gap: 12px; margin-top: 12px; }
   .two .attn { order: -1; }
   .kpis { gap: 10px; }
-  .kpi { padding: 14px; }
+  .kpi { padding: 14px; margin: 0; }
   .kpi-v { font-size: 22px; }
+  .overview-head { flex-wrap: wrap; row-gap: 10px; margin-top: 0; }
+  .overview-head .muted { order: 3; flex-basis: 100%; font-size: 13px; }
+  .overview-head .panel-badge { margin-right: auto; }
   .overview-head .btn span { display: none; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tiles > .tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .log-row { grid-template-columns: 1fr; }
   .log-row > :nth-child(n+3) { grid-column: 1; }
   .users-list { background: transparent; border: 0; padding: 0; box-shadow: none; }

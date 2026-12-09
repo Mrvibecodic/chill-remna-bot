@@ -345,9 +345,18 @@ type AdminWebAnalytics struct {
 }
 
 type AdminWebDashboard struct {
-	Users        int    `json:"users"`
-	ActiveCached int    `json:"active_cached"`
-	TrialCached  int    `json:"trial_cached"`
+	Users        int `json:"users"`
+	ActiveCached int `json:"active_cached"`
+	TrialCached  int `json:"trial_cached"`
+	// Разбивка пользователей бота: группы не пересекаются. Заблокированный
+	// считается только заблокированным, ждущий одобрения — только ждущим;
+	// NoSub — остальные, у кого нет действующей подписки по данным бота.
+	NoSub   int `json:"no_sub"`
+	Blocked int `json:"blocked"`
+	Pending int `json:"pending"`
+	// AccessClosed — бот закрыт (приглашения или белый список): только тогда
+	// у «ожидают одобрения» есть смысл.
+	AccessClosed bool   `json:"access_closed"`
 	Panel        string `json:"panel"`
 }
 
