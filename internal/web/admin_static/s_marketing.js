@@ -31,19 +31,9 @@
         }
         await loadPromos().catch(() => { promoItems.textContent = t('Промокод изменён, но список не обновился. Обновите страницу.'); });
       };
-      const uses = button(t('Активации'), async () => {
-        try {
-          const raw = await uiPrompt(t('Номер страницы активаций'), '1');
-          if (raw === null) return;
-          const page = Number(raw) - 1;
-          if (!Number.isInteger(page) || page < 0) throw Error('invalid page');
-          const x = await request('/api/admin/promos/uses?code=' + encodeURIComponent(p.Code) + '&page=' + page);
-          const src = {bot: t('бот'), miniapp: t('мини-апп'), web: t('веб-кабинет')};
-          uiAlert(t('Всего: ') + x.total + '\n' + x.items.map(u => u.telegram_id + ' · ' + u.created_at + (src[u.source] ? ' · ' + src[u.source] : '')).join('\n'));
-        } catch (e) {
-          uiAlert(t('Не удалось загрузить активации.'));
-        }
-      }, 'btn sec sm');
+      const src = {bot: t('бот'), miniapp: t('мини-апп'), web: t('веб-кабинет')};
+      const uses = button(t('Активации'), () => showHistoryPage(t('Номер страницы активаций'), '/api/admin/promos/uses?code=' + encodeURIComponent(p.Code) + '&page=',
+        u => u.telegram_id + ' · ' + u.created_at + (src[u.source] ? ' · ' + src[u.source] : ''), t('Не удалось загрузить активации.')), 'btn sec sm');
       const del = button(t('Удалить'), async () => {
         if (!await uiConfirm(t('Удалить промокод ') + p.Code + t(' вместе с историей активаций?'), {ok: t('Удалить'), danger: true})) return;
         try {

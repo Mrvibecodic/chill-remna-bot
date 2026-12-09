@@ -439,9 +439,8 @@ const backupMessage = statusLine();
   const torSave = button(t('Сохранить'), null, 'btn');
   const torrentCounts = muted('');
   const torList = h('div', {class: 'list'});
-  const torPrev = button(t('Назад'), null, 'btn sec sm'), torNext = button(t('Вперёд'), null, 'btn sec sm');
-  const torPageText = h('span');
-  torPrev.disabled = torNext.disabled = true;
+  const torPages = pager(() => loadTorrentReports(), {size: 10});
+  torPages.busy();
   const torText = h('textarea', {rows: 5, maxLength: 4096, 'aria-label': t('Текст о снятии блокировки')});
   const torTextSave = button(t('Сохранить текст'), null, 'btn');
   const torTextInfo = statusLine();
@@ -461,8 +460,7 @@ const backupMessage = statusLine();
       group(t('Действия'), null, h('div', {class: 'inline-form'}, field(t('IP для разблокировки'), torIP), torUnblock),
         h('div', {class: 'inline-form'}, field(t('Числовой ID пользователя Remnawave'), torPanelUserID), torIgnore), torPanelIDHelp, torActionStatus),
     ]),
-    group(t('Журнал нарушений'), null, torrentCounts, torList, h('div', {class: 'pager'}, torPageText, h('div', {class: 'pager-buttons'}, torPrev, torNext)))];
-  let torPage = 0;
+    group(t('Журнал нарушений'), null, torrentCounts, torList, torPages.el)];
   const torSeq = sequence();
   const loadTorrent = gatedLoad('loadTorrent', async () => {
     const data = await request('/api/admin/torrent');
@@ -490,11 +488,10 @@ const backupMessage = statusLine();
   }
   async function loadTorrentReports() {
     const current = torSeq();
-    const page = torPage;
-    torPrev.disabled = torNext.disabled = true;
+    const page = torPages.page;
+    torPages.busy();
     torList.setAttribute('aria-busy', 'true');
     torList.replaceChildren(muted(t('Загрузка…')));
-    torPageText.textContent = '';
     const counts = request('/api/admin/torrent/counts').then(
       data => { if (current()) torrentCounts.textContent = t('Всего нарушений: ') + data.total + t(' · за последние 30 дней: ') + data.last_30_days; },
       () => { if (current()) torrentCounts.textContent = t('Не удалось загрузить счётчики нарушений.'); });
@@ -503,15 +500,14 @@ const backupMessage = statusLine();
       if (!current()) return;
       torList.replaceChildren(...items.map(renderTorrentReport));
       if (!items.length) torList.append(muted(t('Записей нет.')));
-      torPageText.textContent = t('Страница ') + (page + 1) + t(' · всего ') + total;
-      torNext.disabled = (page + 1) * 10 >= total;
+      torPages.show(page, total);
     } catch (_) {
-      if (current()) torList.textContent = t('Не удалось загрузить журнал.');
-    } finally {
       if (current()) {
-        torList.setAttribute('aria-busy', 'false');
-        torPrev.disabled = page === 0;
+        torList.textContent = t('Не удалось загрузить журнал.');
+        torPages.fail(page);
       }
+    } finally {
+      if (current()) torList.setAttribute('aria-busy', 'false');
     }
     await counts;
   }
@@ -521,8 +517,6 @@ const backupMessage = statusLine();
       save: () => request('/api/admin/torrent', {notify_admin: torAdmin.input.checked, notify_user: torUser.input.checked, strike_limit: Number(torLimit.value)}),
       fail: t('Не удалось сохранить настройки.'), done: t('Настройки сохранены.')});
   };
-  torPrev.onclick = () => { if (torPage > 0) { torPage--; return loadTorrentReports(); } };
-  torNext.onclick = () => { torPage++; return loadTorrentReports(); };
   torUnblock.onclick = async () => {
     const value = torIP.value.trim();
     if (!value || !await uiConfirm(t('Разблокировать IP ') + value + t(' на нодах?'))) return;
@@ -661,33 +655,32 @@ const backupMessage = statusLine();
 userCardPart('panel', 50, (id, area) => {
   const show = button(t('Показать нарушения'), null, 'btn sec');
   const list = h('div', {class: 'list'});
-  const prev = button(t('Назад'), null, 'btn sec sm'), next = button(t('Вперёд'), null, 'btn sec sm');
-  const pageLabel = h('span');
-  const bar = h('div', {class: 'pager', hidden: true}, pageLabel, h('div', {class: 'pager-buttons'}, prev, next));
-  area.append(h('div', {class: 'sub'}, text('h3', t('Нарушения торрент-блокера')), show, list, bar));
-  let current = 0;
+  const pages = pager(() => loadUserTorrent(), {size: 10});
+  pages.el.hidden = true;
+  area.append(h('div', {class: 'sub'}, text('h3', t('Нарушения торрент-блокера')), show, list, pages.el));
   async function loadUserTorrent() {
-    show.disabled = prev.disabled = next.disabled = true;
+    const current = pages.page;
+    show.disabled = true;
+    pages.busy();
     list.textContent = t('Загрузка…');
     try {
       const d = await request('/api/admin/users/' + encodeURIComponent(id) + '/torrent?page=' + current);
       list.replaceChildren();
       if (!d.items.length) list.append(muted(t('Нарушений нет.')));
       for (const r of d.items) list.append(text('p', r.created_at + ' · ' + r.ip + ' · ' + r.node + ' · ' + r.block_seconds + t(' сек.')));
-      pageLabel.textContent = t('Страница ') + (current + 1) + t(' · всего ') + d.total;
-      bar.hidden = false;
-      prev.disabled = current === 0;
-      next.disabled = (current + 1) * 10 >= d.total;
+      pages.show(current, d.total);
+      pages.el.hidden = false;
     } catch (e) {
       list.textContent = t('Не удалось загрузить нарушения.');
-      bar.hidden = true;
+      pages.el.hidden = true;
     } finally {
       show.disabled = false;
     }
   }
-  show.onclick = () => { current = 0; loadUserTorrent(); };
-  prev.onclick = () => { if (current > 0) { current--; loadUserTorrent(); } };
-  next.onclick = () => { current++; loadUserTorrent(); };
+  show.onclick = () => {
+    pages.page = 0;
+    loadUserTorrent();
+  };
 });
 
 {
@@ -756,15 +749,13 @@ userCardPart('panel', 50, (id, area) => {
 {
   // Журнал административных действий.
   const auditList = h('div', {class: 'log'});
-  const auditPrev = button(t('Назад'), null, 'btn sec sm'), auditNext = button(t('Вперёд'), null, 'btn sec sm');
-  const auditPageInfo = h('span');
+  const auditPages = pager(() => reloadAudit());
   const auditRefresh = button(t('Обновить'), null, 'btn sec');
   const auditCard = toolGroup(t('Действия администратора'), t('Журнал показывает результат действий в вебе и поддерживаемых действий в Telegram. Для остальных действий Telegram показан факт запроса.'),
-    [auditRefresh], auditList, h('div', {class: 'pager'}, auditPageInfo, h('div', {class: 'pager-buttons'}, auditPrev, auditNext)));
-  let auditPage = 0;
+    [auditRefresh], auditList, auditPages.el);
   const auditSeq = sequence();
   async function loadAudit() {
-    const current = auditSeq(), page = auditPage;
+    const current = auditSeq(), page = auditPages.page;
     let d;
     try {
       d = await request('/api/admin/audit?page=' + page);
@@ -782,13 +773,9 @@ userCardPart('panel', 50, (id, area) => {
         h('span', {class: 'muted', text: (e.source === 'telegram' ? 'Telegram' : t('веб')) + t(' · администратор ') + e.actor_id + ' · ' + result})));
     }
     if (!(d.items || []).length) auditList.append(muted(t('Записей нет.')));
-    auditPageInfo.textContent = t('Страница ') + (page + 1) + t(' · всего ') + d.total;
-    auditPrev.disabled = page === 0;
-    auditNext.disabled = (page + 1) * 20 >= d.total;
+    auditPages.show(page, d.total);
   }
   const reloadAudit = () => loadAudit().catch(() => { auditList.textContent = t('Не удалось загрузить журнал.'); });
   auditRefresh.onclick = reloadAudit;
-  auditPrev.onclick = () => { if (auditPage > 0) { auditPage--; reloadAudit(); } };
-  auditNext.onclick = () => { auditPage++; reloadAudit(); };
   section({id: 'audit', group: 'system', title: 'Аудит', icon: 'shield', cards: [auditCard], load: reloadAudit});
 }

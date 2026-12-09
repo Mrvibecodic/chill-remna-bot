@@ -8,38 +8,36 @@
   const refresh = button(t('Обновить'), null, 'btn sec');
   const list = h('div', {class: 'list'});
   const status = statusLine();
-  const prev = button(t('Назад'), null, 'btn sec sm'), next = button(t('Вперёд'), null, 'btn sec sm');
-  const requestsCard = card('', h('div', {class: 'toolbar'}, kindTabs, refresh), status, list, h('div', {class: 'pager'}, h('span'), h('div', {class: 'pager-buttons'}, prev, next)));
+  const pages = pager(() => loadAccessRequests(), {caption: () => ''});
+  const requestsCard = card('', h('div', {class: 'toolbar'}, kindTabs, refresh), status, list, pages.el);
   for (const [value, label] of Object.entries(accessRequestSections)) {
     const tab = h('button', {type: 'button', role: 'tab', text: t(label), 'aria-selected': String(value === kind)});
     tab.onclick = () => {
       kind = value;
       for (const x of kindTabs.children) x.setAttribute('aria-selected', String(x === tab));
-      page = 0;
+      pages.page = 0;
       loadAccessRequests();
     };
     kindTabs.append(tab);
   }
-  let page = 0;
   const seq = sequence();
   async function loadAccessRequests() {
     const current = seq();
-    const requestKind = kind, requestPage = page;
-    prev.disabled = next.disabled = true;
+    const requestKind = kind, requestPage = pages.page;
+    pages.busy();
     status.textContent = t('Загрузка…');
     list.replaceChildren();
     try {
       const data = await request('/api/admin/access-requests?kind=' + encodeURIComponent(requestKind) + '&page=' + requestPage);
       if (!current()) return;
       if (!data.items.length && requestPage > 0) {
-        page = Math.max(0, Math.min(requestPage - 1, Math.ceil(data.total / 20) - 1));
+        pages.page = Math.max(0, Math.min(requestPage - 1, Math.ceil(data.total / 20) - 1));
         await loadAccessRequests();
         return;
       }
       emit('access-requests-count', {kind: requestKind, total: data.total});
       status.textContent = data.total ? t('Ожидают решения: ') + data.total : t('Нет заявок.');
-      prev.disabled = requestPage === 0;
-      next.disabled = (requestPage + 1) * 20 >= data.total;
+      pages.show(requestPage, data.total);
       for (const item of data.items) {
         const name = item.name || (item.username ? '@' + item.username : item.user_id);
         const when = new Date(item.requested_at).toLocaleString(document.documentElement.lang);
@@ -73,12 +71,10 @@
     } catch (_) {
       if (current()) {
         status.textContent = t('Не удалось загрузить заявки.');
-        prev.disabled = requestPage === 0;
+        pages.fail(requestPage);
       }
     }
   }
   refresh.onclick = loadAccessRequests;
-  prev.onclick = () => { if (page > 0) { page--; loadAccessRequests(); } };
-  next.onclick = () => { page++; loadAccessRequests(); };
   section({id: 'requests', group: 'users', title: 'Заявки на доступ', icon: 'inbox', cards: [requestsCard], load: loadAccessRequests, reloadOnOpen: true});
 }

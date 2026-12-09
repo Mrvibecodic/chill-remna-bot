@@ -90,14 +90,13 @@ function paymentRow(payment, main, sub) {
 
 {
   const paymentItems = h('div', {class: 'list'});
-  const payPrev = button(t('Назад'), null, 'btn sec sm'), payNext = button(t('Вперёд'), null, 'btn sec sm');
-  const payPage = h('span');
+  const payPages = pager(() => loadPayments());
   const paymentUser = h('input', {type: 'search', autocomplete: 'off'});
   const paymentSearchMode = h('select', {'aria-label': t('Тип поиска')}, option('user_id', t('Пользователь')), option('external_id', t('Внешний номер')));
   const paymentSearch = h('form', {class: 'toolbar'}, paymentSearchMode, h('label', {class: 'search'}, icon('search'), paymentUser), h('button', {class: 'btn', type: 'submit', text: t('Найти')}));
   const paymentMatches = h('div', {'aria-live': 'polite'});
-  const paymentCard = card('', paymentSearch, paymentMatches, paymentItems, h('div', {class: 'pager'}, payPage, h('div', {class: 'pager-buttons'}, payPrev, payNext)));
-  let paymentPage = 0, paymentUserID = '', paymentQueryMode = 'user_id';
+  const paymentCard = card('', paymentSearch, paymentMatches, paymentItems, payPages.el);
+  let paymentUserID = '', paymentQueryMode = 'user_id';
   const paymentSeq = sequence();
   let paymentLookup = sequence()();
   const nextLookup = sequence();
@@ -117,7 +116,7 @@ function paymentRow(payment, main, sub) {
     clearPaymentMatches();
     paymentQueryMode = mode;
     paymentUserID = value;
-    paymentPage = 0;
+    payPages.page = 0;
     return loadPayments();
   }
   async function lookupPaymentUsers(query, page) {
@@ -154,11 +153,10 @@ function paymentRow(payment, main, sub) {
     }
     paymentMatches.append(list);
     if (page > 0 || (page + 1) * 20 < data.total) {
-      const previous = button(t('Назад'), () => lookupPaymentUsers(query, page - 1), 'btn sec sm');
-      const next = button(t('Вперёд'), () => lookupPaymentUsers(query, page + 1), 'btn sec sm');
-      previous.disabled = page === 0;
-      next.disabled = (page + 1) * 20 >= data.total;
-      paymentMatches.append(h('div', {class: 'pager'}, h('span', {text: t('Страница ') + (page + 1) + t(' · всего ') + data.total}), h('div', {class: 'pager-buttons'}, previous, next)));
+      const pages = pager(() => lookupPaymentUsers(query, pages.page));
+      pages.page = page;
+      pages.show(page, data.total);
+      paymentMatches.append(pages.el);
     }
   }
   paymentSearch.onsubmit = event => {
@@ -175,16 +173,16 @@ function paymentRow(payment, main, sub) {
   };
   async function loadPayments() {
     const current = paymentSeq();
-    const page = paymentPage;
+    const page = payPages.page;
     const query = paymentUserID ? '&' + paymentQueryMode + '=' + encodeURIComponent(paymentUserID) : '';
-    payPrev.disabled = payNext.disabled = true;
+    payPages.busy();
     let data;
     try {
       data = await request('/api/admin/payments?page=' + page + query);
     } catch (_) {
       if (current()) {
         paymentItems.textContent = t('Не удалось загрузить платежи.');
-        payPrev.disabled = page === 0;
+        payPages.fail(page);
       }
       return;
     }
@@ -194,12 +192,8 @@ function paymentRow(payment, main, sub) {
       paymentItems.append(paymentRow(payment, payment.amount + ' · ' + payment.method, t('Пользователь ') + payment.user_id + ' · ' + payment.created_at));
     }
     if (!data.items.length) paymentItems.append(muted(t('Платежей нет')));
-    payPage.textContent = t('Страница ') + (page + 1) + t(' · всего ') + data.total;
-    payPrev.disabled = page === 0;
-    payNext.disabled = (page + 1) * 20 >= data.total;
+    payPages.show(page, data.total);
   }
-  payPrev.onclick = () => { if (paymentPage > 0) { paymentPage--; loadPayments(); } };
-  payNext.onclick = () => { paymentPage++; loadPayments(); };
   section({id: 'payments', group: 'sales', title: 'Платежи', icon: 'receipt', cards: [paymentCard], load: loadPayments});
 }
 
@@ -207,22 +201,20 @@ function paymentRow(payment, main, sub) {
 userCardPart('payments', 0, (id, area) => {
   const owner = activeUserCard;
   const list = h('div', {class: 'list'});
-  const prev = button(t('Назад'), null, 'btn sec sm'), next = button(t('Вперёд'), null, 'btn sec sm');
-  const pageText = h('span');
-  area.append(text('h3', t('История платежей')), list, h('div', {class: 'pager'}, pageText, h('div', {class: 'pager-buttons'}, prev, next)));
-  let page = 0;
+  const pages = pager(() => loadUserPayments(), {size: 10});
+  area.append(text('h3', t('История платежей')), list, pages.el);
   const seq = sequence();
   async function loadUserPayments() {
     const current = seq();
-    const requestedPage = page;
-    prev.disabled = next.disabled = true;
+    const requestedPage = pages.page;
+    pages.busy();
     let data;
     try {
       data = await request('/api/admin/users/' + encodeURIComponent(id) + '/payments?page=' + requestedPage);
     } catch (_) {
       if (!current() || owner !== activeUserCard) return;
       list.textContent = t('Не удалось загрузить платежи.');
-      prev.disabled = requestedPage === 0;
+      pages.fail(requestedPage);
       return;
     }
     if (!current() || owner !== activeUserCard) return;
@@ -231,12 +223,8 @@ userCardPart('payments', 0, (id, area) => {
     if (data.has_balance) list.append(muted(t('Оплата с баланса не прибавляется повторно к сумме пополнений.')));
     for (const payment of data.items || []) list.append(paymentRow(payment, (payment.amount || '—') + ' · ' + payment.method, payment.created_at));
     if (!data.items.length) list.append(muted(t('Платежей нет.')));
-    pageText.textContent = t('Страница ') + (requestedPage + 1) + t(' · всего ') + data.total;
-    prev.disabled = requestedPage === 0;
-    next.disabled = (requestedPage + 1) * 10 >= data.total;
+    pages.show(requestedPage, data.total);
   }
-  prev.onclick = () => { if (page > 0) { page--; loadUserPayments(); } };
-  next.onclick = () => { page++; loadUserPayments(); };
   loadUserPayments();
 });
 

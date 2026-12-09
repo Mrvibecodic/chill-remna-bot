@@ -4,20 +4,18 @@
 
 const usersQuery = h('input', {type: 'search', placeholder: t('Имя, @username или ID'), 'aria-label': t('Поиск пользователя'), autocomplete: 'off'});
 const usersList = h('div', {class: 'ulist', 'aria-live': 'polite'});
-const usersPrev = button(t('Назад'), null, 'btn sec sm');
-const usersNext = button(t('Вперёд'), null, 'btn sec sm');
-const usersPageLabel = h('span');
+const usersPages = pager(() => reloadUsers());
 const usersListCard = card('',
-  h('form', {class: 'toolbar', onsubmit: event => { event.preventDefault(); usersPage = 0; reloadUsers(); }},
+  h('form', {class: 'toolbar', onsubmit: event => { event.preventDefault(); usersPages.page = 0; reloadUsers(); }},
     h('label', {class: 'search'}, icon('search'), usersQuery),
     h('button', {class: 'btn', type: 'submit', text: t('Найти')})),
   usersList,
-  h('div', {class: 'pager'}, usersPageLabel, h('div', {class: 'pager-buttons'}, usersPrev, usersNext)));
+  usersPages.el);
 usersListCard.classList.add('users-list');
 const userDetail = h('section', {class: 'card user-detail', hidden: true});
 const usersSplit = h('div', {class: 'users-split'}, usersListCard, userDetail);
 
-let usersPage = 0, usersTotal = 0, usersSelected = '';
+let usersSelected = '';
 const usersSeq = sequence();
 
 function subscriptionPill(expires, blocked) {
@@ -41,7 +39,7 @@ function avatar(name) {
 }
 
 async function loadUsers() {
-  const current = usersSeq(), query = usersQuery.value, page = usersPage;
+  const current = usersSeq(), query = usersQuery.value, page = usersPages.page;
   let r;
   try {
     r = await request('/api/admin/users?query=' + encodeURIComponent(query) + '&page=' + page);
@@ -50,20 +48,15 @@ async function loadUsers() {
     return;
   }
   if (!current()) return;
-  usersTotal = r.total;
   usersList.replaceChildren();
   for (const u of r.items) usersList.append(userRow(u));
   if (!r.items.length) usersList.append(muted(t('Пользователи не найдены')));
-  usersPageLabel.textContent = t('Страница ') + (page + 1) + t(' · всего ') + usersTotal;
-  usersPrev.disabled = page === 0;
-  usersNext.disabled = (page + 1) * 20 >= usersTotal;
-  if (query.trim() && usersTotal === 0 && page === 0) await searchPanelUser(current, query.trim());
+  usersPages.show(page, r.total);
+  if (query.trim() && r.total === 0 && page === 0) await searchPanelUser(current, query.trim());
 }
 function reloadUsers() {
   return loadUsers().catch(() => { usersList.textContent = t('Ошибка загрузки.'); });
 }
-usersPrev.onclick = () => { if (usersPage > 0) { usersPage--; reloadUsers(); } };
-usersNext.onclick = () => { if ((usersPage + 1) * 20 < usersTotal) { usersPage++; reloadUsers(); } };
 
 function userRow(u) {
   const name = u.name || u.username || u.id;

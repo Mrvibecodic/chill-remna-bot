@@ -7,12 +7,10 @@
   textsResetAll.disabled = true;
   const textsStatus = statusLine();
   const textsList = h('div', {class: 'texts'});
-  const textsPrev = button(t('Назад'), null, 'btn sec sm'), textsNext = button(t('Вперёд'), null, 'btn sec sm');
-  const textsPageInfo = h('span');
+  const textsPages = pager(() => loadTexts());
   const textsForm = h('form', {class: 'toolbar'}, h('label', {class: 'search'}, icon('search'), textsSearch), h('button', {class: 'btn', type: 'submit', text: t('Найти')}));
   const textsCard = toolGroup(t('Тексты бота'), t('Текст редактируется без форматирования Telegram. Переменные указаны в фигурных скобках.'), [textsResetAll], textsForm,
-    textsStatus, textsList, h('div', {class: 'pager'}, textsPageInfo, h('div', {class: 'pager-buttons'}, textsPrev, textsNext)));
-  let textsPage = 0;
+    textsStatus, textsList, textsPages.el);
   const textsSeq = sequence();
   async function changeText(q) {
     try {
@@ -69,10 +67,10 @@
   }
   async function loadTexts() {
     const current = textsSeq();
-    const page = textsPage;
+    const page = textsPages.page;
     const query = textsSearch.value;
-    textsResetAll.disabled = textsPrev.disabled = textsNext.disabled = true;
-    textsPageInfo.textContent = '';
+    textsResetAll.disabled = true;
+    textsPages.busy();
     textsList.setAttribute('aria-busy', 'true');
     textsList.replaceChildren(muted(t('Загрузка…')));
     try {
@@ -80,9 +78,7 @@
       if (!current()) return;
       textsList.replaceChildren(...data.items.map(item => renderTextItem(item, data.language)));
       if (!data.items.length) textsList.append(muted(t('Тексты не найдены.')));
-      textsPageInfo.textContent = t('Страница ') + (page + 1) + t(' · всего ') + data.total;
-      textsPrev.disabled = page === 0;
-      textsNext.disabled = (page + 1) * 20 >= data.total;
+      textsPages.show(page, data.total);
       const language = data.language;
       textsResetAll.disabled = language !== 'ru' && language !== 'en';
       textsResetAll.onclick = async () => {
@@ -100,14 +96,16 @@
     } catch (_) {
       if (!current()) return;
       textsList.textContent = t('Не удалось загрузить тексты.');
-      textsPrev.disabled = page === 0;
+      textsPages.fail(page);
     } finally {
       if (current()) textsList.setAttribute('aria-busy', 'false');
     }
   }
-  textsForm.onsubmit = event => { event.preventDefault(); textsPage = 0; return loadTexts(); };
-  textsPrev.onclick = () => { if (textsPage > 0) { textsPage--; return loadTexts(); } };
-  textsNext.onclick = () => { textsPage++; return loadTexts(); };
+  textsForm.onsubmit = event => {
+    event.preventDefault();
+    textsPages.page = 0;
+    return loadTexts();
+  };
   const textsSection = section({id: 'texts', group: 'appearance', title: 'Тексты', icon: 'text', cards: [textsCard], load: loadTexts});
   on('bot-language-changed', () => { if (textsSection.loaded) loadTexts().catch(() => {}); });
 }

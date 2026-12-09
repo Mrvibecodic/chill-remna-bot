@@ -429,6 +429,55 @@ function button(label, onclick, cls) {
   return b;
 }
 
+// Листание списка: «Назад», «Вперёд» и подпись под списком. Загрузка берёт
+// номер из pages.page, перед запросом зовёт pages.busy(), после ответа —
+// pages.show(страница, всего), при ошибке — pages.fail(страница).
+function pager(load, {size = 20, caption = (page, total) => t('Страница ') + (page + 1) + t(' · всего ') + total} = {}) {
+  const prev = button(t('Назад'), null, 'btn sec sm'), next = button(t('Вперёд'), null, 'btn sec sm');
+  const label = h('span');
+  const pages = {
+    page: 0,
+    el: h('div', {class: 'pager'}, label, h('div', {class: 'pager-buttons'}, prev, next)),
+    busy() {
+      prev.disabled = next.disabled = true;
+    },
+    show(page, total) {
+      label.textContent = caption(page, total);
+      prev.disabled = page === 0;
+      next.disabled = (page + 1) * size >= total;
+    },
+    fail(page) {
+      prev.disabled = page === 0;
+      next.disabled = true;
+    },
+  };
+  prev.onclick = () => {
+    if (pages.page > 0) {
+      pages.page--;
+      load();
+    }
+  };
+  next.onclick = () => {
+    pages.page++;
+    load();
+  };
+  return pages;
+}
+// Страница истории в диалоге (использования приглашения, активации промокода):
+// номер страницы спрашивается, строки собирает line(запись).
+async function showHistoryPage(question, path, line, failMessage) {
+  try {
+    const raw = await uiPrompt(question, '1');
+    if (raw === null) return;
+    const page = Number(raw) - 1;
+    if (!Number.isInteger(page) || page < 0) throw Error('invalid page');
+    const x = await request(path + page);
+    uiAlert(t('Всего: ') + x.total + '\n' + x.items.map(line).join('\n'));
+  } catch (_) {
+    uiAlert(failMessage);
+  }
+}
+
 // Реестр разделов. Раздел объявляет свою карточку (или несколько), загрузку
 // и место в меню; загрузка запускается при первом открытии раздела.
 const adminSections = [];

@@ -93,18 +93,8 @@
           }
         }, 'btn sec sm' + (action === 'delete' ? ' danger-text' : '')));
       }
-      controls.append(button(t('Использования'), async () => {
-        try {
-          const raw = await uiPrompt(t('Номер страницы использований'), '1');
-          if (raw === null) return;
-          const page = Number(raw) - 1;
-          if (!Number.isInteger(page) || page < 0) throw Error('invalid page');
-          const x = await request('/api/admin/invites/' + encodeURIComponent(inv.Code) + '/uses?page=' + page);
-          uiAlert(t('Всего: ') + x.total + '\n' + x.items.map(u => u.id + ' · ' + u.created_at).join('\n'));
-        } catch (e) {
-          uiAlert(t('Не удалось загрузить список.'));
-        }
-      }, 'btn sec sm'));
+      controls.append(button(t('Использования'), () => showHistoryPage(t('Номер страницы использований'),
+        '/api/admin/invites/' + encodeURIComponent(inv.Code) + '/uses?page=', u => u.id + ' · ' + u.created_at, t('Не удалось загрузить список.')), 'btn sec sm'));
       inviteList.append(h('div', {class: 'row'}, info, controls));
     }
     if (!(d.items || []).length) inviteList.append(muted(t('Приглашений нет.')));
@@ -134,15 +124,13 @@
   const whiteAdd = button(t('Добавить ID'), null, 'btn');
   const whiteClear = button(t('Очистить весь список'), null, 'btn sec danger-text');
   const whiteItems = h('div', {class: 'list'});
-  const whitePrev = button(t('Назад'), null, 'btn sec sm'), whiteNext = button(t('Вперёд'), null, 'btn sec sm');
-  const whitePage = h('span');
+  const whitePages = pager(() => reloadWhitelist(), {caption: (page, total) => t('Страница ') + (page + 1) + t(' · зарегистрированных ') + total});
   const whiteCard = h('div', {class: 'cols with-aside'},
     h('div', {class: 'col'}, group(t('Добавить ID'), null, field(t('ID через пробел или запятую'), whiteInput), h('div', {class: 'actions'}, whiteAdd, h('div', {class: 'sp'}), whiteClear))),
-    h('div', {class: 'col'}, card('', whiteItems, h('div', {class: 'pager'}, whitePage, h('div', {class: 'pager-buttons'}, whitePrev, whiteNext)))));
-  let whitePageNo = 0, whiteTotal = 0;
+    h('div', {class: 'col'}, card('', whiteItems, whitePages.el)));
   const whiteSeq = sequence();
   async function loadWhitelist() {
-    const current = whiteSeq(), page = whitePageNo;
+    const current = whiteSeq(), page = whitePages.page;
     let d;
     try {
       d = await request('/api/admin/whitelist?page=' + page);
@@ -151,7 +139,6 @@
       return;
     }
     if (!current()) return;
-    whiteTotal = d.total;
     whiteItems.replaceChildren();
     const users = (d.users || []).map(u => ({id: u.id, label: u.name || u.username || u.id}));
     const ids = (d.ids || []).map(id => ({id, label: id + t(' · ожидает регистрации')}));
@@ -168,9 +155,7 @@
       }, 'btn sec sm');
       whiteItems.append(h('div', {class: 'row'}, h('span', {text: item.label + ' · ' + item.id}), del));
     }
-    whitePage.textContent = t('Страница ') + (page + 1) + t(' · зарегистрированных ') + whiteTotal;
-    whitePrev.disabled = page === 0;
-    whiteNext.disabled = (page + 1) * 20 >= whiteTotal;
+    whitePages.show(page, d.total);
   }
   const reloadWhitelist = () => loadWhitelist().catch(() => { whiteItems.textContent = t('Не удалось загрузить белый список.'); });
   whiteAdd.onclick = async () => {
@@ -200,7 +185,5 @@
       uiAlert(t('Операция не выполнена или выполнена частично. Проверьте список.'));
     }
   };
-  whitePrev.onclick = () => { if (whitePageNo > 0) { whitePageNo--; reloadWhitelist(); } };
-  whiteNext.onclick = () => { whitePageNo++; reloadWhitelist(); };
   section({id: 'whitelist', group: 'users', title: 'Белый список', icon: 'shield', cards: [whiteCard], load: reloadWhitelist});
 }
