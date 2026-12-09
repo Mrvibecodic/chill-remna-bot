@@ -55,7 +55,7 @@ async function upload(path, body, type = 'application/octet-stream') {
 }
 // Скачивание файла, который сервер отдаёт на POST с CSRF.
 async function downloadPost(path, filename) {
-  const response = await apiFetch(path, '');
+  const response = await apiFetch(path, null);
   const url = URL.createObjectURL(await response.blob());
   const link = h('a', {href: url, download: filename});
   document.body.append(link);

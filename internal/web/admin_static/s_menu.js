@@ -52,7 +52,7 @@
       const flags = [b.hidden ? t('скрыта') : '', b.icon ? t('с иконкой') : '', b.same_row ? t('в ряд с предыдущей') : ''].filter(Boolean);
       const group = h('details', {class: 'group'}, text('summary', i + 1 + '. ' + b.text + (flags.length ? ' · ' + flags.join(', ') : '')));
       const form = h('form', {class: 'form'});
-      const fields = {
+      const inputs = {
         text: h('input', {value: b.text, maxLength: 256}),
         url: h('input', {value: b.url, maxLength: 2048}),
         kind: menuSelect(menuKinds, b.kind),
@@ -60,7 +60,7 @@
         style: menuSelect(menuStyles, b.style),
       };
       const grid = fields();
-      for (const [key, label] of [['text', 'Подпись'], ['url', 'Адрес'], ['kind', 'Вид'], ['audience', 'Кому показывать'], ['style', 'Цвет']]) grid.append(field(t(label), fields[key]));
+      for (const [key, label] of [['text', 'Подпись'], ['url', 'Адрес'], ['kind', 'Вид'], ['audience', 'Кому показывать'], ['style', 'Цвет']]) grid.append(field(t(label), inputs[key]));
       form.append(grid);
       const checks = {};
       for (const [key, label, isOn] of [['hidden', 'Скрыть из меню', b.hidden], ['same_row', 'В один ряд с предыдущей', b.same_row]]) {
@@ -75,7 +75,7 @@
         event.preventDefault();
         const change = {};
         for (const key of ['text', 'url', 'kind', 'audience', 'style']) {
-          const value = fields[key].value;
+          const value = inputs[key].value;
           if (value !== (b[key] || '')) change[key] = value;
         }
         for (const [key, box] of Object.entries(checks)) if (box.checked !== !!b[key]) change[key] = box.checked;

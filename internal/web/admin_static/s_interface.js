@@ -151,16 +151,16 @@
   const logoStatus = statusLine();
   for (const [variant, label] of [['light', 'Загрузить обычный логотип'], ['dark', 'Загрузить логотип для тёмной темы']]) {
     const input = h('input', {type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml'});
-    const upload = button(t('Загрузить'), null, 'btn sec');
+    const send = button(t('Загрузить'), null, 'btn sec');
     const preview = h('img', {alt: t('Предпросмотр логотипа'), class: 'logo-preview', hidden: true});
     imagePreview(input, preview, 1024 * 1024);
-    upload.onclick = async () => {
+    send.onclick = async () => {
       const file = input.files[0];
       if (!file || file.size > 1024 * 1024) {
         logoStatus.textContent = t('Выберите изображение до 1 МБ.');
         return;
       }
-      upload.disabled = true;
+      send.disabled = true;
       try {
         await upload('/api/admin/web-ui/logo/' + variant, file);
         input.value = '';
@@ -169,10 +169,10 @@
       } catch (e) {
         logoStatus.textContent = t('Не удалось загрузить изображение.');
       } finally {
-        upload.disabled = false;
+        send.disabled = false;
       }
     };
-    logos.append(h('div', {class: 'inline-form'}, field(t(label), input), upload), preview);
+    logos.append(h('div', {class: 'inline-form'}, field(t(label), input), send), preview);
   }
   logos.append(logoStatus);
 
@@ -208,17 +208,17 @@
       const imageURL = () => '/api/admin/banners/' + encodeURIComponent(item.key) + '/image?v=' + Date.now();
       const img = h('img', {alt: t('Текущее изображение: ') + item.label, class: 'banner-img', loading: 'lazy', src: imageURL()});
       const input = h('input', {type: 'file', accept: 'image/png,image/jpeg,image/webp', 'aria-label': t('Новое изображение: ') + item.label});
-      const upload = button(t('Загрузить'), null, 'btn sm');
+      const send = button(t('Загрузить'), null, 'btn sm');
       const reset = button(t('Вернуть встроенное'), null, 'btn sec sm');
       const info = statusLine();
-      bannersBody.append(h('div', {class: 'banner'}, text('h3', item.label), img, input, h('div', {class: 'actions'}, upload, reset), info));
-      upload.onclick = async () => {
+      bannersBody.append(h('div', {class: 'banner'}, text('h3', item.label), img, input, h('div', {class: 'actions'}, send, reset), info));
+      send.onclick = async () => {
         const file = input.files[0];
         if (!file || file.size > 5 * 1024 * 1024) {
           info.textContent = t('Выберите PNG, JPEG или WebP до 5 МБ.');
           return;
         }
-        upload.disabled = true;
+        send.disabled = true;
         try {
           await upload('/api/admin/banners/' + encodeURIComponent(item.key) + '/image', file);
           img.src = imageURL();
@@ -227,7 +227,7 @@
         } catch (e) {
           info.textContent = t('Не удалось загрузить изображение.');
         } finally {
-          upload.disabled = false;
+          send.disabled = false;
         }
       };
       reset.onclick = async () => {
