@@ -743,18 +743,39 @@ function planAddSubTab(p) {
   const name = planTrack(h('input', {maxLength: 64, placeholder: t('как в общих')}), p.AddSubName || '');
   const desc = planTrack(h('textarea', {maxLength: 300, rows: 2, placeholder: t('как в общих')}), p.AddSubDesc || '');
   const squadsArea = h('div', {class: 'full'}, h('span', {class: 'field-label', text: t('Сквады доп-подписки')}));
+  const squadsHint = h('small', {class: 'muted', text: t('Ничего не выбрано — общие настройки.')});
+  const modeHint = h('small', {class: 'muted'});
   const state = {checks: null, initial: ''};
   const squads = () => (state.checks ? JSON.stringify(checkedIds(state.checks).sort()) : '');
-  request('/api/admin/trial/squads').then(live => {
+  const squadsLive = request('/api/admin/trial/squads').then(live => {
     if (!live.internal_known) throw Error('unknown');
     state.checks = squadChecks(squadsArea, live.internal, p.AddSubSquads || []);
     state.initial = squads();
-    squadsArea.append(h('small', {class: 'muted', text: t('Ничего не выбрано — общие настройки.')}));
+    squadsArea.append(squadsHint);
     const gone = (p.AddSubSquads || []).filter(id => !(id in (live.internal || {})));
     if (gone.length) squadsArea.append(muted(t('Удалённые в панели сквады будут сняты: ') + gone.join(', ')));
-  }).catch(() => squadsArea.append(muted(t('Сквады панели недоступны; сохранённый список не изменится.'))));
+    return live.internal || {};
+  });
+  squadsLive.catch(() => squadsArea.append(muted(t('Сквады панели недоступны; сохранённый список не изменится.'))));
+  // Подсказки «как в общих» показывают, что сейчас стоит в общих настройках:
+  // общий переключатель — главный, без него опции нет ни у одного тарифа,
+  // а «Как в общих» и «Включена» при нём работают одинаково.
+  request('/api/admin/addsub').then(g => {
+    const inherit = mode.options[0];
+    inherit.textContent = t('Как в общих') + ' (' + (g.enabled ? t('включена') : t('выключена')) + ')';
+    modeHint.textContent = g.enabled
+      ? t('«Как в общих» и «Включена» работают одинаково; «Выключена» убирает опцию из тарифа.')
+      : t('Общий переключатель выключен — опции нет ни у одного тарифа.');
+    traffic.placeholder = t('как в общих') + ': ' + (g.traffic_gb > 0 ? g.traffic_gb + ' ' + t('ГБ') : t('безлимит'));
+    if (g.name) name.placeholder = t('как в общих') + ': ' + g.name;
+    if (g.description) desc.placeholder = t('как в общих') + ': ' + g.description;
+    squadsLive.then(live => {
+      const list = (g.squads || []).map(id => live[id] || id);
+      squadsHint.textContent = t('Ничего не выбрано — как в общих') + ': ' + (list.length ? list.join(', ') : t('сквады не выбраны')) + '.';
+    }).catch(() => {});
+  }).catch(() => {});
   const view = h('div', {class: 'plan-tab grid2'},
-    field(t('Доп-подписка'), mode), field(t('Трафик, ГБ'), traffic, t('Пусто — как в общих, 0 — безлимит.')),
+    field(t('Доп-подписка'), mode, modeHint), field(t('Трафик, ГБ'), traffic, t('Пусто — как в общих, 0 — безлимит.')),
     field(t('Название в боте'), name), field(t('Описание в боте'), desc), squadsArea);
   const settingsDirty = () => planChanged(mode) || planChanged(traffic) || squads() !== state.initial;
   return {

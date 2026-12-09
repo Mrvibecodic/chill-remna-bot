@@ -95,6 +95,12 @@ input[type=radio] { width: 18px; height: 18px; accent-color: var(--accent); marg
 .grid2 > .field { margin: 8px 0; }
 /* Подписи в две строки не сдвигают поля ряда: поле прижато к низу ячейки. */
 .grid2 > .field > .field-label { flex: 1 0 auto; display: flex; align-items: flex-end; }
+/* Подпись, поле и пояснение — общие строки ряда: пояснение под одним полем
+   не сдвигает соседние поля, и поля ряда стоят на одной линии. */
+@supports (grid-template-rows: subgrid) {
+  .grid2 > .field { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 6px; align-content: start; }
+  .grid2 > .field > .field-label { align-self: end; }
+}
 .grid2 > .full { grid-column: 1 / -1; }
 /* Поле с отдельной кнопкой сохранения: подпись сверху, кнопка рядом с полем,
    пояснение и итог — под ним. */
