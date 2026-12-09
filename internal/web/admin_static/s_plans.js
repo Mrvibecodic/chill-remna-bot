@@ -254,7 +254,8 @@ function renderPlanEditor(message) {
   const body = h('div', {class: 'plan-dlg-body'});
   const status = h('p', {role: 'status', class: 'plan-dlg-status', text: message});
   const save = h('button', {type: 'button', class: 'btn', text: t('Сохранить')});
-  save.onclick = () => savePlanEditor(save, status);
+  save.onclick = () => savePlanEditor();
+  Object.assign(ed, {stale: false, save, status, body});
   const foot = h('div', {class: 'plan-dlg-foot'}, planMoreMenu(p), status, save);
   const list = planEditorTabs(p);
   if (!list.some(([id]) => id === ed.tab)) ed.tab = 'main';
@@ -277,8 +278,23 @@ function renderPlanEditor(message) {
   ed.dialog.replaceChildren(head, stats, tabBar, body, foot);
   show(ed.tab);
 }
-// После записи окно строится заново по свежему тарифу.
-async function refreshPlanEditor(message) {
+// Окно строится заново только по свежему списку. Без него окно помечается
+// устаревшим и «Сохранить» блокируется: правки сравнивались бы с прежними
+// значениями, и повтор отправил бы записанное ещё раз (новый пакет — вторым
+// пакетом).
+async function reloadPlanEditor(ed, message) {
+  try {
+    await loadPlans();
+  } catch (_) {
+    if (planEditor !== ed) return;
+    ed.stale = true;
+    ed.save.disabled = true;
+    ed.status.textContent = (message ? message + ' ' : '') + t('Список не обновился. Обновите страницу.');
+    return;
+  }
+  if (planEditor === ed) refreshPlanEditor(message);
+}
+function refreshPlanEditor(message) {
   if (!planEditor) return;
   const fresh = planView.items.find(item => item.Code === planEditor.code);
   if (!fresh) {
@@ -288,9 +304,10 @@ async function refreshPlanEditor(message) {
   planEditor.plan = fresh;
   renderPlanEditor(message);
 }
-async function savePlanEditor(save, status) {
+async function savePlanEditor() {
   const ed = planEditor;
-  if (!ed || ed.saving) return;
+  if (!ed || ed.saving || ed.stale) return;
+  const {save, status, body} = ed;
   const dirty = [...ed.tabs.values()].filter(x => x.dirty());
   if (!dirty.length) {
     status.textContent = t('Изменений нет.');
@@ -303,23 +320,15 @@ async function savePlanEditor(save, status) {
   try {
     for (const pane of dirty) if (pane.check && !await pane.check()) return;
     status.textContent = t('Сохранение…');
+    // Правки во время записи пропали бы при перестройке окна.
+    body.inert = true;
     for (const pane of dirty) failed.push(...await pane.save());
   } finally {
     ed.saving = false;
     save.disabled = false;
+    body.inert = false;
   }
-  const message = failed.length ? t('Не сохранено: ') + failed.join('; ') + '.' : t('Сохранено.');
-  try {
-    await loadPlans();
-  } catch (_) {
-    // Без свежего тарифа окно сравнивает с прежними значениями, и повтор
-    // отправил бы записанное ещё раз (новый пакет — вторым пакетом).
-    ed.stale = true;
-    save.disabled = true;
-    status.textContent = message + ' ' + t('Список не обновился. Обновите страницу.');
-    return;
-  }
-  if (planEditor === ed) refreshPlanEditor(message);
+  await reloadPlanEditor(ed, failed.length ? t('Не сохранено: ') + failed.join('; ') + '.' : t('Сохранено.'));
 }
 // Поля вкладки: исходное значение запоминается, изменённые уходят по одному.
 function planTrack(input, initial) {
@@ -327,8 +336,9 @@ function planTrack(input, initial) {
   input.dataset.initial = initial;
   return input;
 }
+// Нечисловой ввод в числовом поле — тоже изменение: значение у него пустое.
 function planChanged(input) {
-  return !input.disabled && input.value.trim() !== (input.dataset.initial || '').trim();
+  return !input.disabled && (input.validity.badInput || input.value.trim() !== (input.dataset.initial || '').trim());
 }
 // Числовое поле, в которое что-то введено: браузер отдаёт пустое значение и
 // для пустого поля, и для нечислового ввода, а пустое здесь значит «как у
@@ -746,7 +756,7 @@ function planAddSubTab(p) {
   const view = h('div', {class: 'plan-tab grid2'},
     field(t('Доп-подписка'), mode), field(t('Трафик, ГБ'), traffic, t('Пусто — как в общих, 0 — безлимит.')),
     field(t('Название в боте'), name), field(t('Описание в боте'), desc), squadsArea);
-  const settingsDirty = () => planChanged(mode) || planChanged(traffic) || traffic.validity.badInput || squads() !== state.initial;
+  const settingsDirty = () => planChanged(mode) || planChanged(traffic) || squads() !== state.initial;
   return {
     el: view,
     dirty: () => settingsDirty() || planChanged(name) || planChanged(desc),
@@ -802,8 +812,7 @@ function planMoreMenu(p) {
     } catch (e) {
       uiAlert(t('Не удалось изменить порядок. Обновите список: порядок мог измениться частично.'));
     }
-    await loadPlans().catch(() => {});
-    refreshPlanEditor('');
+    if (planEditor) await reloadPlanEditor(planEditor, '');
   };
   const up = menuItem(t('Выше в списке'), 'up', move(-1));
   const down = menuItem(t('Ниже в списке'), 'down', move(1));

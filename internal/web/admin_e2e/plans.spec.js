@@ -205,3 +205,32 @@ test('нечисловой трафик доп-подписки не превр�
   await expect.poll(() => api.dialogs.length).toBe(1);
   expect(api.posts('/api/admin/plans/vip/addsub')).toHaveLength(0);
 });
+
+test('нечисловой ввод в пустом поле срока не выглядит как «изменений нет»', async ({page}) => {
+  const api = await start(page, {routes: ROUTES});
+  const plans = await open(page, 'plans');
+  await plans.locator('[data-plan-code="vip"]').click();
+  const dlg = page.locator('dialog.plan-dlg');
+  await dlg.getByRole('tab', {name: 'Цены'}).click();
+  await dlg.locator('.plan-period').nth(0).getByLabel('Stars').pressSequentially('1e');
+  await dlg.getByRole('button', {name: 'Сохранить'}).click();
+  await expect.poll(() => api.dialogs.length).toBe(1);
+  expect(api.dialogs[0]).toContain('Заполните числовое поле');
+  expect(api.posts('/api/admin/plans/vip/pricing')).toHaveLength(0);
+});
+
+test('порядок без обновлённого списка помечает окно устаревшим', async ({page}) => {
+  let moved = false;
+  const api = await start(page, {routes: {...ROUTES,
+    'GET /api/admin/plans': () => (moved ? {status: 500} : ROUTES['GET /api/admin/plans']),
+    'POST /api/admin/plans/vip/move': () => { moved = true; return {json: {ok: true}}; },
+  }});
+  const plans = await open(page, 'plans');
+  await plans.locator('[data-plan-code="vip"]').click();
+  const dlg = page.locator('dialog.plan-dlg');
+  await dlg.getByRole('button', {name: 'Ещё'}).click();
+  await dlg.getByRole('menuitem', {name: 'Выше в списке'}).click();
+  await expect(dlg.getByRole('status')).toHaveText('Список не обновился. Обновите страницу.');
+  await expect(dlg.getByRole('button', {name: 'Сохранить'})).toBeDisabled();
+  expect(api.posts('/api/admin/plans/vip/move')).toHaveLength(1);
+});
