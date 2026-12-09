@@ -129,8 +129,6 @@ fieldset.bare { border: 0; padding: 0; margin: 0; min-width: 0; }
 .ib .icon { width: 19px; height: 19px; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
 .row .actions, .row-side { margin: 0; }
-.move { display: inline-flex; gap: 4px; }
-.move .btn { padding: 0 10px; }
 
 /* Метки */
 .pill { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 20px; font-size: 12.5px; font-weight: 600; white-space: nowrap; background: var(--surface-2); color: var(--muted); }
@@ -243,17 +241,112 @@ details:not(.group) > summary { cursor: pointer; min-height: 36px; display: flex
 .tg-btn { flex: 1 1 0; min-height: 40px; display: grid; place-items: center; padding: 6px 10px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--stroke); font-size: 14px; text-align: center; }
 button.tg-btn { cursor: pointer; color: var(--accent); font-weight: 600; }
 
-/* Тарифы: карточки в сетке. */
-.plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px; margin-bottom: 8px; }
-.plan-row { border: 1px solid var(--stroke); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; background: var(--surface); }
-.plan-head { display: flex; align-items: center; gap: 10px; }
-.plan-head b { font-weight: 650; font-size: 15.5px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.plan-meta { display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; }
-.plan-row .actions { margin: auto 0 0; gap: 6px; padding-top: 10px; border-top: 1px solid var(--stroke); }
-.plan-row .actions .danger-text { margin-left: auto; }
-.row-forms { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 0 28px; }
-.period-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); gap: 0 14px; align-items: start; }
-.periods-title { margin-top: 18px; }
+/* Тарифы: сводка, компактные карточки, окно тарифа. */
+:root { --gift: #8b5cf6; --gift-soft: #f1ebff; }
+:root[data-theme=dark] { --gift: #a78bfa; --gift-soft: rgba(167, 139, 250, .14); }
+@media (prefers-color-scheme: dark) { :root[data-theme=auto] { --gift: #a78bfa; --gift-soft: rgba(167, 139, 250, .14); } }
+.plans { display: flex; flex-direction: column; }
+.plan-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.plan-stat { background: var(--surface); border: 1px solid var(--stroke); border-radius: 14px; box-shadow: var(--shadow); padding: 12px 14px; min-width: 0; }
+.plan-stat-l { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; }
+.plan-stat b { display: block; font-size: 22px; font-weight: 680; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.pdot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; background: var(--stroke-strong); }
+.pdot.all { background: var(--accent); } .pdot.paid { background: var(--good); } .pdot.gift { background: var(--gift); }
+.plan-toolbar .search { flex: 0 1 280px; }
+.plan-toolbar .btn { margin-left: auto; }
+.seg .n { margin-left: 5px; opacity: .6; font-weight: 500; }
+.plan-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.plan-card { background: var(--surface); border: 1px solid var(--stroke); border-radius: 14px; box-shadow: var(--shadow); padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; cursor: pointer; transition: border-color .15s, opacity .15s; }
+.plan-card:hover { border-color: var(--stroke-hover); }
+.plan-card.off { opacity: .62; }
+.plan-card.off:hover, .plan-card.off:focus-visible { opacity: .9; }
+.plan-top { display: flex; align-items: flex-start; gap: 10px; }
+.plan-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.plan-name b { font-size: 15.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-name .muted { font-size: 12.5px; }
+.check.plan-switch { min-height: 0; flex: none; }
+.check.plan-switch > input[type=checkbox]:checked { background: var(--good); }
+.plan-price { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; }
+.plan-price b { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.plan-price .muted { font-size: 13px; }
+.plan-limits { font-size: 13px; margin-top: -6px; }
+.plan-users { border-top: 1px solid var(--stroke); padding-top: 10px; margin-top: auto; display: flex; flex-direction: column; gap: 7px; font-size: 13px; }
+.plan-bar { height: 6px; border-radius: 6px; background: var(--surface-2); overflow: hidden; display: flex; }
+.plan-bar i { display: block; height: 100%; }
+.plan-bar .paid { background: var(--good); } .plan-bar .gift { background: var(--gift); }
+.plan-nums { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; font-variant-numeric: tabular-nums; }
+.plan-nums > span { display: inline-flex; align-items: center; gap: 5px; }
+.plan-nums .plan-total { margin-right: auto; }
+.plan-nums b { font-weight: 650; }
+
+/* Окно тарифа — своё, не dialog.dlg: те диалоги идут по очереди и отвечают
+   на один вопрос, а это окно живёт долго и открывает их поверх себя. */
+dialog.plan-dlg { border: 1px solid var(--stroke); border-radius: 20px; width: min(780px, calc(100vw - 32px)); max-height: min(880px, calc(100vh - 40px)); padding: 0; overflow: hidden;
+  background: var(--surface); color: var(--text); box-shadow: 0 20px 60px rgba(0, 0, 0, .25); }
+dialog.plan-dlg::backdrop { background: var(--scrim); }
+dialog.plan-dlg[open] { display: flex; flex-direction: column; }
+.plan-dlg-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 10px; }
+.plan-dlg-title { flex: 1; min-width: 0; }
+.plan-dlg-title h2 { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.plan-dlg-head .check.plan-switch { margin-top: 6px; }
+.plan-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.pill.acc { background: var(--accent-soft); color: var(--accent); }
+.plan-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 12px; }
+.plan-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 10px; background: var(--surface-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+dialog.plan-dlg > .tabs { margin: 0; padding: 0 14px; flex: none; }
+.plan-dlg-body { flex: 1; overflow-y: auto; padding: 16px 20px; overscroll-behavior: contain; }
+.plan-dlg-foot { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--stroke); background: var(--surface-2); flex: none; }
+.plan-dlg-status { flex: 1; margin: 0; font-size: 13.5px; min-width: 0; }
+.plan-tab.grid2 { gap: 0 16px; }
+.plan-name-row { display: flex; gap: 10px; }
+.plan-name-row > .plan-emoji { flex: 0 0 56px; min-width: 0; text-align: center; font-size: 20px; padding: 6px; }
+.plan-name-row > input:not(.plan-emoji) { flex: 1; min-width: 0; }
+.plan-tab > h3 { margin-top: 18px; }
+.plan-period { border: 1px solid var(--stroke); border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; }
+.plan-period.off { background: var(--surface-2); }
+.plan-period.off .plan-period-fields { display: none; }
+.plan-period-head { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.plan-period-head b { font-size: 15px; }
+.plan-period-head .muted { flex: 1; font-size: 13px; }
+.plan-period-fields { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0 10px; }
+.plan-period-fields .field { margin: 8px 0 2px; gap: 4px; }
+.plan-period-fields .field-label { font-size: 12px; color: var(--muted); }
+.plan-modes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 14px; }
+.plan-mode { border: 1px solid var(--stroke-strong); border-radius: 12px; padding: 10px 12px; background: var(--surface); text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+.plan-mode small { color: var(--muted); font-size: 12px; }
+.plan-mode[aria-checked=true] { border-color: var(--accent); background: var(--accent-soft); }
+.plan-box { border: 1px solid var(--stroke); border-radius: 12px; padding: 4px 14px 10px; }
+.plan-box .actions { margin: 6px 0 0; }
+.plan-inline { display: flex; gap: 8px; margin: 10px 0; }
+.plan-inline > input { flex: 1; min-width: 0; }
+.plan-packs { display: flex; flex-direction: column; }
+.plan-pack { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 40px; gap: 0 10px; align-items: end; border-top: 1px solid var(--stroke); }
+.plan-pack:first-child { border-top: 0; }
+.plan-pack .field { margin: 8px 0; }
+.plan-pack > .ib { margin-bottom: 9px; }
+.plan-pack.removed .field { opacity: .45; text-decoration: line-through; }
+.plan-more { position: relative; }
+.plan-menu { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 220px; background: var(--surface); border: 1px solid var(--stroke); border-radius: 12px; box-shadow: 0 12px 36px rgba(0, 0, 0, .18); padding: 6px; z-index: 5; }
+.plan-menu > button, .plan-menu > a { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; border: 0; background: none; padding: 0 10px; border-radius: 8px; text-align: left; cursor: pointer; font-size: 14px; color: var(--text); text-decoration: none; }
+.plan-menu > button:hover, .plan-menu > a:hover { background: var(--surface-2); }
+.plan-menu > button:disabled { opacity: .45; cursor: default; background: none; }
+.plan-menu > .danger-text { color: var(--bad); }
+.plan-menu hr { border: 0; border-top: 1px solid var(--stroke); margin: 4px 0; }
+@container main (max-width: 899.98px) {
+  .plan-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container main (max-width: 599.98px) {
+  .plan-summary { gap: 8px; margin-bottom: 12px; }
+  .plan-stat { padding: 10px 12px; border-radius: 12px; }
+  .plan-stat b { font-size: 19px; }
+  .plan-toolbar .search { flex: 1 1 100%; order: -1; }
+  .plan-toolbar .seg { flex: 1 1 auto; flex-wrap: nowrap; }
+  .plan-toolbar .seg button { flex: 1; padding: 0 6px; }
+  .plan-toolbar .btn span { display: none; }
+  .plan-toolbar .btn { padding: 0; width: 46px; }
+  .plan-cards { gap: 8px; }
+  .plan-card { padding: 12px; gap: 8px; }
+}
 
 /* Вход */
 .login { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; }
@@ -379,6 +472,7 @@ dialog.dlg::backdrop { background: var(--scrim); }
 .toast { background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-weight: 600; font-size: 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 
 @media (max-width: 1180px) {
+  .plan-period-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .users-split.user-open { grid-template-columns: minmax(0, 1fr); }
   .users-split.user-open .users-list { display: none; }
@@ -433,6 +527,16 @@ dialog.dlg::backdrop { background: var(--scrim); }
   .bottom .cnt { position: absolute; top: 0; left: 54%; margin: 0; font-size: 10.5px; padding: 0 5px; }
   dialog.dlg { margin: auto auto 0; width: 100%; max-width: none; border-radius: 22px 22px 0 0; padding: 22px 18px calc(18px + env(safe-area-inset-bottom)); }
   .dlg-actions .btn { flex: 1; }
+  dialog.plan-dlg { margin: auto auto 0; width: 100%; max-width: none; max-height: none; height: 94vh; height: 94dvh; border-radius: 22px 22px 0 0; border-bottom: 0; }
+  .plan-dlg-head { padding: 16px 16px 8px; }
+  .plan-chips { padding: 0 16px 10px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .plan-chip { flex: none; }
+  dialog.plan-dlg > .tabs { padding: 0 8px; }
+  .plan-dlg-body { padding: 14px 16px; }
+  .plan-dlg-foot { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
+  .plan-dlg-foot > .btn { flex: 0 0 auto; min-width: 140px; }
+  .plan-period-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plan-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #admin-toasts { bottom: calc(84px + env(safe-area-inset-bottom)); }
 }
 @media (min-width: 901px) {

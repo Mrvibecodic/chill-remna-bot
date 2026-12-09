@@ -107,12 +107,15 @@ test('этап 5: сбой обновления списка после созд
 
 test('этап 3: удаление тарифа передаёт версию из предпросмотра', async ({page}) => {
   const api = await start(page, {routes: {
-    'GET /api/admin/plans/base/delete-preview': {json: {name: 'Базовый', active_users: 2, allowed_users: 0, version: 'v-123'}},
+    'GET /api/admin/plans': {json: {items: [PLAN, {...PLAN, Code: 'vip', Name: 'VIP'}]}},
+    'GET /api/admin/plans/vip/delete-preview': {json: {name: 'VIP', active_users: 2, allowed_users: 0, version: 'v-123'}},
   }});
   const plans = await open(page, 'plans');
-  await button(plans, 'Удалить').click();
-  await expect.poll(() => api.posts('/api/admin/plans/base/delete').length).toBe(1);
-  expect(api.posts('/api/admin/plans/base/delete')[0].body).toEqual({confirm: true, version: 'v-123'});
+  await plans.locator('[data-plan-code="vip"]').click();
+  await page.locator('dialog.plan-dlg').getByRole('button', {name: 'Ещё'}).click();
+  await page.getByRole('menuitem', {name: 'Удалить тариф'}).click();
+  await expect.poll(() => api.posts('/api/admin/plans/vip/delete').length).toBe(1);
+  expect(api.posts('/api/admin/plans/vip/delete')[0].body).toEqual({confirm: true, version: 'v-123'});
 });
 
 test('этап 2: подтверждение ручного платежа передаёт сумму с карточки', async ({page}) => {
