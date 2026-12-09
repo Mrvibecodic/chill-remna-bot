@@ -2051,6 +2051,33 @@ func (s *fakeStore) CountUsersOnPlan(_ context.Context, code, activeAfter string
 	return n, nil
 }
 
+func (s *fakeStore) PlanUserStats(_ context.Context, activeAfter string) (map[string]model.PlanUserStats, error) {
+	out := map[string]model.PlanUserStats{}
+	for id, u := range s.users {
+		if u == nil || u.Snapshot == nil || u.Snapshot.Code == "" || u.SubExpireAt <= activeAfter {
+			continue
+		}
+		st := out[u.Snapshot.Code]
+		st.Users++
+		var last *model.Payment
+		for _, p := range s.pays {
+			if p.TelegramID == id && p.Status == model.PaymentPaid && p.Months > 0 &&
+				(last == nil || p.CreatedAt > last.CreatedAt || (p.CreatedAt == last.CreatedAt && p.ID > last.ID)) {
+				last = p
+			}
+		}
+		if last != nil && last.Snapshot != nil && last.Snapshot.Code == u.Snapshot.Code {
+			if last.Method == model.PayMethodGrant {
+				st.Granted++
+			} else {
+				st.Paid++
+			}
+		}
+		out[u.Snapshot.Code] = st
+	}
+	return out, nil
+}
+
 func (s *fakeStore) CreatePromo(_ context.Context, p *model.PromoCode) error {
 	if s.promos == nil {
 		s.promos = map[string]*model.PromoCode{}

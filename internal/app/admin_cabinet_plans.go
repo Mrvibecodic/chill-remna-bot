@@ -13,6 +13,15 @@ import (
 
 func (a *App) AdminWebPlans(ctx context.Context) ([]model.Plan, error) { return a.planList(ctx) }
 
+// AdminWebPlanStats — пользователи по тарифам для списка тарифов в кабинете.
+func (a *App) AdminWebPlanStats(ctx context.Context) (map[string]model.PlanUserStats, error) {
+	st := a.storeRef()
+	if st == nil {
+		return nil, errors.New("storage unavailable")
+	}
+	return st.PlanUserStats(ctx, time.Now().UTC().Format(time.RFC3339))
+}
+
 func (a *App) AdminWebMovePlan(ctx context.Context, code string, delta int) error {
 	return a.movePlanCore(ctx, code, delta)
 }

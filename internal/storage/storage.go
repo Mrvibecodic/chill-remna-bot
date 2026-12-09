@@ -137,6 +137,7 @@ type Storage interface {
 	ClearPlanAccess(ctx context.Context, code string) error
 	PrunePlanAccess(ctx context.Context) error
 	CountUsersOnPlan(ctx context.Context, code, activeAfter string) (int, error)
+	PlanUserStats(ctx context.Context, activeAfter string) (map[string]model.PlanUserStats, error)
 
 	CreatePromo(ctx context.Context, p *model.PromoCode) error
 	CreateWebUser(ctx context.Context, u *model.WebUser) error

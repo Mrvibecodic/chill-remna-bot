@@ -129,6 +129,48 @@ func (b *base) CountUsersOnPlan(ctx context.Context, code, activeAfter string) (
 	return n, err
 }
 
+// PlanUserStats — кто сейчас живёт на каждом тарифе (подписка не истекла к
+// activeAfter, RFC3339 UTC) и откуда у него тариф. Источник — последняя сделка
+// пользователя (оплаченная запись с months > 0: без триала и пополнений): если
+// она про тот же тариф, выдача администратором считается в Granted, остальные
+// способы — в Paid. Тариф, записанный без сделки (импорт, перенос), учитывается
+// только в Users. Тарифы без пользователей в ответ не попадают.
+func (b *base) PlanUserStats(ctx context.Context, activeAfter string) (map[string]model.PlanUserStats, error) {
+	last := "FROM payments p WHERE p.telegram_id = u.telegram_id AND p.status = %s AND p.months > 0 ORDER BY p.created_at DESC, p.id DESC LIMIT 1"
+	rows, err := b.db.QueryContext(ctx,
+		// #nosec G201,G202 -- в запрос подставляются только placeholder драйвера ($n/?), значения передаются биндовыми параметрами
+		"SELECT u.plan_snapshot, (SELECT p.method "+fmt.Sprintf(last, b.ph(1))+"), (SELECT p.plan_snapshot "+fmt.Sprintf(last, b.ph(2))+") "+
+			"FROM users u WHERE u.plan_snapshot <> '' AND u.sub_expire_at > "+b.ph(3),
+		model.PaymentPaid, model.PaymentPaid, activeAfter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]model.PlanUserStats{}
+	for rows.Next() {
+		var userSnap string
+		var method, paySnap sql.NullString
+		if err := rows.Scan(&userSnap, &method, &paySnap); err != nil {
+			return nil, err
+		}
+		snap := model.DecodePlanSnapshot(userSnap)
+		if snap == nil || snap.Code == "" {
+			continue
+		}
+		st := out[snap.Code]
+		st.Users++
+		if pay := model.DecodePlanSnapshot(paySnap.String); method.Valid && pay != nil && pay.Code == snap.Code {
+			if method.String == model.PayMethodGrant {
+				st.Granted++
+			} else {
+				st.Paid++
+			}
+		}
+		out[snap.Code] = st
+	}
+	return out, rows.Err()
+}
+
 // planAccessCols — единственный список колонок списка допущенных, по той же
 // причине, что и planCols: расхождение SELECT и Scan не ловится ничем, кроме
 // round-trip теста против настоящей базы.

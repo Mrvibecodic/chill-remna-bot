@@ -577,6 +577,16 @@ func DecodeDurations(raw string) []PlanDuration {
 	return v
 }
 
+// PlanUserStats — сколько пользователей сейчас на тарифе: всего, получили
+// его оплатой и получили выдачей администратора. Users может быть больше
+// суммы: тариф без записи о сделке (импорт, перенос) не относится ни к одной
+// из двух групп.
+type PlanUserStats struct {
+	Users   int `json:"users"`
+	Paid    int `json:"paid"`
+	Granted int `json:"granted"`
+}
+
 // PlanAccess — одна запись списка допущенных к тарифу (режим «по списку»).
 // Запись либо про Telegram-аккаунт (TelegramID != 0), либо про e-mail-аккаунт
 // кабинета (Email != ""): такие аккаунты живут с синтетическим отрицательным

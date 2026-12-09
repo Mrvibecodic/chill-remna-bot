@@ -10,6 +10,7 @@ import (
 
 type adminPlansProvider interface {
 	AdminWebPlans(context.Context) ([]model.Plan, error)
+	AdminWebPlanStats(context.Context) (map[string]model.PlanUserStats, error)
 	AdminWebSetPlanEnabled(context.Context, string, bool) error
 }
 
@@ -217,7 +218,13 @@ func (s *Server) handleAdminPlans(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": plans})
+	// Счётчики пользователей — дополнение к списку: их сбой не мешает
+	// работать с тарифами, страница показывает прочерк.
+	resp := map[string]any{"items": plans}
+	if stats, err := p.AdminWebPlanStats(r.Context()); err == nil {
+		resp["stats"] = stats
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 func (s *Server) handleAdminPlanEnabled(w http.ResponseWriter, r *http.Request) {
 	if !s.adminWrite(w, r) {
