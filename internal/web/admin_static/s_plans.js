@@ -757,9 +757,9 @@ function planAddSubTab(p) {
     return live.internal || {};
   });
   squadsLive.catch(() => squadsArea.append(muted(t('Сквады панели недоступны; сохранённый список не изменится.'))));
-  // Подсказки «как в общих» показывают, что сейчас стоит в общих настройках:
-  // общий переключатель — главный, без него опции нет ни у одного тарифа,
-  // а «Как в общих» и «Включена» при нём работают одинаково.
+  // Пустые поля показывают, что сейчас стоит в общих настройках: сначала
+  // значение, потом «(общие настройки)». Общий переключатель — главный: без
+  // него опции нет ни у одного тарифа.
   request('/api/admin/addsub').then(g => {
     const inherit = mode.options[0];
     inherit.textContent = (g.enabled ? t('Включена') : t('Выключена')) + ' (' + t('общие настройки') + ')';
@@ -768,8 +768,8 @@ function planAddSubTab(p) {
       : t('Общий переключатель выключен — опции нет ни у одного тарифа.');
     const general = v => v + ' (' + t('общие настройки') + ')';
     traffic.placeholder = general(g.traffic_gb > 0 ? g.traffic_gb + ' ' + t('ГБ') : t('безлимит'));
-    if (g.name) name.placeholder = general(g.name);
-    if (g.description) desc.placeholder = general(g.description);
+    name.placeholder = general(g.name || t('стандартное название'));
+    desc.placeholder = general(g.description || t('без описания'));
     squadsLive.then(live => {
       const list = (g.squads || []).map(id => live[id] || id);
       squadsHint.textContent = t('Ничего не выбрано') + ' — ' + general(list.length ? list.join(', ') : t('сквады не выбраны')) + '.';
