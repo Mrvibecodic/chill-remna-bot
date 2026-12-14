@@ -100,8 +100,8 @@ input[type=radio] { width: 18px; height: 18px; accent-color: var(--accent); marg
 .checks .check:hover:not(:has(input:disabled)) { border-color: var(--stroke-hover); }
 .checks .check:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .checks .check:has(input:focus-visible) { box-shadow: 0 0 0 3px var(--accent-soft); border-color: var(--accent); }
-.checks .check > input[type=checkbox] { width: 18px; height: 18px; border-radius: 5px; background: var(--field); }
-.checks .check > input[type=checkbox]:checked { background: var(--accent); }
+.checks .check > input[type=checkbox] { width: 18px; height: 18px; border: 1.5px solid var(--stroke-hover); border-radius: 5px; background: var(--field); }
+.checks .check > input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
 .checks .check > input[type=checkbox]::before { content: none; }
 .checks .check > input[type=checkbox]::after { content: ''; }
 .checks .check > input[type=checkbox]:focus-visible { outline: none; }

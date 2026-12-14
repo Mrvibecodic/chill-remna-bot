@@ -204,10 +204,15 @@ test('напоминания: тексты напоминаний и грейс�
   await expect(pane.getByLabel('remind.sub')).toHaveValue('Подписка кончается');
   const area = pane.getByLabel('grace.started');
   await expect(area).toHaveValue('Доступ сохранён на {days} дн.');
+  // Правка в соседнем тексте не пропадает, когда сохраняют другой.
+  await pane.getByLabel('remind.sub').fill('Черновик');
   await area.fill('Новый текст {days}');
   await pane.locator('.text-item').nth(2).getByRole('button', {name: 'Сохранить', exact: true}).click();
   await expect.poll(() => api.posts('/api/admin/texts').length).toBe(1);
   expect(api.posts('/api/admin/texts')[0].body).toMatchObject({key: 'grace.started', language: 'ru', action: 'save', text: 'Новый текст {days}'});
+  await expect.poll(() => api.calls.filter(c => c.path === '/api/admin/texts' && c.method === 'GET').length).toBe(4);
+  await expect(pane.locator('.text-item')).toHaveCount(3);
+  await expect(pane.getByLabel('remind.sub')).toHaveValue('Черновик');
   // Грейс выключили в его разделе — карточка в напоминаниях это видит.
   await open(page, 'grace');
   await expect(page.locator('section.pane[data-section="grace"]')).toBeVisible();

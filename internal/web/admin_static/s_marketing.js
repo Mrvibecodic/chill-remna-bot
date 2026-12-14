@@ -269,15 +269,20 @@
   const reminderTexts = h('div', {class: 'texts'});
   const textsCard = group(t('Тексты напоминаний'), t('Текст редактируется без форматирования Telegram. Переменные указаны в фигурных скобках.'), reminderTexts);
   const textsSeq = sequence();
+  const reminderKeys = ['remind.trial', 'remind.sub', 'grace.started'];
+  const fetchReminderText = key => request('/api/admin/texts?page=0&query=' + encodeURIComponent(key));
+  // После правки перечитывается только свой текст: несохранённое в соседних остаётся.
+  const reminderText = (key, data) => {
+    const item = (data.items || []).find(x => x.key === key);
+    if (!item) return muted(key + ': ' + t('текст не найден.'));
+    const box = renderTextItem(item, data.language, async () => box.replaceWith(reminderText(key, await fetchReminderText(key))));
+    return box;
+  };
   const loadReminderTexts = async () => {
     const current = textsSeq();
-    const keys = ['remind.trial', 'remind.sub', 'grace.started'];
-    const found = await Promise.all(keys.map(key => request('/api/admin/texts?page=0&query=' + encodeURIComponent(key))));
+    const found = await Promise.all(reminderKeys.map(fetchReminderText));
     if (!current()) return;
-    reminderTexts.replaceChildren(...keys.map((key, i) => {
-      const item = (found[i].items || []).find(x => x.key === key);
-      return item ? renderTextItem(item, found[i].language, loadReminderTexts) : muted(key + ': ' + t('текст не найден.'));
-    }));
+    reminderTexts.replaceChildren(...reminderKeys.map((key, i) => reminderText(key, found[i])));
   };
   const loadReminders = gatedLoad('loadReminders', async () => {
     const d = await request('/api/admin/reminders');
