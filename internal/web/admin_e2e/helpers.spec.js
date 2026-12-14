@@ -242,3 +242,20 @@ test('рефералы: топ сортируется', async ({page}) => {
   await expect(pane.getByText('Пока никто никого не пригласил.')).toBeVisible();
   expect(api.errors).toEqual([]);
 });
+
+test('напоминания: сбой перечитывания после сохранения текста не выглядит ошибкой', async ({page}) => {
+  let gets = 0;
+  const item = {key: 'remind.sub', where: 'remind.sub', text: 'Было', default: 'x', vars: [], custom: false};
+  const api = await start(page, {routes: {
+    'GET /api/admin/texts': call => (call.query.query === 'remind.sub' && ++gets > 1 ? {status: 500, json: {}} : {json: {items: call.query.query === 'remind.sub' ? [item] : [], total: 1, language: 'ru'}}),
+  }});
+  const pane = await open(page, 'reminders');
+  const area = pane.getByLabel('remind.sub');
+  await area.fill('Стало');
+  const box = pane.locator('.text-item').filter({hasText: 'remind.sub'});
+  await box.getByRole('button', {name: 'Сохранить', exact: true}).click();
+  await expect.poll(() => api.posts('/api/admin/texts').length).toBe(1);
+  await expect.poll(() => gets).toBe(2);
+  await expect(area).toHaveValue('Стало');
+  await expect(box.locator('[role=status]')).toHaveText('');
+});

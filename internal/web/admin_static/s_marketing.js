@@ -275,7 +275,8 @@
   const reminderText = (key, data) => {
     const item = (data.items || []).find(x => x.key === key);
     if (!item) return muted(key + ': ' + t('текст не найден.'));
-    const box = renderTextItem(item, data.language, async () => box.replaceWith(reminderText(key, await fetchReminderText(key))));
+    // Текст уже сохранён: сбой перечитывания не выдаётся за ошибку правки, поле остаётся как есть.
+    const box = renderTextItem(item, data.language, () => fetchReminderText(key).then(next => box.replaceWith(reminderText(key, next)), () => {}));
     return box;
   };
   const loadReminderTexts = async () => {
