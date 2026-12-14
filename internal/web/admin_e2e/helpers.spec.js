@@ -187,19 +187,25 @@ test('карточка пользователя: все вкладки откр�
   expect(api.errors).toEqual([]);
 });
 
-test('напоминания: сообщение о грейсе правится на месте', async ({page}) => {
+test('напоминания: тексты напоминаний и грейса правятся на месте', async ({page}) => {
   let graceCalls = 0;
-  const graceItem = {key: 'grace.started', where: 'Старт грейса', text: 'Доступ сохранён на {days} дн.', default: 'Стандарт', vars: ['days'], custom: false};
+  const item = (key, text) => ({key, where: key, text, default: 'Стандарт', vars: ['days'], custom: false});
+  const texts = {'remind.trial': item('remind.trial', 'Триал кончается'), 'remind.sub': item('remind.sub', 'Подписка кончается'),
+    'grace.started': item('grace.started', 'Доступ сохранён на {days} дн.')};
   const api = await start(page, {routes: {
-    'GET /api/admin/texts': call => ({json: {items: call.query.query === 'grace.started' ? [graceItem] : [], total: 1, language: 'ru'}}),
+    // Поиск находит и лишнее — в карточку попадает только свой ключ.
+    'GET /api/admin/texts': call => ({json: {items: [item('other.key', 'x'), texts[call.query.query]].filter(Boolean), total: 2, language: 'ru'}}),
     'GET /api/admin/grace': () => ({json: {enabled: ++graceCalls === 1, days: 7, traffic_gb: 0, strategy: 'NO_RESET', device_limit: 0, internal_squad: '', external_squad: '', reset_traffic_exit: false, active: 0}}),
   }});
   const pane = await open(page, 'reminders');
   await expect(pane.getByText('Грейс: включён')).toBeVisible();
+  await expect(pane.locator('.text-item')).toHaveCount(3);
+  await expect(pane.getByLabel('remind.trial')).toHaveValue('Триал кончается');
+  await expect(pane.getByLabel('remind.sub')).toHaveValue('Подписка кончается');
   const area = pane.getByLabel('grace.started');
   await expect(area).toHaveValue('Доступ сохранён на {days} дн.');
   await area.fill('Новый текст {days}');
-  await pane.locator('.text-item').getByRole('button', {name: 'Сохранить', exact: true}).click();
+  await pane.locator('.text-item').nth(2).getByRole('button', {name: 'Сохранить', exact: true}).click();
   await expect.poll(() => api.posts('/api/admin/texts').length).toBe(1);
   expect(api.posts('/api/admin/texts')[0].body).toMatchObject({key: 'grace.started', language: 'ru', action: 'save', text: 'Новый текст {days}'});
   // Грейс выключили в его разделе — карточка в напоминаниях это видит.

@@ -234,7 +234,7 @@
     };
     topSort.append(b);
   }
-  section({id: 'referral', group: 'marketing', title: 'Рефералы', icon: 'users', cards: [referralCard, topCard],
+  section({id: 'referral', group: 'marketing', title: 'Рефералы', icon: 'users', cards: [columns([referralCard], [topCard])],
     load: () => Promise.all([loadReferral().catch(() => { refStatus.textContent = t('Не удалось загрузить настройки.'); }), loadTop()])});
 }
 
@@ -257,19 +257,27 @@
   const reminderSave = button(t('Сохранить'), null, 'btn');
   const reminderStatus = statusLine();
   reminderCard.append(h('div', {class: 'subs'}, trialPart, subPart), reminderStatus, h('div', {class: 'actions'}, reminderSave));
-  // Грейс: одно сообщение в момент старта, его текст правится здесь же.
+  // Грейс: одно сообщение в момент старта.
   const graceOn = h('b', {text: '—'});
-  const graceText = h('div', {class: 'texts'});
-  const graceCard = group(t('Грейс'), t('Сообщение приходит один раз — когда кончается оплаченный срок и начинается грейс. Настройки грейса — в разделе «Грейс».'),
-    h('p', {}, h('span', {text: t('Грейс') + ': '}), graceOn), graceText);
-  const graceSeq = sequence();
-  const loadGraceNotice = async () => {
-    const current = graceSeq();
-    const [g, texts] = await Promise.all([request('/api/admin/grace'), request('/api/admin/texts?page=0&query=grace.started')]);
-    if (!current()) return;
+  const graceCard = group(t('Грейс'), t('Сообщение приходит один раз — когда кончается оплаченный срок и начинается грейс. Его текст — в «Текстах напоминаний», настройки грейса — в разделе «Грейс».'),
+    h('p', {}, h('span', {text: t('Грейс') + ': '}), graceOn));
+  const loadGraceState = async () => {
+    const g = await request('/api/admin/grace');
     graceOn.textContent = g.enabled ? t('включён') : t('выключен');
-    const item = (texts.items || []).find(i => i.key === 'grace.started');
-    graceText.replaceChildren(item ? renderTextItem(item, texts.language, loadGraceNotice) : muted(t('Текст не найден.')));
+  };
+  // Редактируемые тексты напоминаний: те же, что в разделе «Тексты».
+  const reminderTexts = h('div', {class: 'texts'});
+  const textsCard = group(t('Тексты напоминаний'), t('Текст редактируется без форматирования Telegram. Переменные указаны в фигурных скобках.'), reminderTexts);
+  const textsSeq = sequence();
+  const loadReminderTexts = async () => {
+    const current = textsSeq();
+    const keys = ['remind.trial', 'remind.sub', 'grace.started'];
+    const found = await Promise.all(keys.map(key => request('/api/admin/texts?page=0&query=' + encodeURIComponent(key))));
+    if (!current()) return;
+    reminderTexts.replaceChildren(...keys.map((key, i) => {
+      const item = (found[i].items || []).find(x => x.key === key);
+      return item ? renderTextItem(item, found[i].language, loadReminderTexts) : muted(key + ': ' + t('текст не найден.'));
+    }));
   };
   const loadReminders = gatedLoad('loadReminders', async () => {
     const d = await request('/api/admin/reminders');
@@ -290,11 +298,13 @@
     await saveThenReload({button: reminderSave, status: reminderStatus, save: () => request('/api/admin/reminders', payload), reload: loadReminders,
       fail: t('Не удалось сохранить уведомления.')});
   };
-  const remindersSection = section({id: 'reminders', group: 'marketing', title: 'Напоминания', icon: 'bell', cards: [reminderCard, graceCard],
+  const textsFailed = () => { reminderTexts.replaceChildren(muted(t('Не удалось загрузить тексты напоминаний.'))); };
+  const remindersSection = section({id: 'reminders', group: 'marketing', title: 'Напоминания', icon: 'bell', cards: [columns([reminderCard, graceCard], [textsCard])],
     load: () => Promise.all([
       loadReminders().catch(() => { reminderStatus.textContent = t('Не удалось загрузить уведомления.'); }),
-      loadGraceNotice().catch(() => { graceText.replaceChildren(muted(t('Не удалось загрузить сообщение о грейсе.'))); }),
+      loadGraceState().catch(() => {}),
+      loadReminderTexts().catch(textsFailed),
     ])});
-  on('bot-language-changed', () => { if (remindersSection.loaded) loadGraceNotice().catch(() => {}); });
+  on('bot-language-changed', () => { if (remindersSection.loaded) loadReminderTexts().catch(textsFailed); });
   on('grace-loaded', d => { graceOn.textContent = d.enabled ? t('включён') : t('выключен'); });
 }

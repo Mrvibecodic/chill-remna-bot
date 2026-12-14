@@ -68,14 +68,24 @@ input:disabled, select:disabled, textarea:disabled { opacity: .6; cursor: not-al
 input[type=file] { width: 100%; max-width: 100%; height: 42px; font-size: 14px; line-height: 1.2; padding: 3px 4px; border: 1.5px dashed var(--stroke-strong); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--muted); cursor: pointer; }
 input[type=file]:hover { border-color: var(--accent); }
 input[type=file]::file-selector-button { font: inherit; font-weight: 600; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid var(--stroke-strong); border-radius: 8px; padding: 6px 14px; margin-right: 12px; cursor: pointer; }
-input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; flex: none; cursor: pointer; }
+/* Флажок: своя отрисовка, одинаковая в светлой и тёмной теме. Галочка — рамка
+   псевдоэлемента (картинки data: запрещены CSP). */
+input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 18px; height: 18px; margin: 0; flex: none; cursor: pointer; position: relative;
+  border: 1.5px solid var(--stroke-hover); border-radius: 5px; background: var(--field); transition: background .15s, border-color .15s, box-shadow .15s; }
+input[type=checkbox]::after { content: ''; position: absolute; left: 5px; top: 1.5px; width: 4px; height: 9px; border: solid var(--accent-text); border-width: 0 2px 2px 0;
+  transform: rotate(45deg) scale(0); transition: transform .12s; }
+input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+input[type=checkbox]:checked::after { transform: rotate(45deg) scale(1); }
+input[type=checkbox]:hover:not(:disabled):not(:checked) { border-color: var(--accent); }
+input[type=checkbox]:disabled { opacity: .5; cursor: default; }
 input[type=radio] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; flex: none; }
 .field { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; min-width: 0; }
 .field-label { font-weight: 600; font-size: 13.5px; }
 .field small { line-height: 1.4; }
 /* Переключатель: одиночный флажок настройки. */
 .check { display: flex; align-items: center; gap: 12px; min-height: 40px; cursor: pointer; line-height: 1.35; }
-.check > input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 38px; height: 22px; border-radius: 22px; background: var(--stroke-strong); position: relative; transition: background .15s; }
+.check > input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 38px; height: 22px; border: 0; border-radius: 22px; background: var(--stroke-strong); position: relative; transition: background .15s; }
+.check > input[type=checkbox]::after { content: none; }
 .check > input[type=checkbox]::before { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .15s; }
 .check > input[type=checkbox]:checked { background: var(--accent); }
 .check > input[type=checkbox]:checked::before { transform: translateX(16px); }
@@ -85,10 +95,16 @@ input[type=radio] { width: 18px; height: 18px; accent-color: var(--accent); marg
 .switches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 0 24px; margin: 4px 0 8px; }
 /* Набор флажков-вариантов (сквады, сегменты): чипы. */
 .checks { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
-.checks .check { min-height: 36px; padding: 0 12px 0 10px; border: 1px solid var(--stroke-strong); border-radius: 20px; gap: 8px; font-size: 14px; background: var(--surface); }
-.checks .check:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.checks .check > input[type=checkbox] { appearance: auto; -webkit-appearance: checkbox; width: 16px; height: 16px; background: none; border-radius: 4px; }
+.checks .check { min-height: 38px; padding: 0 14px 0 10px; border: 1px solid var(--stroke); border-radius: 12px; gap: 9px; font-size: 14px; font-weight: 500;
+  background: var(--surface-2); user-select: none; transition: background .15s, border-color .15s, color .15s; }
+.checks .check:hover:not(:has(input:disabled)) { border-color: var(--stroke-hover); }
+.checks .check:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.checks .check:has(input:focus-visible) { box-shadow: 0 0 0 3px var(--accent-soft); border-color: var(--accent); }
+.checks .check > input[type=checkbox] { width: 18px; height: 18px; border-radius: 5px; background: var(--field); }
+.checks .check > input[type=checkbox]:checked { background: var(--accent); }
 .checks .check > input[type=checkbox]::before { content: none; }
+.checks .check > input[type=checkbox]::after { content: ''; }
+.checks .check > input[type=checkbox]:focus-visible { outline: none; }
 .form > .field:first-child { margin-top: 4px; }
 /* Поля в сетке: число колонок подстраивается под ширину карточки. */
 .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 0 16px; }
@@ -465,9 +481,13 @@ dialog.plan-dlg > .tabs { margin: 0; padding: 0 14px; flex: none; }
 .ref-metrics { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 16px; font-size: 13px; color: var(--muted); flex: none; }
 .ref-metrics b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .ref-metrics .on b { color: var(--accent); }
-@container main (max-width: 599.98px) {
+.ref-top { container-type: inline-size; }
+@container (max-width: 639.98px) {
   .ref-top .urow { flex-wrap: wrap; }
-  .ref-metrics { flex: 1 0 100%; justify-content: flex-start; }
+  .ref-metrics { flex: 1 0 100%; justify-content: flex-start; padding-left: 82px; }
+}
+@container main (max-width: 599.98px) {
+  .ref-metrics { padding-left: 0; }
   .ref-sort { display: flex; flex-wrap: nowrap; width: 100%; }
   .ref-sort button { flex: 1; padding: 0 6px; white-space: nowrap; }
 }
