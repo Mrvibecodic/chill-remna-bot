@@ -211,6 +211,8 @@ type Storage interface {
 	SetRefBonusPaid(ctx context.Context, telegramID int64) error
 	AddRefEarned(ctx context.Context, telegramID int64, kopecks int64) error
 	CountReferrals(ctx context.Context, referrerID int64) (int, error)
+	// ReferralTop — пригласившие с итогами, лучшие по order (model.ReferralTop*).
+	ReferralTop(ctx context.Context, order string, limit int) ([]model.ReferralTopRow, error)
 
 	CreateP2PRequest(ctx context.Context, r *model.P2PRequest) error
 	GetP2PRequest(ctx context.Context, id int64) (*model.P2PRequest, error)
@@ -2730,6 +2732,38 @@ func (b *base) CountReferrals(ctx context.Context, referrerID int64) (int, error
 	err := b.db.QueryRowContext(ctx,
 		"SELECT COUNT(1) FROM users WHERE referred_by = "+b.ph(1), referrerID).Scan(&n)
 	return n, err
+}
+
+func (b *base) ReferralTop(ctx context.Context, order string, limit int) ([]model.ReferralTopRow, error) {
+	by := "invited DESC, paid DESC, r.ref_earned DESC"
+	switch order {
+	case model.ReferralTopPaid:
+		by = "paid DESC, invited DESC, r.ref_earned DESC"
+	case model.ReferralTopEarned:
+		by = "r.ref_earned DESC, paid DESC, invited DESC"
+	}
+	rows, err := b.db.QueryContext(ctx,
+		// #nosec G202 -- в запрос подставляются только placeholder драйвера и порядок из списка выше
+		"WITH inv AS (SELECT referred_by AS rid, COUNT(1) AS n FROM users WHERE referred_by <> 0 GROUP BY referred_by), "+
+			"pd AS (SELECT u.referred_by AS rid, COUNT(DISTINCT p.telegram_id) AS n FROM payments p JOIN users u ON u.telegram_id = p.telegram_id "+
+			"WHERE u.referred_by <> 0 AND p.status = "+b.ph(1)+" AND p.method <> "+b.ph(2)+" AND p.method <> "+b.ph(3)+" GROUP BY u.referred_by) "+
+			"SELECT r.telegram_id, r.username, r.first_name, COALESCE(inv.n, 0) AS invited, COALESCE(pd.n, 0) AS paid, r.ref_earned "+
+			"FROM users r LEFT JOIN inv ON inv.rid = r.telegram_id LEFT JOIN pd ON pd.rid = r.telegram_id "+
+			"WHERE inv.n IS NOT NULL OR r.ref_earned > 0 ORDER BY "+by+", r.telegram_id LIMIT "+b.ph(4),
+		model.PaymentPaid, model.PayMethodTrial, model.PayMethodGrant, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.ReferralTopRow
+	for rows.Next() {
+		var row model.ReferralTopRow
+		if err := rows.Scan(&row.TelegramID, &row.Username, &row.FirstName, &row.Invited, &row.Paid, &row.Earned); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
 }
 
 func (b *base) Ping(ctx context.Context) error { return b.db.PingContext(ctx) }

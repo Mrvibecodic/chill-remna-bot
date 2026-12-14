@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"remnabot/internal/model"
 )
@@ -40,4 +41,31 @@ func (a *App) AdminWebSetReferral(ctx context.Context, next model.ReferralConfig
 	}
 	a.botCfg.Referral = next
 	return nil
+}
+
+// referralTopSize — сколько пригласивших показывает топ.
+const referralTopSize = 50
+
+// AdminWebReferralTop — лучшие пригласившие по приглашённым, оплатившим или
+// заработанному.
+func (a *App) AdminWebReferralTop(ctx context.Context, order string) ([]model.AdminWebReferralTopRow, error) {
+	switch order {
+	case model.ReferralTopInvited, model.ReferralTopPaid, model.ReferralTopEarned:
+	default:
+		return nil, errors.New("invalid order")
+	}
+	st := a.storeRef()
+	if st == nil {
+		return nil, errors.New("storage unavailable")
+	}
+	rows, err := st.ReferralTop(ctx, order, referralTopSize)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.AdminWebReferralTopRow, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, model.AdminWebReferralTopRow{ID: strconv.FormatInt(r.TelegramID, 10), Username: r.Username, Name: r.FirstName,
+			Invited: r.Invited, Paid: r.Paid, Earned: kopecksToRub(r.Earned)})
+	}
+	return out, nil
 }

@@ -7,6 +7,33 @@ import (
 	"remnabot/internal/model"
 )
 
+type adminReferralTopProvider interface {
+	AdminWebReferralTop(context.Context, string) ([]model.AdminWebReferralTopRow, error)
+}
+
+func (s *Server) handleAdminReferralTop(w http.ResponseWriter, r *http.Request) {
+	if !s.adminRead(w, r) {
+		return
+	}
+	order := r.URL.Query().Get("order")
+	switch order {
+	case model.ReferralTopInvited, model.ReferralTopPaid, model.ReferralTopEarned:
+	default:
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	p, ok := adminProvider[adminReferralTopProvider](s, w)
+	if !ok {
+		return
+	}
+	items, err := p.AdminWebReferralTop(r.Context(), order)
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 type adminReferralProvider interface {
 	AdminWebReferral() model.ReferralConfig
 	AdminWebSetReferral(context.Context, model.ReferralConfig) error

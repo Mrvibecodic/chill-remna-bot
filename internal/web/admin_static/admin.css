@@ -461,6 +461,16 @@ dialog.plan-dlg > .tabs { margin: 0; padding: 0 14px; flex: none; }
 .urow-main span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .urow-side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 13px; color: var(--muted); flex: none; }
 .urow-flat { display: flex; align-items: center; gap: 12px; flex: 1 1 240px; min-width: 0; }
+.ref-rank { flex: none; width: 24px; text-align: right; color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ref-metrics { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 16px; font-size: 13px; color: var(--muted); flex: none; }
+.ref-metrics b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ref-metrics .on b { color: var(--accent); }
+@container main (max-width: 599.98px) {
+  .ref-top .urow { flex-wrap: wrap; }
+  .ref-metrics { flex: 1 0 100%; justify-content: flex-start; }
+  .ref-sort { display: flex; flex-wrap: nowrap; width: 100%; }
+  .ref-sort button { flex: 1; padding: 0 6px; white-space: nowrap; }
+}
 .ava { width: 36px; height: 36px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-weight: 650; font-size: 13px; flex: none; }
 .dh { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
 .dh .ava { width: 48px; height: 48px; font-size: 17px; }

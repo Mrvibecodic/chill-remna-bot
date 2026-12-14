@@ -194,8 +194,48 @@
     await saveThenReload({button: refSave, status: refStatus, save: () => request('/api/admin/referral', payload), reload: loadReferral,
       fail: t('Не удалось сохранить настройки.')});
   };
-  section({id: 'referral', group: 'marketing', title: 'Рефералы', icon: 'users', cards: [referralCard],
-    load: () => loadReferral().catch(() => { refStatus.textContent = t('Не удалось загрузить настройки.'); })});
+  // Топ пригласивших: по приглашённым, оплатившим или заработанному.
+  let topOrder = 'invited';
+  const topList = h('div', {class: 'list ref-top', 'aria-live': 'polite'});
+  const topSort = h('div', {class: 'seg ref-sort', role: 'radiogroup', 'aria-label': t('Сортировка топа')});
+  const topCard = toolGroup(t('Топ рефералов'), t('Оплатившие — приглашённые хотя бы с одной оплатой (без триала и выдачи админом). Заработано — начисления пригласившему с платежей приглашённых.'), [topSort], topList);
+  const topSeq = sequence();
+  const metric = (label, value, active) => h('span', {class: active ? 'on' : ''}, text('span', t(label) + ': '), text('b', String(value)));
+  async function loadTop() {
+    const current = topSeq();
+    topList.setAttribute('aria-busy', 'true');
+    try {
+      const data = await request('/api/admin/referral/top?order=' + topOrder);
+      if (!current()) return;
+      const items = data.items || [];
+      topList.replaceChildren(...items.map((u, i) => {
+        const name = u.name || u.username || u.id;
+        const row = h('button', {type: 'button', class: 'urow'},
+          h('span', {class: 'ref-rank', text: String(i + 1)}), avatar(name),
+          h('span', {class: 'urow-main'}, h('b', {text: name}), h('span', {text: (u.username ? '@' + u.username + ' · ' : '') + u.id})),
+          h('span', {class: 'ref-metrics'}, metric('Приглашено', u.invited, topOrder === 'invited'), metric('Оплатили', u.paid, topOrder === 'paid'),
+            metric('Заработано', u.earned + ' ₽', topOrder === 'earned')));
+        row.onclick = () => openUser(u.id, row).catch(() => uiAlert(t('Не удалось открыть карточку.')));
+        return row;
+      }));
+      if (!items.length) topList.append(muted(t('Пока никто никого не пригласил.')));
+    } catch (_) {
+      if (current()) topList.replaceChildren(muted(t('Не удалось загрузить топ.')));
+    } finally {
+      if (current()) topList.setAttribute('aria-busy', 'false');
+    }
+  }
+  for (const [value, label] of [['invited', 'Приглашено'], ['paid', 'Оплатили'], ['earned', 'Заработано']]) {
+    const b = h('button', {type: 'button', role: 'radio', 'aria-checked': String(value === topOrder), text: t(label)});
+    b.onclick = () => {
+      topOrder = value;
+      for (const x of topSort.children) x.setAttribute('aria-checked', String(x === b));
+      loadTop();
+    };
+    topSort.append(b);
+  }
+  section({id: 'referral', group: 'marketing', title: 'Рефералы', icon: 'users', cards: [referralCard, topCard],
+    load: () => Promise.all([loadReferral().catch(() => { refStatus.textContent = t('Не удалось загрузить настройки.'); }), loadTop()])});
 }
 
 {

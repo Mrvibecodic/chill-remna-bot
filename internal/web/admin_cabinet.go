@@ -67,6 +67,7 @@ type AdminCabinet interface {
 	adminReconfigureProvider
 	adminRefAccessProvider
 	adminReferralProvider
+	adminReferralTopProvider
 	adminRemindersProvider
 	adminResendReceiptProvider
 	adminResendSubscriptionProvider

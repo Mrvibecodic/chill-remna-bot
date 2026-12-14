@@ -202,3 +202,25 @@ test('напоминания: сообщение о грейсе правитс�
   expect(api.posts('/api/admin/texts')[0].body).toMatchObject({key: 'grace.started', language: 'ru', action: 'save', text: 'Новый текст {days}'});
   expect(api.errors).toEqual([]);
 });
+
+test('рефералы: топ сортируется', async ({page}) => {
+  const rows = {
+    invited: [{id: '11', username: 'ivan', name: 'Иван', invited: 5, paid: 1, earned: '10'}, {id: '12', username: '', name: '', invited: 2, paid: 2, earned: '150.50'}],
+    paid: [{id: '12', username: '', name: '', invited: 2, paid: 2, earned: '150.50'}, {id: '11', username: 'ivan', name: 'Иван', invited: 5, paid: 1, earned: '10'}],
+  };
+  const api = await start(page, {routes: {
+    'GET /api/admin/referral': {json: {enabled: true, bonus_kind: 'balance', bonus_value: 50, on_first_pay: true, invitee_kind: '', invitee_value: 0, percent: 10}},
+    'GET /api/admin/referral/top': call => ({json: {items: rows[call.query.order] || []}}),
+  }});
+  const pane = await open(page, 'referral');
+  const list = pane.locator('.ref-top .urow');
+  await expect(list).toHaveCount(2);
+  await expect(list.first()).toContainText('Иван');
+  await pane.getByRole('radio', {name: 'Оплатили'}).click();
+  await expect(list.first()).toContainText('12');
+  await expect(list.first()).toContainText('150.50 ₽');
+  expect(api.calls.filter(c => c.path === '/api/admin/referral/top').map(c => c.query.order)).toEqual(['invited', 'paid']);
+  await pane.getByRole('radio', {name: 'Заработано'}).click();
+  await expect(pane.getByText('Пока никто никого не пригласил.')).toBeVisible();
+  expect(api.errors).toEqual([]);
+});

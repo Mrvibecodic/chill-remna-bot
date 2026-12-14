@@ -299,6 +299,7 @@ func (s *Server) mux() *http.ServeMux {
 	mux.HandleFunc("POST /api/admin/broadcast/stop", s.handleAdminBroadcastStop)
 	mux.HandleFunc("GET /api/admin/referral", s.handleAdminReferral)
 	mux.HandleFunc("POST /api/admin/referral", s.handleAdminReferralSave)
+	mux.HandleFunc("GET /api/admin/referral/top", s.handleAdminReferralTop)
 	mux.HandleFunc("GET /api/admin/reminders", s.handleAdminReminders)
 	mux.HandleFunc("POST /api/admin/reminders", s.handleAdminRemindersSave)
 	mux.HandleFunc("GET /api/admin/devices", s.handleAdminDevices)
