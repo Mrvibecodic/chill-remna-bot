@@ -188,9 +188,11 @@ test('карточка пользователя: все вкладки откр�
 });
 
 test('напоминания: сообщение о грейсе правится на месте', async ({page}) => {
+  let graceCalls = 0;
   const graceItem = {key: 'grace.started', where: 'Старт грейса', text: 'Доступ сохранён на {days} дн.', default: 'Стандарт', vars: ['days'], custom: false};
   const api = await start(page, {routes: {
     'GET /api/admin/texts': call => ({json: {items: call.query.query === 'grace.started' ? [graceItem] : [], total: 1, language: 'ru'}}),
+    'GET /api/admin/grace': () => ({json: {enabled: ++graceCalls === 1, days: 7, traffic_gb: 0, strategy: 'NO_RESET', device_limit: 0, internal_squad: '', external_squad: '', reset_traffic_exit: false, active: 0}}),
   }});
   const pane = await open(page, 'reminders');
   await expect(pane.getByText('Грейс: включён')).toBeVisible();
@@ -200,6 +202,11 @@ test('напоминания: сообщение о грейсе правитс�
   await pane.locator('.text-item').getByRole('button', {name: 'Сохранить', exact: true}).click();
   await expect.poll(() => api.posts('/api/admin/texts').length).toBe(1);
   expect(api.posts('/api/admin/texts')[0].body).toMatchObject({key: 'grace.started', language: 'ru', action: 'save', text: 'Новый текст {days}'});
+  // Грейс выключили в его разделе — карточка в напоминаниях это видит.
+  await open(page, 'grace');
+  await expect(page.locator('section.pane[data-section="grace"]')).toBeVisible();
+  const again = await open(page, 'reminders');
+  await expect(again.getByText('Грейс: выключен')).toBeVisible();
   expect(api.errors).toEqual([]);
 });
 

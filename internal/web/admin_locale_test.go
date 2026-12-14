@@ -88,6 +88,21 @@ func TestAdminStaticAssets(t *testing.T) {
 	}
 }
 
+func TestAdminPathRedirect(t *testing.T) {
+	server := newServer(nil, &adminTestProvider{cfg: model.AdminCabinetConfig{Enabled: true}, id: 42})
+	w := httptest.NewRecorder()
+	server.mux().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://example.test/admin?lang=en", nil))
+	if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/admin/?lang=en" {
+		t.Fatalf("status %d, location %q", w.Code, w.Header().Get("Location"))
+	}
+	off := newServer(nil, &adminTestProvider{cfg: model.AdminCabinetConfig{Enabled: false}, id: 42})
+	w = httptest.NewRecorder()
+	off.mux().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://example.test/admin", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("disabled cabinet redirects: %d", w.Code)
+	}
+}
+
 func TestAdminCustomPath(t *testing.T) {
 	p := &adminTestProvider{cfg: model.AdminCabinetConfig{Enabled: true, Path: "/panel-7f3k/"}, id: 42}
 	server := newServer(nil, p)
@@ -104,6 +119,8 @@ func TestAdminCustomPath(t *testing.T) {
 		"/panel-7f3k/other":            http.StatusNotFound,
 		"/admin/":                      http.StatusNotFound,
 		"/admin/static/core.js":        http.StatusNotFound,
+		"/admin":                       http.StatusNotFound,
+		"/panel-7f3k":                  http.StatusMovedPermanently,
 	} {
 		if got := get(path); got != want {
 			t.Errorf("%s: status %d, want %d", path, got, want)

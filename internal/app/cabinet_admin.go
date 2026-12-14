@@ -164,8 +164,16 @@ func (a *App) logoutAllSessions(ctx context.Context, chatID int64) {
 func (a *App) setCabinetPath(ctx context.Context, chatID int64, text string) {
 	a.mu.Lock()
 	if a.botCfg != nil {
+		prev := a.botCfg.Cabinet.Path
 		a.botCfg.Cabinet.Path = strings.TrimSpace(text)
 		a.botCfg.NormalizeCabinet()
+		if admin := a.botCfg.AdminCabinet.PagePath(); model.AdminPathShadows(admin, a.botCfg.Cabinet.Path) {
+			a.botCfg.Cabinet.Path = prev
+			a.mu.Unlock()
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.noticeThen(ctx, chatID, i18n.T(a.lang(chatID), "cabinet.path_taken", html.EscapeString(admin)), func() { a.showCabinetAdmin(ctx, chatID) })
+			return
+		}
 	}
 	a.mu.Unlock()
 	_ = a.saveBotConfig(ctx)

@@ -247,9 +247,19 @@ func (c AdminCabinetConfig) PagePath() string {
 // adminPathReserved — первые части путей, которые бот занимает сам.
 var adminPathReserved = map[string]bool{"api": true, "webhook": true, "miniapp": true, "brand": true, "flags": true}
 
+// AdminPathShadows — путь веб-кабинета совпадает с путём админ-кабинета или
+// лежит внутри него. Запрос сначала проверяется на админ-кабинет, и веб-кабинет
+// по такому пути не открылся бы. Обратное (админ-кабинет внутри веб-кабинета,
+// например веб-кабинет на «/») не мешает: веб-кабинет отдаёт под своим путём
+// только страницу и файлы без папок.
+func AdminPathShadows(adminPath, cabinetPath string) bool {
+	return strings.HasPrefix(cabinetPath, adminPath)
+}
+
 // NormalizeAdminCabinetPath приводит путь кабинета администратора к виду
 // «/часть/…/» и проверяет его: латиница, цифры и . _ ~ -, не занятый ботом
-// и не пересекающийся с путём веб-кабинета. Путь по умолчанию — пустая строка.
+// и такой, чтобы веб-кабинет не оказался по нему или внутри него. Путь по
+// умолчанию — пустая строка.
 func NormalizeAdminCabinetPath(raw, cabinetPath string) (string, bool) {
 	p := strings.Trim(strings.TrimSpace(raw), "/")
 	if p == "" || len(p) > 100 {
@@ -270,7 +280,7 @@ func NormalizeAdminCabinetPath(raw, cabinetPath string) (string, bool) {
 		return "", false
 	}
 	p = "/" + p + "/"
-	if cabinetPath != "" && (strings.HasPrefix(p, cabinetPath) || strings.HasPrefix(cabinetPath, p)) {
+	if cabinetPath != "" && AdminPathShadows(p, cabinetPath) {
 		return "", false
 	}
 	if p == DefaultAdminCabinetPath {

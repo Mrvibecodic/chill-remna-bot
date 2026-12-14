@@ -78,6 +78,53 @@ func TestTelegramAdminCabinetSettingsLocalizeAndAuditOutcomes(t *testing.T) {
 	}
 }
 
+func TestAdminCabinetPathFromBot(t *testing.T) {
+	a, messenger, st := bkTestApp(t)
+	ctx := context.Background()
+	id := a.cfg.AdminID
+	a.botCfg.Cabinet = model.CabinetConfig{Init: true, Path: "/cabinet/"}
+	setPath := func(text string) {
+		a.handleCallback(ctx, cb(id, "menu:adminwebpath"))
+		a.handleMessage(ctx, privText(id, text))
+	}
+	setPath("panel-1")
+	if cfg, _ := a.AdminCabinetAccess(); cfg.Path != "/panel-1/" || cfg.PagePath() != "/panel-1/" {
+		t.Fatalf("path not saved: %+v", cfg)
+	}
+	if !strings.Contains(messenger.joined(), "/panel-1/") {
+		t.Fatal("new address not shown")
+	}
+	for _, bad := range []string{"api", "cabinet", "a/../b", "панель"} {
+		setPath(bad)
+		if cfg, _ := a.AdminCabinetAccess(); cfg.Path != "/panel-1/" {
+			t.Fatalf("%q accepted: %+v", bad, cfg)
+		}
+	}
+	setPath("-")
+	if cfg, _ := a.AdminCabinetAccess(); cfg.Path != "" || cfg.PagePath() != "/admin/" {
+		t.Fatalf("path not reset: %+v", cfg)
+	}
+	items, _, err := st.ListAdminAudit(ctx, 20, 0)
+	if err != nil || len(items) != 6 || items[0].Action != "input:adminweb_path" || items[0].Status != telegramAuditOK || items[1].Status != telegramAuditFailed {
+		t.Fatalf("audit: %+v, err=%v", items, err)
+	}
+}
+
+func TestCabinetPathInsideAdminPathRejected(t *testing.T) {
+	a, _, _ := bkTestApp(t)
+	ctx := context.Background()
+	id := a.cfg.AdminID
+	a.botCfg.Cabinet = model.CabinetConfig{Init: true, Path: "/cabinet/"}
+	a.setCabinetPath(ctx, id, "/admin/clients/")
+	if a.CabinetPath() != "/cabinet/" {
+		t.Fatalf("cabinet moved under the admin panel: %s", a.CabinetPath())
+	}
+	a.setCabinetPath(ctx, id, "/")
+	if a.CabinetPath() != "/" {
+		t.Fatalf("cabinet at the root rejected: %s", a.CabinetPath())
+	}
+}
+
 func TestAdminCabinetTelegramOffWithoutPasswordClosesAccess(t *testing.T) {
 	a, _, _ := bkTestApp(t)
 	ctx := context.Background()
@@ -641,6 +688,11 @@ func TestAdminWebUserCabinetValidationAndRollback(t *testing.T) {
 	if got.Path != "/clients/" || got.SessionVer != 7 || got.ChatSrc != in.ChatSrc || !got.ChatAll {
 		t.Fatalf("unexpected settings: %+v", got)
 	}
+	in.Path = "/admin/"
+	if err := a.AdminWebSetUserCabinet(ctx, in); err == nil || a.botCfg.Cabinet != got {
+		t.Fatal("cabinet at the admin panel path accepted")
+	}
+	in.Path = "clients"
 	in.ChatSrc = "http://unsafe.example/chat.js"
 	if err := a.AdminWebSetUserCabinet(ctx, in); err == nil {
 		t.Fatal("insecure chat accepted")

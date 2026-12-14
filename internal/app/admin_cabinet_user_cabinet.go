@@ -65,6 +65,10 @@ func (a *App) AdminWebSetUserCabinet(ctx context.Context, in model.AdminWebUserC
 	c.Title, c.Desc, c.Favicon = strings.TrimSpace(in.Title), strings.TrimSpace(in.Description), strings.TrimSpace(in.Favicon)
 	c.AntiFP, c.TGLoginNew, c.ChatSrc, c.ChatAll = in.AntiFP, in.TGLoginNew, in.ChatSrc, in.ChatAll
 	cfg.NormalizeCabinet()
+	if model.AdminPathShadows(cfg.AdminCabinet.PagePath(), c.Path) {
+		a.mu.Unlock()
+		return errors.New("path overlaps the admin cabinet")
+	}
 	if err := a.store.SaveConfig(ctx, cfg); err != nil {
 		a.mu.Unlock()
 		return err

@@ -15,7 +15,7 @@ function scriptOrder() {
 function pageHTML(lang = 'ru') {
   if (MODE === 'old') return fs.readFileSync(process.env.ADMIN_OLD_HTML, 'utf8');
   const dict = lang === 'en' ? fs.readFileSync(path.join(WEB, 'admin_static', 'en.json'), 'utf8') : '{}';
-  const scripts = scriptOrder().map(name => `<script src="/admin/static/${name}"></script>`).join('\n');
+  const scripts = scriptOrder().map(name => `<script src="static/${name}"></script>`).join('\n');
   return fs.readFileSync(path.join(WEB, 'admin.html'), 'utf8')
     .replace('<html lang="ru"', `<html lang="${lang}"`)
     .replace('{{I18N}}', dict).replace(/\{\{VERSION\}\}/g, 'test').replace('{{SCRIPTS}}', scripts)

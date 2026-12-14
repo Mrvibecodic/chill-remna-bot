@@ -198,7 +198,7 @@
   let topOrder = 'invited';
   const topList = h('div', {class: 'list ref-top', 'aria-live': 'polite'});
   const topSort = h('div', {class: 'seg ref-sort', role: 'radiogroup', 'aria-label': t('Сортировка топа')});
-  const topCard = toolGroup(t('Топ рефералов'), t('Оплатившие — приглашённые хотя бы с одной оплатой (без триала и выдачи админом). Заработано — начисления пригласившему с платежей приглашённых.'), [topSort], topList);
+  const topCard = toolGroup(t('Топ рефералов'), t('Оплатили — приглашённые хотя бы с одной оплатой (без триала и выдачи админом). Заработано — сколько пригласившему начислено на баланс за приглашённых; награды днями сюда не входят.'), [topSort], topList);
   const topSeq = sequence();
   const metric = (label, value, active) => h('span', {class: active ? 'on' : ''}, text('span', t(label) + ': '), text('b', String(value)));
   async function loadTop() {
@@ -296,4 +296,5 @@
       loadGraceNotice().catch(() => { graceText.replaceChildren(muted(t('Не удалось загрузить сообщение о грейсе.'))); }),
     ])});
   on('bot-language-changed', () => { if (remindersSection.loaded) loadGraceNotice().catch(() => {}); });
+  on('grace-loaded', d => { graceOn.textContent = d.enabled ? t('включён') : t('выключен'); });
 }

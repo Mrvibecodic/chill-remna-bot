@@ -51,6 +51,7 @@
     fillSquads(internalSquad, squads.internal, d.internal_squad);
     fillSquads(externalSquad, squads.external, d.external_squad);
     active.textContent = String(d.active || 0);
+    emit('grace-loaded', d);
     graceStatus.textContent = squads.internal_known === false ? t('Панель недоступна или не вернула список сквадов.') : '';
   });
   needsLoad('loadGrace', graceSave);

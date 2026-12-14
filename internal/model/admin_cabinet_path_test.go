@@ -26,7 +26,7 @@ func TestNormalizeAdminCabinetPath(t *testing.T) {
 		{"brand", "", false},
 		{"flags", "", false},
 		{"cabinet", "", false},
-		{"cabinet/admin", "", false},
+		{"cabinet/admin", "/cabinet/admin/", true},
 		{strings.Repeat("a", 101), "", false},
 	} {
 		got, ok := NormalizeAdminCabinetPath(tc.raw, "/cabinet/")
@@ -36,6 +36,9 @@ func TestNormalizeAdminCabinetPath(t *testing.T) {
 	}
 	if _, ok := NormalizeAdminCabinetPath("x", "/x/y/"); ok {
 		t.Error("path containing the cabinet path accepted")
+	}
+	if got, ok := NormalizeAdminCabinetPath("panel", "/"); !ok || got != "/panel/" {
+		t.Errorf("web cabinet at the root: %q %v", got, ok)
 	}
 	if (AdminCabinetConfig{}).PagePath() != "/admin/" || (AdminCabinetConfig{Path: "/p/"}).PagePath() != "/p/" {
 		t.Error("PagePath")

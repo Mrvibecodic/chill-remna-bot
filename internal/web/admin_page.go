@@ -128,7 +128,18 @@ func (s *Server) adminPageAvailable(r *http.Request) bool {
 // false — запрос не к кабинету.
 func (s *Server) handleAdminPath(w http.ResponseWriter, r *http.Request) bool {
 	c, _ := s.adminConfig()
-	rel, ok := strings.CutPrefix(r.URL.Path, c.PagePath())
+	page := c.PagePath()
+	// Адрес без косой черты в конце ведёт на страницу, как раньше делал
+	// маршрутизатор для /admin.
+	if r.URL.Path+"/" == page && s.adminPageAvailable(r) {
+		to := page
+		if r.URL.RawQuery != "" {
+			to += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, to, http.StatusMovedPermanently)
+		return true
+	}
+	rel, ok := strings.CutPrefix(r.URL.Path, page)
 	if !ok {
 		return false
 	}
