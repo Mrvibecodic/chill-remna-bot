@@ -1925,6 +1925,9 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 		kind := ui.adminInput
 		ui.adminInput = ""
 		a.setAdminCabinetCredential(ctx, chatID, kind, text)
+	case "adminweb_path":
+		ui.adminInput = ""
+		a.setAdminCabinetPath(ctx, chatID, text)
 	case "bk_pass", "bk_chat", "bk_bot":
 		a.applyBackupInput(ctx, chatID, ui.adminInput, text)
 	case "p2p_amt":

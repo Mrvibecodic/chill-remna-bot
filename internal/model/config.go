@@ -229,6 +229,54 @@ type AdminCabinetConfig struct {
 	Login          string `json:"login,omitempty"`
 	PasswordHash   string `json:"password_hash,omitempty"`
 	SessionVersion uint64 `json:"session_version,omitempty"`
+	// Path — путь страницы кабинета; пусто — DefaultAdminCabinetPath.
+	Path string `json:"path,omitempty"`
+}
+
+// DefaultAdminCabinetPath — путь кабинета администратора по умолчанию.
+const DefaultAdminCabinetPath = "/admin/"
+
+// PagePath — путь, по которому отдаётся страница кабинета.
+func (c AdminCabinetConfig) PagePath() string {
+	if c.Path == "" {
+		return DefaultAdminCabinetPath
+	}
+	return c.Path
+}
+
+// adminPathReserved — первые части путей, которые бот занимает сам.
+var adminPathReserved = map[string]bool{"api": true, "webhook": true, "miniapp": true, "brand": true, "flags": true}
+
+// NormalizeAdminCabinetPath приводит путь кабинета администратора к виду
+// «/часть/…/» и проверяет его: латиница, цифры и . _ ~ -, не занятый ботом
+// и не пересекающийся с путём веб-кабинета. Путь по умолчанию — пустая строка.
+func NormalizeAdminCabinetPath(raw, cabinetPath string) (string, bool) {
+	p := strings.Trim(strings.TrimSpace(raw), "/")
+	if p == "" || len(p) > 100 {
+		return "", false
+	}
+	parts := strings.Split(p, "/")
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return "", false
+		}
+		for _, r := range part {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._~-", r)) {
+				return "", false
+			}
+		}
+	}
+	if adminPathReserved[strings.ToLower(parts[0])] {
+		return "", false
+	}
+	p = "/" + p + "/"
+	if cabinetPath != "" && (strings.HasPrefix(p, cabinetPath) || strings.HasPrefix(cabinetPath, p)) {
+		return "", false
+	}
+	if p == DefaultAdminCabinetPath {
+		return "", true
+	}
+	return p, true
 }
 
 type AdminWebUser struct {

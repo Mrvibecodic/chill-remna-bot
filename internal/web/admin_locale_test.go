@@ -33,9 +33,9 @@ func TestAdminPageLanguages(t *testing.T) {
 		body := res.Body.String()
 		for _, element := range []string{
 			`<html lang="` + tc.language + `"`, `<title data-i18n="Административный кабинет">` + tc.title + `</title>`,
-			`<button id="signin"`, `href="/admin/?lang=en"`, `href="/admin/?lang=ru"`, tc.dictionary,
-			`<script src="/admin/static/core.js?v=` + adminAssetVersion + `"></script>`,
-			`<script src="/admin/static/app.js?v=`,
+			`<button id="signin"`, `href="?lang=en"`, `href="?lang=ru"`, tc.dictionary,
+			`<script src="static/core.js?v=` + adminAssetVersion + `"></script>`,
+			`<script src="static/app.js?v=`,
 		} {
 			if !strings.Contains(body, element) {
 				t.Errorf("%s: page is missing %q", tc.query, element)
@@ -85,6 +85,29 @@ func TestAdminStaticAssets(t *testing.T) {
 	off.mux().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://example.test/admin/static/core.js", nil))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("disabled cabinet serves assets: %d", w.Code)
+	}
+}
+
+func TestAdminCustomPath(t *testing.T) {
+	p := &adminTestProvider{cfg: model.AdminCabinetConfig{Enabled: true, Path: "/panel-7f3k/"}, id: 42}
+	server := newServer(nil, p)
+	get := func(path string) int {
+		w := httptest.NewRecorder()
+		server.mux().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://example.test"+path, nil))
+		return w.Code
+	}
+	for path, want := range map[string]int{
+		"/panel-7f3k/":                 http.StatusOK,
+		"/panel-7f3k/?lang=en":         http.StatusOK,
+		"/panel-7f3k/static/core.js":   http.StatusOK,
+		"/panel-7f3k/static/admin.css": http.StatusOK,
+		"/panel-7f3k/other":            http.StatusNotFound,
+		"/admin/":                      http.StatusNotFound,
+		"/admin/static/core.js":        http.StatusNotFound,
+	} {
+		if got := get(path); got != want {
+			t.Errorf("%s: status %d, want %d", path, got, want)
+		}
 	}
 }
 

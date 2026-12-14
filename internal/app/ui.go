@@ -1011,7 +1011,7 @@ func (a *App) onMenu(ctx context.Context, chatID int64, val string, isAdmin bool
 		if isAdmin {
 			a.showAdminCabinetSettings(ctx, chatID, "")
 		}
-	case "adminwebtoggle", "adminwebtg", "adminweblogin", "adminwebpass", "adminweblogout":
+	case "adminwebtoggle", "adminwebtg", "adminweblogin", "adminwebpass", "adminwebpath", "adminweblogout":
 		if isAdmin {
 			a.adminCabinetAction(ctx, chatID, strings.TrimPrefix(val, "adminweb"))
 		}

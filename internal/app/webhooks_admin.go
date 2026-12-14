@@ -233,7 +233,8 @@ func (a *App) webhookGuideValues() (string, string, string, string) {
 		}
 	}
 	a.mu.Unlock()
-	paths := "/webhook/ /miniapp/ /api/ " + a.CabinetPath() + " /admin/ /flags/ /brand/"
+	admin, _ := a.AdminCabinetAccess()
+	paths := "/webhook/ /miniapp/ /api/ " + a.CabinetPath() + " " + admin.PagePath() + " /flags/ /brand/"
 	return c, p, host, paths
 }
 

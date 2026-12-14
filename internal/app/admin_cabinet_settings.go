@@ -110,15 +110,14 @@ func (a *App) showAdminCabinetSettings(ctx context.Context, chatID int64, note s
 		}
 	}
 	a.mu.Unlock()
-	if base = normalizeBaseURL(base); base != "" {
-		text += "\n\n" + html.EscapeString(base+"/admin/")
-	}
+	text += "\n\n" + html.EscapeString(normalizeBaseURL(base)+cfg.PagePath())
 	if note != "" {
 		text += "\n\n" + note
 	}
 	a.sendKB(ctx, chatID, text, [][]models.InlineKeyboardButton{
 		{btn(i18n.T(lang, "adminweb.access", on(cfg.Enabled)), "menu:adminwebtoggle"), btn(i18n.T(lang, "adminweb.telegram", on(cfg.Telegram)), "menu:adminwebtg")},
 		{btn(i18n.T(lang, "adminweb.set_login"), "menu:adminweblogin"), btn(i18n.T(lang, "adminweb.set_password"), "menu:adminwebpass")},
+		{btn(i18n.T(lang, "adminweb.set_path"), "menu:adminwebpath")},
 		{btn(i18n.T(lang, "adminweb.revoke"), "menu:adminweblogout")},
 		{btn(i18n.T(lang, "btn.back"), "menu:system")},
 	})
@@ -130,11 +129,14 @@ func (a *App) adminCabinetAction(ctx context.Context, chatID int64, action strin
 		return
 	}
 	lang := a.lang(chatID)
-	if action == "login" || action == "pass" {
+	if action == "login" || action == "pass" || action == "path" {
 		a.getUI(chatID).adminInput = "adminweb_" + action
 		prompt := "adminweb.ask_login"
-		if action == "pass" {
+		switch action {
+		case "pass":
 			prompt = "adminweb.ask_password"
+		case "path":
+			prompt = "adminweb.ask_path"
 		}
 		a.askInput(ctx, chatID, i18n.T(lang, prompt), "menu:adminweb")
 		return
@@ -200,6 +202,35 @@ func (a *App) setAdminCabinetCredential(ctx context.Context, chatID int64, kind,
 		} else {
 			return errors.New("неизвестное поле")
 		}
+		return nil
+	})
+	setTelegramAuditError(ctx, err)
+	note := "adminweb.saved"
+	if err != nil {
+		note = "adminweb.save_failed"
+	}
+	a.showAdminCabinetSettings(ctx, chatID, i18n.T(lang, note))
+}
+
+// setAdminCabinetPath меняет путь страницы кабинета. «-» возвращает путь по
+// умолчанию. Сессии отзываются, как при любой правке входа.
+func (a *App) setAdminCabinetPath(ctx context.Context, chatID int64, text string) {
+	if a.cfg == nil || chatID == 0 || chatID != a.cfg.AdminID {
+		return
+	}
+	lang := a.lang(chatID)
+	cabinet := a.CabinetPath()
+	value, ok := "", true
+	if raw := strings.TrimSpace(text); raw != "-" {
+		value, ok = model.NormalizeAdminCabinetPath(raw, cabinet)
+	}
+	if !ok {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+		a.showAdminCabinetSettings(ctx, chatID, i18n.T(lang, "adminweb.invalid_path", html.EscapeString(cabinet)))
+		return
+	}
+	err := a.editAdminCabinet(ctx, func(c *model.AdminCabinetConfig) error {
+		c.Path = value
 		return nil
 	})
 	setTelegramAuditError(ctx, err)

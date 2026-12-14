@@ -127,8 +127,6 @@ func (s *Server) mux() *http.ServeMux {
 	mux.HandleFunc("GET /brand/logo", s.handleBrandLogo)
 	mux.HandleFunc("GET /brand/logo-dark", s.handleBrandLogo)
 	mux.HandleFunc("GET /api/cabinet/config", s.handleCabinetConfig)
-	mux.HandleFunc("GET /admin/", s.handleAdminPage)
-	mux.HandleFunc("GET /admin/static/{file}", s.handleAdminStatic)
 	mux.HandleFunc("GET /api/admin/config", s.handleAdminConfig)
 	mux.HandleFunc("POST /api/admin/auth/password", s.handleAdminPassword)
 	mux.HandleFunc("GET /api/admin/auth/csrf", s.handleAdminCSRF)

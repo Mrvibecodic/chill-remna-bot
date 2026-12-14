@@ -69,7 +69,7 @@ var telegramAuditedInputs = map[string]bool{
 	"trb_key": true, "trb_url": true, "trb_plid": true, "trb_plurl": true,
 	"ref_value": true, "ref_invitee_value": true, "ref_percent": true, "torrent_strike": true,
 	"wui_name": true, "wui_accent": true, "wui_logourl": true, "wui_logodurl": true,
-	"adminweb_login": true, "adminweb_pass": true,
+	"adminweb_login": true, "adminweb_pass": true, "adminweb_path": true,
 	"inv_days": true, "inv_uses": true,
 	"leg_terms_text": true, "leg_terms_url": true, "leg_privacy_text": true, "leg_privacy_url": true,
 	"promo_create": true, "wl_add": true, "trial_q_days": true, "trial_q_gb": true, "trial_q_hwid": true,

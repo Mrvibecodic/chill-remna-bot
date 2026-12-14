@@ -34,7 +34,7 @@ var adminScripts = []string{
 	"app.js",
 }
 
-// adminAsset — файл кабинета, который отдаётся по /admin/static/.
+// adminAsset — файл кабинета, который отдаётся по <путь кабинета>static/.
 type adminAsset struct {
 	body        []byte
 	contentType string
@@ -98,7 +98,7 @@ func buildAdminPage(lang string) []byte {
 	}
 	var scripts strings.Builder
 	for _, name := range adminScripts {
-		scripts.WriteString(`<script src="/admin/static/` + name + `?v=` + adminAssetVersion + `"></script>` + "\n")
+		scripts.WriteString(`<script src="static/` + name + `?v=` + adminAssetVersion + `"></script>` + "\n")
 	}
 	current := map[bool]string{true: ` aria-current="page"`, false: ""}
 	page := strings.NewReplacer(
@@ -123,8 +123,26 @@ func (s *Server) adminPageAvailable(r *http.Request) bool {
 	return isSecure(r) && c.Enabled && id != 0
 }
 
+// handleAdminPath отдаёт страницу и файлы кабинета по пути из настроек.
+// Вызывается из общего обработчика, поэтому путь меняется без перезапуска.
+// false — запрос не к кабинету.
+func (s *Server) handleAdminPath(w http.ResponseWriter, r *http.Request) bool {
+	c, _ := s.adminConfig()
+	rel, ok := strings.CutPrefix(r.URL.Path, c.PagePath())
+	if !ok {
+		return false
+	}
+	if file, ok := strings.CutPrefix(rel, "static/"); ok {
+		s.handleAdminStatic(w, r, file)
+		return true
+	}
+	s.handleAdminPage(w, r)
+	return true
+}
+
 func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/admin/" || !s.adminPageAvailable(r) {
+	c, _ := s.adminConfig()
+	if r.URL.Path != c.PagePath() || !s.adminPageAvailable(r) {
 		http.NotFound(w, r)
 		return
 	}
@@ -141,8 +159,8 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 
 // handleAdminStatic отдаёт скрипты и стили кабинета. Файлы не содержат данных,
 // но, как и страница, доступны только при включённом кабинете и по HTTPS.
-func (s *Server) handleAdminStatic(w http.ResponseWriter, r *http.Request) {
-	asset, ok := adminAssets[r.PathValue("file")]
+func (s *Server) handleAdminStatic(w http.ResponseWriter, r *http.Request, file string) {
+	asset, ok := adminAssets[file]
 	if !ok || !s.adminPageAvailable(r) {
 		http.NotFound(w, r)
 		return

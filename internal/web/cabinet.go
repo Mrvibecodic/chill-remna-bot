@@ -313,8 +313,12 @@ func (s *Server) handleCabinetP2PScreenshot(w http.ResponseWriter, r *http.Reque
 }
 
 // handleCabinetStatic serves the cabinet SPA at the live-configured path. It is
-// registered as the catch-all so the path can change without a restart.
+// registered as the catch-all so the path can change without a restart. The
+// admin cabinet, whose path is configurable too, is served from here first.
 func (s *Server) handleCabinetStatic(w http.ResponseWriter, r *http.Request) {
+	if s.handleAdminPath(w, r) {
+		return
+	}
 	if !s.cabinetOK() {
 		http.NotFound(w, r)
 		return
