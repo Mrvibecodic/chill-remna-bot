@@ -217,6 +217,20 @@
   const reminderSave = button(t('Сохранить'), null, 'btn');
   const reminderStatus = statusLine();
   reminderCard.append(h('div', {class: 'subs'}, trialPart, subPart), reminderStatus, h('div', {class: 'actions'}, reminderSave));
+  // Грейс: одно сообщение в момент старта, его текст правится здесь же.
+  const graceOn = h('b', {text: '—'});
+  const graceText = h('div', {class: 'texts'});
+  const graceCard = group(t('Грейс'), t('Сообщение приходит один раз — когда кончается оплаченный срок и начинается грейс. Настройки грейса — в разделе «Грейс».'),
+    h('p', {}, h('span', {text: t('Грейс') + ': '}), graceOn), graceText);
+  const graceSeq = sequence();
+  const loadGraceNotice = async () => {
+    const current = graceSeq();
+    const [g, texts] = await Promise.all([request('/api/admin/grace'), request('/api/admin/texts?page=0&query=grace.started')]);
+    if (!current()) return;
+    graceOn.textContent = g.enabled ? t('включён') : t('выключен');
+    const item = (texts.items || []).find(i => i.key === 'grace.started');
+    graceText.replaceChildren(item ? renderTextItem(item, texts.language, loadGraceNotice) : muted(t('Текст не найден.')));
+  };
   const loadReminders = gatedLoad('loadReminders', async () => {
     const d = await request('/api/admin/reminders');
     reminderTrial.checked = d.trial_enabled;
@@ -236,6 +250,10 @@
     await saveThenReload({button: reminderSave, status: reminderStatus, save: () => request('/api/admin/reminders', payload), reload: loadReminders,
       fail: t('Не удалось сохранить уведомления.')});
   };
-  section({id: 'reminders', group: 'marketing', title: 'Напоминания', icon: 'bell', cards: [reminderCard],
-    load: () => loadReminders().catch(() => { reminderStatus.textContent = t('Не удалось загрузить уведомления.'); })});
+  const remindersSection = section({id: 'reminders', group: 'marketing', title: 'Напоминания', icon: 'bell', cards: [reminderCard, graceCard],
+    load: () => Promise.all([
+      loadReminders().catch(() => { reminderStatus.textContent = t('Не удалось загрузить уведомления.'); }),
+      loadGraceNotice().catch(() => { graceText.replaceChildren(muted(t('Не удалось загрузить сообщение о грейсе.'))); }),
+    ])});
+  on('bot-language-changed', () => { if (remindersSection.loaded) loadGraceNotice().catch(() => {}); });
 }

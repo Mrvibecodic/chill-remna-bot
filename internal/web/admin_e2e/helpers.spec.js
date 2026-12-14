@@ -186,3 +186,19 @@ test('карточка пользователя: все вкладки откр�
   expect(api.gets('/api/admin/users/101/payments').map(c => c.query.page)).toEqual(['0', '1']);
   expect(api.errors).toEqual([]);
 });
+
+test('напоминания: сообщение о грейсе правится на месте', async ({page}) => {
+  const graceItem = {key: 'grace.started', where: 'Старт грейса', text: 'Доступ сохранён на {days} дн.', default: 'Стандарт', vars: ['days'], custom: false};
+  const api = await start(page, {routes: {
+    'GET /api/admin/texts': call => ({json: {items: call.query.query === 'grace.started' ? [graceItem] : [], total: 1, language: 'ru'}}),
+  }});
+  const pane = await open(page, 'reminders');
+  await expect(pane.getByText('Грейс: включён')).toBeVisible();
+  const area = pane.getByLabel('grace.started');
+  await expect(area).toHaveValue('Доступ сохранён на {days} дн.');
+  await area.fill('Новый текст {days}');
+  await pane.locator('.text-item').getByRole('button', {name: 'Сохранить', exact: true}).click();
+  await expect.poll(() => api.posts('/api/admin/texts').length).toBe(1);
+  expect(api.posts('/api/admin/texts')[0].body).toMatchObject({key: 'grace.started', language: 'ru', action: 'save', text: 'Новый текст {days}'});
+  expect(api.errors).toEqual([]);
+});
