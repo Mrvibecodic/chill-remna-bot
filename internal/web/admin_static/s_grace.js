@@ -69,6 +69,6 @@
     await saveThenReload({button: graceSave, status: graceStatus, save: () => request('/api/admin/grace', payload), reload: loadGrace,
       fail: t('Не удалось сохранить грейс. Проверьте длительность (1–90 дней) и сквады.')});
   };
-  section({id: 'grace', narrow: true, group: 'sales', title: 'Грейс', icon: 'clock', cards: [graceCard],
+  section({id: 'grace', group: 'sales', title: 'Грейс', icon: 'clock', cards: [graceCard],
     load: () => loadGrace().catch(() => { graceStatus.textContent = t('Не удалось загрузить настройки грейса.'); })});
 }

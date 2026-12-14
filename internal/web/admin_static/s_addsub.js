@@ -98,6 +98,6 @@
   walletSave.onclick = () => saveThenReload({button: walletSave, status: walletStatus, reload: loadWallet,
     save: () => request('/api/admin/wallet', {topup: walletFields.topup.checked, hide_forecast: walletFields.hide_forecast.checked}),
     fail: t('Не удалось сохранить настройки кошелька.')});
-  section({id: 'wallet', narrow: true, group: 'sales', title: 'Кошелёк', icon: 'wallet', cards: [walletCard],
+  section({id: 'wallet', group: 'sales', title: 'Кошелёк', icon: 'wallet', cards: [walletCard],
     load: () => loadWallet().catch(() => { walletStatus.textContent = t('Не удалось загрузить кошелёк.'); })});
 }

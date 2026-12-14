@@ -644,7 +644,7 @@
       mailTest.disabled = false;
     }
   };
-  section({id: 'mail', narrow: true, group: 'system', title: 'Почта', icon: 'mail', cards: [mailCard],
+  section({id: 'mail', group: 'system', title: 'Почта', icon: 'mail', cards: [mailCard],
     load: () => loadMail().catch(() => { mailInfo.textContent = t('Не удалось загрузить настройки почты.'); })});
 }
 
@@ -708,7 +708,7 @@
       rsPreview.disabled = false;
     }
   };
-  section({id: 'rsimport', narrow: true, group: 'system', title: 'Импорт Remnashop', icon: 'upload', cards: [rsCard]});
+  section({id: 'rsimport', group: 'system', title: 'Импорт Remnashop', icon: 'upload', cards: [rsCard]});
 }
 
 {

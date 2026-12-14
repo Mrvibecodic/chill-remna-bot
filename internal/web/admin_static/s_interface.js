@@ -24,7 +24,7 @@
     return saveThenReload({button: devicesSave, status: devicesStatus, save: () => request('/api/admin/devices', payload), reload: loadDevices,
       fail: t('Не удалось сохранить настройки устройств.')});
   };
-  section({id: 'devices', narrow: true, group: 'appearance', title: 'Устройства', icon: 'phone', cards: [devicesCard],
+  section({id: 'devices', group: 'appearance', title: 'Устройства', icon: 'phone', cards: [devicesCard],
     load: () => loadDevices().catch(() => { devicesStatus.textContent = t('Не удалось загрузить настройки.'); })});
 }
 
@@ -42,7 +42,7 @@
   needsLoad('loadContacts', contactsSave);
   contactsSave.onclick = () => saveThenReload({button: contactsSave, status: contactsStatus, reload: loadContacts,
     save: () => request('/api/admin/contacts', {group: contactGroup.value, support: contactSupport.value}), fail: t('Не удалось сохранить контакты: проверьте адреса.')});
-  section({id: 'contacts', narrow: true, group: 'appearance', title: 'Контакты', icon: 'mail', cards: [contactsCard],
+  section({id: 'contacts', group: 'appearance', title: 'Контакты', icon: 'mail', cards: [contactsCard],
     load: () => loadContacts().catch(() => { contactsStatus.textContent = t('Не удалось загрузить контакты.'); })});
 }
 

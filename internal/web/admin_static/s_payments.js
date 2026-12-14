@@ -303,6 +303,6 @@ function paymentRow(payment, main, sub) {
     await saveThenReload({button: taxSave, status: taxInfo, save: () => request('/api/admin/moynalog', q), reload: loadTax,
       fail: t('Не удалось сохранить настройки.'), done: t('Настройки сохранены.')});
   };
-  section({id: 'tax', narrow: true, group: 'sales', title: 'Мой налог', icon: 'doc', cards: [taxCard],
+  section({id: 'tax', group: 'sales', title: 'Мой налог', icon: 'doc', cards: [taxCard],
     load: () => loadTax().catch(() => { taxInfo.textContent = t('Не удалось загрузить настройки.'); })});
 }

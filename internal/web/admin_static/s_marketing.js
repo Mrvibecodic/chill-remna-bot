@@ -135,7 +135,7 @@
   setInterval(() => {
     if (broadcastCard.getClientRects().length > 0) broadcastStatus().catch(() => {});
   }, 5000);
-  section({id: 'broadcast', narrow: true, group: 'marketing', title: 'Рассылка', icon: 'mega', cards: [broadcastCard], load: async () => {
+  section({id: 'broadcast', group: 'marketing', title: 'Рассылка', icon: 'mega', cards: [broadcastCard], load: async () => {
     try {
       await prepareBroadcastSegments();
       await broadcastStatus();
@@ -194,7 +194,7 @@
     await saveThenReload({button: refSave, status: refStatus, save: () => request('/api/admin/referral', payload), reload: loadReferral,
       fail: t('Не удалось сохранить настройки.')});
   };
-  section({id: 'referral', narrow: true, group: 'marketing', title: 'Рефералы', icon: 'users', cards: [referralCard],
+  section({id: 'referral', group: 'marketing', title: 'Рефералы', icon: 'users', cards: [referralCard],
     load: () => loadReferral().catch(() => { refStatus.textContent = t('Не удалось загрузить настройки.'); })});
 }
 
@@ -236,6 +236,6 @@
     await saveThenReload({button: reminderSave, status: reminderStatus, save: () => request('/api/admin/reminders', payload), reload: loadReminders,
       fail: t('Не удалось сохранить уведомления.')});
   };
-  section({id: 'reminders', narrow: true, group: 'marketing', title: 'Напоминания', icon: 'bell', cards: [reminderCard],
+  section({id: 'reminders', group: 'marketing', title: 'Напоминания', icon: 'bell', cards: [reminderCard],
     load: () => loadReminders().catch(() => { reminderStatus.textContent = t('Не удалось загрузить уведомления.'); })});
 }

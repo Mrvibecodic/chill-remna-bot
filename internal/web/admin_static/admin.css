@@ -406,8 +406,6 @@ dialog.plan-dlg > .tabs { margin: 0; padding: 0 14px; flex: none; }
   .field-row > .btn, .field-row > .actions { grid-column: 1; grid-row: 4; justify-self: start; }
   .field-row > p.muted { grid-row: 5; }
 }
-/* Раздел из одной небольшой формы не растягивается на весь экран. */
-.pane.narrow > .card { max-width: 920px; }
 @container main (min-width: 960px) {
   .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cols.wide-left { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
