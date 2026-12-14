@@ -1807,12 +1807,21 @@ func (a *App) finalizePurchaseCore(ctx context.Context, telegramID int64, months
 			prevSnap, prevExpire = u.Snapshot, u.SubExpireAt
 		}
 	}
+	// Человек в грейсе: срок в панели — конец грейса, а не оплаченного
+	// периода. Новый срок считается от сегодня, остатка для зачёта нет.
+	glk := a.graceLock(telegramID)
+	glk.Lock()
+	grace := a.graceForGrant(ctx, telegramID)
+	if grace != nil {
+		limits.FromToday = true
+		prevExpire = grace.PaidExpire
+	}
 	// Зачёт обязан считаться по тому же концу срока, к которому его применит
 	// панель. Зеркало бота с ней расходится (админ правил срок в панели, был
 	// импорт, бонусные дни легли мимо бота) — и тогда «зачёт по соотношению
 	// цен» превращался в подарок или в потерю. Панель спрашиваем только когда
 	// зачёт вообще возможен; её отказ оставляет прежнее поведение.
-	if prevSnap != nil && prevSnap.Code != "" && snap != nil && prevSnap.Code != snap.Code {
+	if grace == nil && prevSnap != nil && prevSnap.Code != "" && snap != nil && prevSnap.Code != snap.Code {
 		if pu, perr := panel.FindByTelegramID(ctx, telegramID); perr == nil && pu != nil && pu.ExpireAt != "" {
 			prevExpire = pu.ExpireAt
 		}
@@ -1834,11 +1843,17 @@ func (a *App) finalizePurchaseCore(ctx context.Context, telegramID int64, months
 	// продления месяцами.
 	var link, expireAt string
 	var err error
+	reset := true
 	if snap.Days > 0 {
-		link, expireAt, err = panel.ExtendUserDays(ctx, telegramID, snap.Days, extraDays, limits, dayDealResets(prevSnap, prevExpire, snap))
+		reset = dayDealResets(prevSnap, prevExpire, snap)
+		link, expireAt, err = panel.ExtendUserDays(ctx, telegramID, snap.Days, extraDays, limits, reset)
 	} else {
 		link, expireAt, err = panel.CreateOrUpdateUser(ctx, telegramID, months, extraDays, limits)
 	}
+	if err == nil && grace != nil {
+		a.graceAfterGrant(ctx, panel, grace, limits, reset)
+	}
+	glk.Unlock()
 	if err != nil {
 		a.payLog(ctx, method, extID, telegramID, "panel_error", "%v", err)
 		return "", "", nil, err
@@ -1898,6 +1913,10 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 			return
 		}
 		a.sendHome(ctx, chatID, i18n.T(lang, "admin.done"))
+		return
+	}
+
+	if a.graceInput(ctx, chatID, ui, text) {
 		return
 	}
 

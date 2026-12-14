@@ -81,6 +81,7 @@ type AdminCabinet interface {
 	adminTorrentProvider
 	adminTrafficProvider
 	adminTrialProvider
+	adminGraceProvider
 	adminTrialQuickProvider
 	adminTrialSquadsProvider
 	adminTributeProvider

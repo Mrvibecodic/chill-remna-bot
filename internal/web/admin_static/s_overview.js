@@ -49,6 +49,7 @@
         [t('без подписки'), d.no_sub],
         [t('заблокированы'), d.blocked, 'bad'],
         d.access_closed ? [t('ожидают одобрения'), d.pending, 'warn'] : null,
+        d.grace_enabled || d.grace ? [t('в грейсе'), d.grace, 'warn'] : null,
       ]));
       users.classList.add('kpi-users');
       kpis.append(users, kpi(t('Активных подписок'), d.active_cached, t('Из них триалов') + ': ' + d.trial_cached));

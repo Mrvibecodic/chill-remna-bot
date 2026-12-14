@@ -473,6 +473,7 @@ type fakeStore struct {
 	// failMark — столько ближайших вызовов MarkTorrentUnblockNotified упадут.
 	failMark   int
 	strikes    map[int64]string
+	graces     map[int64]model.GraceState
 	wlIDs      map[int64]bool
 	invites    map[string]*model.Invite
 	inviteUses []model.InviteUse
@@ -987,6 +988,79 @@ func (s *fakeStore) TorrentStrikeAt(_ context.Context, telegramID int64) (string
 }
 
 func (s *fakeStore) PurgeTorrentReports(_ context.Context, _ string) error { return nil }
+
+func (s *fakeStore) GetGrace(_ context.Context, id int64) (*model.GraceState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, ok := s.graces[id]
+	if !ok {
+		return nil, nil
+	}
+	return &g, nil
+}
+
+func (s *fakeStore) SaveGrace(_ context.Context, g *model.GraceState) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.graces == nil {
+		s.graces = map[int64]model.GraceState{}
+	}
+	s.graces[g.TelegramID] = *g
+	return nil
+}
+
+func (s *fakeStore) EndGrace(_ context.Context, id int64, at string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if g, ok := s.graces[id]; ok {
+		g.EndedAt = at
+		s.graces[id] = g
+	}
+	return nil
+}
+
+func (s *fakeStore) DeleteGrace(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.graces, id)
+	return nil
+}
+
+func (s *fakeStore) ListGraces(context.Context) ([]model.GraceState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]model.GraceState, 0, len(s.graces))
+	for _, g := range s.graces {
+		out = append(out, g)
+	}
+	return out, nil
+}
+
+func (s *fakeStore) CountActiveGraces(context.Context) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, g := range s.graces {
+		if g.EndedAt == "" {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (s *fakeStore) PurgeEndedGraces(context.Context, string) error { return nil }
+
+func (s *fakeStore) GraceCandidates(context.Context) ([]model.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []model.User
+	for _, u := range s.users {
+		if u != nil && u.SubExpireAt != "" && !u.Blocked && u.TelegramID != 0 && u.NotifyKind != "trial" {
+			out = append(out, *u)
+		}
+	}
+	return out, nil
+}
 func (s *fakeStore) LoadConfig(context.Context) (*model.BotConfig, bool, error) {
 	if s.cfg == nil {
 		return nil, false, nil

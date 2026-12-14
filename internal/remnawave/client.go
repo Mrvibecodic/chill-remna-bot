@@ -1200,11 +1200,25 @@ type UserLimits struct {
 	ExternalSquad  string
 	Strategy       string
 	FromNow        bool
+	// FromToday — срок отсчитывается от сегодня, а не от конца срока в
+	// панели: у человека в грейсе там конец грейса, а не оплаченного срока.
+	FromToday bool
 }
 
 func termBase(existing *panelUser, fromNow bool) *panelUser {
 	if !fromNow || existing == nil || !IsEternal(existing.ExpireAt) {
 		return existing
+	}
+	cp := *existing
+	cp.ExpireAt = ""
+	return &cp
+}
+
+// grantBase — от чего считать новый срок: termBase, а при FromToday — от
+// сегодня.
+func grantBase(existing *panelUser, l UserLimits) *panelUser {
+	if !l.FromToday || existing == nil {
+		return termBase(existing, l.FromNow)
 	}
 	cp := *existing
 	cp.ExpireAt = ""
@@ -1218,7 +1232,7 @@ func termBase(existing *panelUser, fromNow bool) *panelUser {
 // обычное продление.
 func (c *Client) CreateOrUpdateUser(ctx context.Context, telegramID int64, months, extraDays int, limits UserLimits) (string, string, error) {
 	return c.grant(ctx, telegramID, limits, true, func(existing *panelUser) string {
-		return nextExpire(termBase(existing, limits.FromNow), months, extraDays)
+		return nextExpire(grantBase(existing, limits), months, extraDays)
 	})
 }
 
@@ -1240,7 +1254,7 @@ type GrantResult struct {
 
 func (c *Client) CreateOrUpdateUserDays(ctx context.Context, telegramID int64, days int, limits UserLimits) (string, string, error) {
 	return c.grant(ctx, telegramID, limits, false, func(existing *panelUser) string {
-		return nextExpireDays(existing, days, 0)
+		return nextExpireDays(grantBase(existing, UserLimits{FromToday: limits.FromToday}), days, 0)
 	})
 }
 
@@ -1251,7 +1265,7 @@ func (c *Client) CreateOrUpdateUserDays(ctx context.Context, telegramID int64, d
 // месячный объём каждую неделю. Когда сбрасывать, решает вызывающий.
 func (c *Client) ExtendUserDays(ctx context.Context, telegramID int64, days, extraDays int, limits UserLimits, reset bool) (string, string, error) {
 	return c.grant(ctx, telegramID, limits, reset, func(existing *panelUser) string {
-		return nextExpireDays(termBase(existing, limits.FromNow), days, extraDays)
+		return nextExpireDays(grantBase(existing, limits), days, extraDays)
 	})
 }
 
@@ -2279,6 +2293,31 @@ func (c *Client) FindByTelegramID(ctx context.Context, telegramID int64) (*Panel
 		return nil, err
 	}
 	return toPanelUser(u), nil
+}
+
+// OwnedUser — основная учётка человека, которую бот вправе менять: та же, что
+// находит и продлевает выдача срока. nil — учётки нет или она не бота.
+func (c *Client) OwnedUser(ctx context.Context, telegramID int64) (*PanelUser, error) {
+	u, err := c.findByTelegram(ctx, telegramID)
+	if err != nil || u == nil {
+		return nil, err
+	}
+	if !ownedByBot(u, telegramID) {
+		return nil, nil
+	}
+	return toPanelUser(u), nil
+}
+
+// PatchUser меняет поля учётки одним запросом и возвращает её из ответа панели.
+func (c *Client) PatchUser(ctx context.Context, ref UserRef, fields map[string]any) (*PanelUser, error) {
+	if ref.Empty() {
+		return nil, errors.New("empty user reference")
+	}
+	u, err := c.upsertUser(ctx, http.MethodPatch, "/api/users", ref.apply(fields))
+	if err != nil {
+		return nil, err
+	}
+	return toPanelUser(&u), nil
 }
 
 func (c *Client) FindByUsername(ctx context.Context, username string) (*PanelUser, error) {

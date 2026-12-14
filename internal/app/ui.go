@@ -443,7 +443,7 @@ func (a *App) showPayPlans(ctx context.Context, chatID int64) {
 		{btn(i18n.T(lang, "subsetup.btn_quick"), "prc:quick")},
 		{btn(i18n.T(lang, "subsetup.btn_manual"), "menu:pricing")},
 		{btn(i18n.T(lang, "btn.trial_admin"), "menu:trial"), btn(i18n.T(lang, "btn.squads"), "menu:squads")},
-		{btn(i18n.T(lang, "btn.addsub"), "menu:addsub")},
+		{btn(i18n.T(lang, "btn.addsub"), "menu:addsub"), btn(i18n.T(lang, "btn.grace_admin"), "menu:grace")},
 		navBack(lang, "menu:pay"),
 	})
 }
@@ -487,7 +487,12 @@ func (a *App) planUsersBlock(ctx context.Context, lang string) string {
 		other += n
 	}
 	total += other
-	return i18n.T(lang, "sales.plan_users", total, lines.String(), trial, other)
+	out := i18n.T(lang, "sales.plan_users", total, lines.String(), trial, other)
+	// Грейс — не подписка: оплаченный срок кончился, считаем отдельно.
+	if n, err := st.CountActiveGraces(ctx); err == nil && (n > 0 || a.graceCfg().Enabled) {
+		out += i18n.T(lang, "sales.plan_users_grace", n)
+	}
+	return out
 }
 
 // payMethodItem — способ оплаты в меню «Способы оплаты».
@@ -945,6 +950,10 @@ func (a *App) onMenu(ctx context.Context, chatID int64, val string, isAdmin bool
 				return
 			}
 			a.activateTrial(ctx, chatID)
+		}
+	case "grace":
+		if isAdmin {
+			a.showGraceAdmin(ctx, chatID)
 		}
 	case "contacts":
 		if isAdmin {

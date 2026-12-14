@@ -186,6 +186,9 @@ type BotConfig struct {
 
 	Trial TrialConfig `json:"trial"`
 
+	// Grace — грейс после окончания оплаченного срока.
+	Grace GraceConfig `json:"grace"`
+
 	UpdateCheck UpdateCheckConfig `json:"update_check"`
 
 	AddSub AddSubConfig `json:"addsub"`
@@ -354,6 +357,9 @@ type AdminWebDashboard struct {
 	NoSub   int `json:"no_sub"`
 	Blocked int `json:"blocked"`
 	Pending int `json:"pending"`
+	// Grace — в грейсе: оплаченный срок кончился, доступ продлён грейсом.
+	Grace        int  `json:"grace"`
+	GraceEnabled bool `json:"grace_enabled"`
 	// AccessClosed — бот закрыт (приглашения или белый список): только тогда
 	// у «ожидают одобрения» есть смысл.
 	AccessClosed bool   `json:"access_closed"`

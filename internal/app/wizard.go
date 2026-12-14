@@ -106,6 +106,7 @@ const (
 	cbAPILog    = "alog"
 	cbContacts  = "ctc"
 	cbTrial     = "trial"
+	cbGrace     = "grace"
 	cbSquads    = "sqd"
 	cbTerms     = "terms"
 	cbLegal     = "leg"
@@ -377,6 +378,10 @@ func (a *App) handleCallback(ctx context.Context, cq *models.CallbackQuery) {
 
 		if isAdmin {
 			a.onTrialAdmin(ctx, chatID, val)
+		}
+	case cbGrace:
+		if isAdmin {
+			a.onGraceAdmin(ctx, chatID, val)
 		}
 	case cbSquads:
 		if isAdmin {
@@ -790,6 +795,7 @@ func (a *App) verify(ctx context.Context, chatID int64, w *wizard) {
 	cfg := a.configWithWizard(w)
 	cfg.NormalizePricing()
 	cfg.NormalizeReminders()
+	cfg.NormalizeGrace()
 	// Обзор устройств включён по умолчанию, и свежая установка обязана
 	// получить его сразу, а не после первого перезапуска.
 	cfg.NormalizeDevices()

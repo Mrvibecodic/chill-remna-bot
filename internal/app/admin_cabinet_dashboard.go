@@ -18,6 +18,15 @@ func (a *App) AdminWebDashboard(ctx context.Context) (model.AdminWebDashboard, e
 	const batch = 500
 	now := time.Now()
 	out.AccessClosed = a.accessMode() != model.AccessPublic
+	out.GraceEnabled = a.graceCfg().Enabled
+	inGrace := map[int64]bool{}
+	if graces, err := st.ListGraces(ctx); err == nil {
+		for i := range graces {
+			if graces[i].Active() {
+				inGrace[graces[i].TelegramID] = true
+			}
+		}
+	}
 	for offset := 0; ; offset += batch {
 		users, total, err := st.ListUsers(ctx, batch, offset)
 		if err != nil {
@@ -38,6 +47,8 @@ func (a *App) AdminWebDashboard(ctx context.Context) (model.AdminWebDashboard, e
 				out.Blocked++
 			case out.AccessClosed && a.dashboardPending(u):
 				out.Pending++
+			case !active && inGrace[u.TelegramID]:
+				out.Grace++
 			case !active:
 				out.NoSub++
 			}

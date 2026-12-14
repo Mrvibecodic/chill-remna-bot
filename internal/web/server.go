@@ -284,6 +284,8 @@ func (s *Server) mux() *http.ServeMux {
 	mux.HandleFunc("POST /api/admin/trial/quick", s.handleAdminTrialQuick)
 	mux.HandleFunc("GET /api/admin/trial/squads", s.handleAdminTrialSquads)
 	mux.HandleFunc("POST /api/admin/trial/squads", s.handleAdminTrialSquadsSave)
+	mux.HandleFunc("GET /api/admin/grace", s.handleAdminGrace)
+	mux.HandleFunc("POST /api/admin/grace", s.handleAdminGraceSave)
 	mux.HandleFunc("GET /api/admin/p2p", s.handleAdminP2PList)
 	mux.HandleFunc("GET /api/admin/p2p/{id}/receipt", s.handleAdminP2PReceipt)
 	mux.HandleFunc("POST /api/admin/p2p/{id}/approve", s.handleAdminP2PApprove)

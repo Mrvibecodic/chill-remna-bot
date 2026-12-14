@@ -329,6 +329,19 @@ type Storage interface {
 	TorrentStrikeAt(ctx context.Context, telegramID int64) (string, error)
 	PurgeTorrentReports(ctx context.Context, before string) error
 
+	// Грейс после окончания оплаченного срока (см. model.GraceState).
+	GetGrace(ctx context.Context, telegramID int64) (*model.GraceState, error)
+	SaveGrace(ctx context.Context, g *model.GraceState) error
+	EndGrace(ctx context.Context, telegramID int64, at string) error
+	DeleteGrace(ctx context.Context, telegramID int64) error
+	// ListGraces — все строки грейса, идущие и завершённые.
+	ListGraces(ctx context.Context) ([]model.GraceState, error)
+	CountActiveGraces(ctx context.Context) (int, error)
+	PurgeEndedGraces(ctx context.Context, before string) error
+	// GraceCandidates — пользователи с оплаченным (не пробным) сроком в базе
+	// бота, не заблокированные: из них отбираются истёкшие.
+	GraceCandidates(ctx context.Context) ([]model.User, error)
+
 	Kind() string
 	Close() error
 }

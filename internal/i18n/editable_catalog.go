@@ -799,6 +799,12 @@ var editableList = []Editable{
 		Where: [2]string{"Уведомление: подписка снова включена в панели", "Notice: the subscription was re-enabled in the panel"}},
 	{Key: "rw.expired", Section: "sub", Kind: KindHTML,
 		Where: [2]string{"Уведомление в момент окончания подписки", "Notice sent when the subscription expires"}},
+	{Key: "grace.started", Section: "sub", Kind: KindHTML,
+		Where: [2]string{"Уведомление: оплаченный срок кончился, подписка переведена в грейс (вместо «подписка истекла»)", "Notice: the paid term ended and the subscription moved to grace (instead of «subscription expired»)"},
+		Vars: []EditVar{
+			{Name: "grace_days", Ru: "дней_грейса", Desc: [2]string{"на сколько дней продлён доступ — целое число из настроек грейса", "how many days access was extended — integer from the grace settings"}, Example: [2]string{"7", "7"}},
+			{Name: "expire_date", Ru: "дата_окончания", Desc: [2]string{"дата и время окончания грейса по Москве: «ДД.ММ.ГГГГ ЧЧ:ММ МСК (московское время)»", "grace end date and time, Moscow time: «DD.MM.YYYY HH:MM MSK (Moscow time)»"}, Example: [2]string{"21.12.2026 18:00 МСК (московское время)", "21.12.2026 18:00 MSK (Moscow time)"}},
+		}},
 	{Key: "rw.limited", Section: "sub", Kind: KindHTML,
 		Where: [2]string{"Уведомление: трафик подписки исчерпан", "Notice: subscription traffic is used up"}},
 	{Key: "rw.limited_traffic", Section: "sub", Kind: KindHTML,

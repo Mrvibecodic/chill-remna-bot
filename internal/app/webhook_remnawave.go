@@ -140,6 +140,12 @@ func (a *App) HandleRemnawaveWebhook(ctx context.Context, signature string, body
 		}
 		if hours > 0 {
 			// Подписка истекла hours часов назад — напоминание продлить.
+			// Первое такое событие может прийти раньше user.expired: грейс
+			// начинается по любому из них.
+			if _, inGrace := a.graceTryStart(ctx, u.TelegramID); inGrace {
+				delivered = true
+				return true, nil
+			}
 			delivered = a.pushExpired(ctx, u)
 			return true, nil
 		}
@@ -150,6 +156,11 @@ func (a *App) HandleRemnawaveWebhook(ctx context.Context, signature string, body
 		delivered = a.pushExpiryWarning(ctx, u, ev.Event, expiresInHours(ev.Event))
 		return true, nil
 	case ev.Event == "user.expired":
+		// Ушедшему в грейс вместо «подписка истекла» пишет сам грейс.
+		if _, inGrace := a.graceTryStart(ctx, u.TelegramID); inGrace {
+			delivered = true
+			return true, nil
+		}
 		delivered = a.pushExpired(ctx, u)
 		return true, nil
 	case ev.Event == "user.disabled":

@@ -28,7 +28,7 @@ var adminStaticFS embed.FS
 var adminScripts = []string{
 	"core.js",
 	"s_users.js", "s_plans.js", "s_payments.js", "s_overview.js", "s_requests.js",
-	"s_access.js", "s_p2p.js", "s_analytics.js", "s_trial.js", "s_addsub.js", "s_gateways.js",
+	"s_access.js", "s_p2p.js", "s_analytics.js", "s_trial.js", "s_grace.js", "s_addsub.js", "s_gateways.js",
 	"s_marketing.js", "s_interface.js", "s_texts.js", "s_welcome.js", "s_menu.js",
 	"s_panel.js", "s_system.js", "s_database.js", "s_usercard.js",
 	"app.js",

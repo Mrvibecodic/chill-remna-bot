@@ -273,6 +273,14 @@ type App struct {
 	// или заблокированную доп-подписку по снимку, снятому до них. Листовой
 	// замок: под ним берутся только a.mu и запросы к хранилищу.
 	panelUserLk [finalizeLockShards]sync.Mutex
+	// graceLk — грейс человека: вход в грейс, его конец и выдача срока тому,
+	// кто в грейсе, не перемежаются. Берётся после finalizeUserLk; под ним
+	// других замков пользователя не берут.
+	graceLk [finalizeLockShards]sync.Mutex
+	// graceNext — когда проход грейса снова спросит панель о кандидате,
+	// который там ещё не истёк (tg id → time.Time), и о ручной правке срока
+	// у идущего грейса (graceCheckKey → time.Time).
+	graceNext sync.Map
 	// recentBuy — когда по этому ключу только что прошла покупка. Замок
 	// защищает от одновременности, а это — от двойного тапа с паузой:
 	// после выдачи конец срока уже другой, и ключ сделки не совпадёт.
@@ -497,6 +505,7 @@ func (a *App) loadConfigIfStore(ctx context.Context) error {
 	if ok && cfg.Installed {
 		cfg.NormalizePricing()
 		cfg.NormalizeReminders()
+		cfg.NormalizeGrace()
 		cfg.NormalizeTorrent()
 		cfg.NormalizeReferral()
 		cfg.NormalizeUpdateCheck()
