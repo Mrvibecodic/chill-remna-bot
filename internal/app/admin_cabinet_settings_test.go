@@ -114,10 +114,12 @@ func TestCabinetPathInsideAdminPathRejected(t *testing.T) {
 	a, _, _ := bkTestApp(t)
 	ctx := context.Background()
 	id := a.cfg.AdminID
-	a.botCfg.Cabinet = model.CabinetConfig{Init: true, Path: "/cabinet/"}
+	// Отказ не меняет ничего в настройках, в том числе то, что поправила бы нормализация.
+	before := model.CabinetConfig{Init: true, Path: "/cabinet/", Approval: "bogus"}
+	a.botCfg.Cabinet = before
 	a.setCabinetPath(ctx, id, "/admin/clients/")
-	if a.CabinetPath() != "/cabinet/" {
-		t.Fatalf("cabinet moved under the admin panel: %s", a.CabinetPath())
+	if a.botCfg.Cabinet != before {
+		t.Fatalf("rejected path changed settings: %+v", a.botCfg.Cabinet)
 	}
 	a.setCabinetPath(ctx, id, "/")
 	if a.CabinetPath() != "/" {

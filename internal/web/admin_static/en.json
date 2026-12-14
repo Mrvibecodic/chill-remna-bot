@@ -693,7 +693,7 @@
  "Не удалось сохранить настройки.": "Could not save the settings.",
  "Не удалось сохранить настройки. Проверьте адрес API и порт.": "Could not save settings. Check the API URL and port.",
  "Не удалось сохранить настройки. Проверьте адрес и домен.": "Could not save settings. Check the address and domain.",
- "Не удалось сохранить настройки. Проверьте адрес скрипта чата.": "Could not save settings. Check the chat script URL.",
+ "Не удалось сохранить настройки. Проверьте адрес скрипта чата и путь: он не может совпадать с адресом этой админки или лежать внутри него.": "Could not save the settings. Check the chat script address and the path: it cannot be the address of this admin panel or lie inside it.",
  "Не удалось сохранить настройки. Проверьте диапазоны и максимум возвратов.": "Could not save settings. Check the permitted ranges and maximum restorations.",
  "Не удалось сохранить настройки. Проверьте поля и подключение провайдера.": "Could not save the settings. Check the fields and provider connection.",
  "Не удалось сохранить настройку.": "Could not save the setting.",

@@ -241,7 +241,7 @@
     const q = {};
     for (const [k, i] of Object.entries(userCabFields)) q[k] = i.type === 'checkbox' ? i.checked : i.value;
     return saveThenReload({button: userCabSave, status: userCabStatus, save: () => request('/api/admin/user-cabinet', q), reload: loadUserCab,
-      fail: t('Не удалось сохранить настройки. Проверьте адрес скрипта чата.'), done: t('Настройки сохранены.')});
+      fail: t('Не удалось сохранить настройки. Проверьте адрес скрипта чата и путь: он не может совпадать с адресом этой админки или лежать внутри него.'), done: t('Настройки сохранены.')});
   };
   userCabRevoke.onclick = async () => {
     if (!await uiConfirm(t('Завершить все сеансы пользовательского кабинета и Mini App? Пользователям придётся войти снова.'), {ok: t('Завершить'), danger: true})) return;
