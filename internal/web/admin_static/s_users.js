@@ -140,7 +140,11 @@ usersFilter.onchange = () => {
 // Переход по адресу раздела: карточка или отбор.
 function routeUsers(param) {
   if (USER_ROUTE.test(param)) {
-    if (param !== usersSelected) openUser(param, null).catch(() => uiAlert(t('Не удалось открыть карточку.')));
+    // Возврат из другого раздела перечитывает карточку: баланс и срок могли
+    // измениться. Начатое сообщение при этом не теряется.
+    const back = param === usersSelected;
+    if (back && (adminCurrentSection === 'users' || userDetail.querySelector('textarea')?.value.trim())) return;
+    openUser(param, null).catch(() => uiAlert(t('Не удалось открыть карточку.')));
     return;
   }
   if (activeUserCard) closeUserCard(activeUserCard, false, {keepAddress: true});

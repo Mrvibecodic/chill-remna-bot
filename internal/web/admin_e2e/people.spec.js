@@ -145,6 +145,23 @@ test('«Назад» ведёт по разделам и карточкам, а 
   expect(api.errors).toEqual([]);
 });
 
+test('возврат к карточке из другого раздела перечитывает её, начатое сообщение остаётся', async ({page}) => {
+  let balance = '150.50';
+  const {api, detail} = await openCard(page, {}, {'GET /api/admin/users/101': () => ({json: card({balance})})});
+  await expect(detail).toContainText('150,50 ₽');
+  await open(page, 'plans');
+  balance = '200.50';
+  await page.goBack();
+  await expect(detail).toContainText('200,50 ₽');
+
+  await button(detail, 'Написать').click();
+  await detail.getByLabel('Сообщение от бота').fill('Добрый день');
+  await open(page, 'plans');
+  await page.goBack();
+  await expect(detail.getByLabel('Сообщение от бота')).toHaveValue('Добрый день');
+  expect(api.errors).toEqual([]);
+});
+
 test('карточка открывается по ссылке, закрытие ведёт к списку', async ({page}) => {
   const {setup} = require('./harness');
   const api = await setup(page, {routes: {'GET /api/admin/users/101': {json: card()}}});
