@@ -406,7 +406,6 @@ dialog.plan-dlg > .tabs { margin: 0; padding: 0 14px; flex: none; }
 .login-box { width: 100%; max-width: 400px; }
 .login .brand { justify-content: center; padding-bottom: 20px; }
 .login .card { padding: 26px; }
-.login h1 { font-size: 22px; margin-bottom: 4px; }
 #login-note:empty { display: none; }
 /* Повторный вход, когда сеанс кончился: поверх всего, кабинет под ним цел. */
 dialog.relogin { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--bg); color: var(--text); overflow: auto; }
@@ -415,6 +414,10 @@ dialog.relogin { width: 100vw; height: 100vh; height: 100dvh; max-width: none; m
 .login .error { color: var(--bad); min-height: 1.4em; margin: 10px 0 0; }
 .login .lang { justify-content: center; margin-top: 16px; }
 #telegram { margin-top: 14px; display: flex; justify-content: center; }
+/* Вход только через Telegram: кнопка без пустого места над ней. */
+#password-fields[hidden] ~ .error:empty { min-height: 0; margin: 0; }
+#password-fields[hidden] ~ .error:empty ~ #telegram, #password-fields[hidden] ~ .error:empty ~ #telegram .btn { margin-top: 0; }
+#login-note:not(:empty) ~ .error:empty ~ #telegram { margin-top: 14px; }
 
 /* Оболочка */
 .app { display: grid; grid-template-columns: 260px minmax(0, 1fr); min-height: 100vh; }

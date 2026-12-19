@@ -231,6 +231,13 @@ type AdminCabinetConfig struct {
 	SessionVersion uint64 `json:"session_version,omitempty"`
 	// Path — путь страницы кабинета; пусто — DefaultAdminCabinetPath.
 	Path string `json:"path,omitempty"`
+	// PasswordOff — вход по логину и паролю выключен; сами они сохраняются.
+	PasswordOff bool `json:"password_off,omitempty"`
+}
+
+// PasswordLogin — можно ли войти по логину и паролю.
+func (c AdminCabinetConfig) PasswordLogin() bool {
+	return !c.PasswordOff && c.Login != "" && c.PasswordHash != ""
 }
 
 // DefaultAdminCabinetPath — путь кабинета администратора по умолчанию.

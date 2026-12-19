@@ -293,6 +293,7 @@
  "Встроенный HTTPS": "Built-in HTTPS",
  "Всё время": "All time",
  "Вход": "Sign in",
+ "Вход через Telegram недоступен. Вход по паролю можно включить в боте.": "Telegram sign-in is unavailable. Password sign-in can be turned on in the bot.",
  "Вы снова вошли.": "You are signed in again.",
  "Вы снова вошли. Повторите последнее действие.": "You are signed in again. Repeat your last action.",
  "Выберите JSON-файл размером до 256 КБ.": "Choose a JSON file up to 256 KB.",

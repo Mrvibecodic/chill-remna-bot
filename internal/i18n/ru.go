@@ -390,6 +390,8 @@ var ru = map[string]string{
 	"adminweb.status":                 "<b>Административный кабинет</b>\n\nДоступ: %s\nВход через Telegram: %s\nЛогин: %s\nПароль задан: %s\n\nНастройки доступны только в личном чате администратора.",
 	"adminweb.access":                 "Доступ: %s",
 	"adminweb.telegram":               "Telegram: %s",
+	"adminweb.password_login":         "Вход по паролю: %s",
+	"adminweb.password_only":          "Сначала включите Telegram и новый способ входа: «Система» → «Веб-кабинет» → «Вход через Telegram». Иначе войти в админку будет нельзя.",
 	"adminweb.set_login":              "Задать логин",
 	"adminweb.set_password":           "Задать пароль",
 	"adminweb.revoke":                 "Завершить все сессии",

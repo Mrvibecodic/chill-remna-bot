@@ -244,7 +244,7 @@ func (s *Server) handleAdminConfig(w http.ResponseWriter, r *http.Request) {
 	if s.mini != nil {
 		name = s.mini.WebUI().Name
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"telegram": c.Telegram, "bot_username": username, "client_id": clientID, "name": name})
+	writeJSON(w, http.StatusOK, map[string]any{"telegram": c.Telegram, "password": !c.PasswordOff, "bot_username": username, "client_id": clientID, "name": name})
 }
 
 var dummyAdminOnce sync.Once
@@ -282,7 +282,7 @@ func (s *Server) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	passwordOK := bcrypt.CompareHashAndPassword(hash, []byte(req.Password)) == nil
 	loginOK := subtle.ConstantTimeCompare([]byte(req.Login), []byte(c.Login)) == 1
-	if !c.Enabled || id == 0 || c.Login == "" || c.PasswordHash == "" || !loginOK || !passwordOK {
+	if !c.Enabled || id == 0 || !c.PasswordLogin() || !loginOK || !passwordOK {
 		s.adminLoginFailed()
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return

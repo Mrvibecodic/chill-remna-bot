@@ -390,6 +390,8 @@ var en = map[string]string{
 	"adminweb.status":                 "<b>Web admin panel</b>\n\nAccess: %s\nTelegram sign-in: %s\nUsername set: %s\nPassword set: %s\n\nSettings are available in the administrator's private chat with the bot.",
 	"adminweb.access":                 "Access: %s",
 	"adminweb.telegram":               "Telegram: %s",
+	"adminweb.password_login":         "Password sign-in: %s",
+	"adminweb.password_only":          "First turn on Telegram and the new sign-in method: System → Web cabinet → Telegram sign-in. Otherwise you would not be able to sign in to the panel.",
 	"adminweb.set_login":              "Set username",
 	"adminweb.set_password":           "Set password",
 	"adminweb.revoke":                 "Sign out all sessions",
