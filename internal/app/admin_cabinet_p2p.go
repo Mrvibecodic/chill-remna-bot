@@ -76,15 +76,23 @@ func (a *App) editP2PSettings(ctx context.Context, edit func(*model.P2PConfig)) 
 	return nil
 }
 
+// adminP2PPendingLimit — сколько ждущих ручных платежей показывает веб.
+const adminP2PPendingLimit = 100
+
 func (a *App) AdminWebP2PPending(ctx context.Context) ([]model.AdminWebP2PRequest, error) {
 	st := a.storeRef()
 	if st == nil {
 		return nil, errors.New("storage unavailable")
 	}
-	reqs, err := st.ListP2PRequestsByStatus(ctx, model.P2PSubmitted, 20)
+	reqs, err := st.ListP2PRequestsByStatus(ctx, model.P2PSubmitted, adminP2PPendingLimit)
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]int64, len(reqs))
+	for i := range reqs {
+		ids[i] = reqs[i].TelegramID
+	}
+	ref := a.userRefs(ctx, st, ids)
 	out := make([]model.AdminWebP2PRequest, 0, len(reqs))
 	for _, r := range reqs {
 		receipt := "none"
@@ -98,7 +106,7 @@ func (a *App) AdminWebP2PPending(ctx context.Context) ([]model.AdminWebP2PReques
 		} else if r.Screenshot != "" {
 			receipt = "available"
 		}
-		out = append(out, model.AdminWebP2PRequest{ID: strconv.FormatInt(r.ID, 10), UserID: strconv.FormatInt(r.TelegramID, 10), Price: r.Price, Months: r.Months, Purpose: r.Purpose, Status: r.Status, CreatedAt: r.CreatedAt, Receipt: receipt, IsTopUp: r.IsTopUp()})
+		out = append(out, model.AdminWebP2PRequest{ID: strconv.FormatInt(r.ID, 10), User: ref(r.TelegramID), Price: r.Price, Months: r.Months, Purpose: r.Purpose, Status: r.Status, CreatedAt: r.CreatedAt, Receipt: receipt, IsTopUp: r.IsTopUp()})
 	}
 	return out, nil
 }

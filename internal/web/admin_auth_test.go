@@ -142,7 +142,7 @@ type analyticsPeriodTestProvider struct {
 
 func (p *analyticsPeriodTestProvider) AdminWebAnalyticsPeriod(_ context.Context, from, to string) (model.AdminWebAnalyticsPeriod, error) {
 	p.from, p.to = from, to
-	return model.AdminWebAnalyticsPeriod{From: from, To: to, Revenue: 100}, nil
+	return model.AdminWebAnalyticsPeriod{From: from, To: to, AdminAnalyticsTotals: model.AdminAnalyticsTotals{Revenue: 100}}, nil
 }
 
 func TestAdminAnalyticsPeriodValidation(t *testing.T) {

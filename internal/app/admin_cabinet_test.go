@@ -434,10 +434,10 @@ func TestAdminBroadcastRejectsUnknownSegmentsAndConsumedPreview(t *testing.T) {
 	a.store = store
 	a.botCfg = &model.BotConfig{}
 	ctx := context.Background()
-	if _, err := a.AdminWebBroadcastPreview(ctx, "hello", []string{"p:does-not-exist"}, "session-a"); err == nil {
+	if _, err := a.AdminWebBroadcastPreview(ctx, model.AdminBroadcastDraft{Text: "hello", Segments: []string{"p:does-not-exist"}}, "session-a"); err == nil {
 		t.Fatal("unknown segment could target everyone")
 	}
-	preview, err := a.AdminWebBroadcastPreview(ctx, "hello", nil, "session-a")
+	preview, err := a.AdminWebBroadcastPreview(ctx, model.AdminBroadcastDraft{Text: "hello"}, "session-a")
 	if err != nil {
 		t.Fatal(err)
 	}

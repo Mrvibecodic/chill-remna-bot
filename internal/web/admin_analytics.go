@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"remnabot/internal/i18n"
 	"remnabot/internal/model"
 	"time"
 )
@@ -34,7 +35,7 @@ func (s *Server) handleAdminAnalyticsPeriod(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	result, err := p.AdminWebAnalyticsPeriod(r.Context(), from, to)
+	result, err := p.AdminWebAnalyticsPeriod(i18n.WithLanguage(r.Context(), r.Header.Get("X-Admin-Language")), from, to)
 	if err != nil {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return

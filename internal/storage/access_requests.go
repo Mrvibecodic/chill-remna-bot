@@ -43,7 +43,7 @@ func (b *base) ListAccessRequests(ctx context.Context, kind string, limit, offse
 		return nil, 0, err
 	}
 	// #nosec G202 -- column and condition come from accessQueueFields; pagination is parameterized.
-	rows, err := b.db.QueryContext(ctx, "SELECT telegram_id, first_name, username, "+column+where+
+	rows, err := b.db.QueryContext(ctx, "SELECT telegram_id, first_name, username, COALESCE((SELECT email FROM web_users WHERE tg_id = users.telegram_id), ''), "+column+where+
 		" ORDER BY "+column+" DESC, telegram_id DESC LIMIT "+b.ph(1)+" OFFSET "+b.ph(2), limit, offset)
 	if err != nil {
 		return nil, 0, err
@@ -53,7 +53,7 @@ func (b *base) ListAccessRequests(ctx context.Context, kind string, limit, offse
 	for rows.Next() {
 		var item model.AdminAccessRequest
 		var id int64
-		if err := rows.Scan(&id, &item.Name, &item.Username, &item.RequestedAt); err != nil {
+		if err := rows.Scan(&id, &item.Name, &item.Username, &item.Email, &item.RequestedAt); err != nil {
 			return nil, 0, err
 		}
 		item.UserID = strconv.FormatInt(id, 10)

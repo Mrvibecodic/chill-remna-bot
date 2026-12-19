@@ -50,6 +50,7 @@ type AdminCabinet interface {
 	adminPaymentLogProvider
 	adminPaymentsExternalProvider
 	adminPaymentsProvider
+	adminPendingCountsProvider
 	adminPlanAccessProvider
 	adminPlanAddSubProvider
 	adminPlanDeletePreviewProvider
@@ -95,6 +96,7 @@ type AdminCabinet interface {
 	adminUserDeviceLimitProvider
 	adminUserExpiryProvider
 	adminUserExternalSquadProvider
+	adminUserOpsProvider
 	adminUserPaymentsProvider
 	adminUserPlanAccessProvider
 	adminUserSquadsProvider

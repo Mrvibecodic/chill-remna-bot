@@ -207,7 +207,8 @@ func (a *App) runBroadcast(job *bcastJob, segs bcastSegs, expected *broadcastAud
 			return
 		}
 		job.IDs = ids
-		if a.saveBcastPos(pos) != nil || a.saveBcastJob(job) != nil {
+		// Задание пишется последним: есть оно — есть и картинка с прогрессом.
+		if (job.HasImage && a.writeBcastBytes(bcastImageFile, job.image) != nil) || a.saveBcastPos(pos) != nil || a.saveBcastJob(job) != nil {
 			a.bcastFinish(ctx, job, pos, "checkpoint_failed", i18n.T(lang, "bcast.progress_failed"))
 			return
 		}
@@ -237,6 +238,7 @@ func (a *App) bcastLoop(ctx context.Context, job *bcastJob, pos *bcastPos) {
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	stopped := false
+	rows := linkButtonRows(job.ButtonText, job.ButtonURL)
 	for pos.Next < len(job.IDs) {
 		select {
 		case <-ctx.Done():
@@ -255,7 +257,13 @@ func (a *App) bcastLoop(ctx context.Context, job *bcastJob, pos *bcastPos) {
 		if u, err := a.store.GetUser(ctx, id); err == nil && u != nil {
 			out = a.expandBroadcastVars(job.Text, u, a.lang(id))
 		}
-		mid, serr := a.msg.SendErr(ctx, id, a.applyPremium(out))
+		res, serr := a.msg.SendPost(ctx, id, telegramPost{Text: a.applyPremium(out), FileID: job.FileID, Image: job.image, Rows: rows})
+		mid := res.ID
+		if mid != 0 && job.HasImage && job.FileID == "" && res.FileID != "" {
+			// Дальше картинка уходит по id, без повторной загрузки.
+			job.FileID, job.image = res.FileID, nil
+			_ = a.saveBcastJob(job)
+		}
 		if mid == 0 && ctx.Err() != nil {
 			// Отправку оборвала остановка бота: позицию не двигаем, после
 			// запуска этот человек получит сообщение.
@@ -364,6 +372,14 @@ type bcastJob struct {
 	IDs      []int64 `json:"ids"`
 	StatusID int     `json:"status_id"`
 	Started  string  `json:"started"`
+	// Картинка и кнопка — только у рассылки из веб-админки. HasImage —
+	// картинка есть; FileID появляется после первой отправки.
+	HasImage   bool   `json:"has_image,omitempty"`
+	FileID     string `json:"file_id,omitempty"`
+	ButtonText string `json:"button_text,omitempty"`
+	ButtonURL  string `json:"button_url,omitempty"`
+
+	image []byte
 }
 
 // bcastPos — сколько уже пройдено. Отдельный маленький файл: переписывать
@@ -388,17 +404,23 @@ func (a *App) bcastPath(name string) string {
 }
 
 func (a *App) writeBcastFile(name string, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return a.writeBcastBytes(name, data)
+}
+
+func (a *App) writeBcastBytes(name string, data []byte) error {
 	path := a.bcastPath(name)
 	if path == "" {
 		return errors.New("broadcast data directory unavailable")
 	}
-	data, err := json.Marshal(v)
+	tmp := path + ".tmp"
+	defer func() { _ = os.Remove(tmp) }()
+	err := os.WriteFile(tmp, data, 0o600)
 	if err == nil {
-		tmp := path + ".tmp"
-		defer func() { _ = os.Remove(tmp) }()
-		if err = os.WriteFile(tmp, data, 0o600); err == nil {
-			err = os.Rename(tmp, path)
-		}
+		err = os.Rename(tmp, path)
 	}
 	if err != nil {
 		a.log.Warn("рассылка: прогресс не сохранён", "file", name, "err", err)
@@ -410,7 +432,7 @@ func (a *App) saveBcastJob(job *bcastJob) error { return a.writeBcastFile(bcastJ
 func (a *App) saveBcastPos(pos *bcastPos) error { return a.writeBcastFile(bcastPosFile, pos) }
 
 func (a *App) dropBcastJob() {
-	for _, name := range []string{bcastJobFile, bcastPosFile} {
+	for _, name := range []string{bcastJobFile, bcastPosFile, bcastImageFile} {
 		if path := a.bcastPath(name); path != "" {
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				a.log.Warn("рассылка: файл задания не удалён", "file", name, "err", err)
@@ -469,6 +491,15 @@ func (a *App) resumeBroadcast(ctx context.Context) {
 		job.StatusID = 0
 		a.bcastFinish(ctx, &job, &pos, "stopped", i18n.T(lang, "bcast.interrupted", to, len(job.IDs), pos.Sent, pos.Failed, pos.Gone, len(job.IDs)-pos.Next))
 		return
+	}
+	if job.HasImage && job.FileID == "" {
+		if job.image, err = a.readBcastImage(); err != nil {
+			a.log.Warn("рассылка: картинка не прочитана", "err", err)
+			a.bcastRunning.Store(false)
+			job.StatusID = 0
+			a.bcastFinish(ctx, &job, &pos, "checkpoint_failed", i18n.T(lang, "bcast.progress_failed"))
+			return
+		}
 	}
 	// Статус правится на месте прежнего «запущена»: два сообщения с кнопкой
 	// остановки одной рассылки только путают.
@@ -546,6 +577,9 @@ const (
 	bcastSegAll   = "all"
 	bcastSegTrial = "trial"
 	bcastSegNone  = "none"
+	// Группы ниже выбираются только в веб-админке.
+	bcastSegSoon  = "soon"
+	bcastSegGrace = "grace"
 	bcastSegPlan  = "p:"
 )
 
@@ -598,6 +632,12 @@ func bcastSegsLabel(lang string, segs bcastSegs, plans []model.Plan) string {
 	if segs[bcastSegNone] {
 		to = append(to, i18n.T(lang, "bcast.seg_none"))
 	}
+	if segs[bcastSegSoon] {
+		to = append(to, i18n.T(lang, "bcast.seg_soon"))
+	}
+	if segs[bcastSegGrace] {
+		to = append(to, i18n.T(lang, "bcast.seg_grace"))
+	}
 	for i := range plans {
 		if segs[bcastSegPlan+plans[i].Code] {
 			to = append(to, planTitle(lang, &plans[i]))
@@ -631,18 +671,26 @@ func (s bcastSegs) keepPlans(plans []model.Plan) bcastSegs {
 	return out
 }
 
-// match — попадает ли человек в отмеченные группы. alive — есть ли у него
-// действующая подписка, trial — идёт ли пробный период. Тариф известен по
-// последней покупке; подписка без него (выдана вручную, привязана без
-// покупки) попадает только во «Всем».
-func (s bcastSegs) match(u *model.User, alive, trial bool) bool {
+// bcastPerson — что рассылке надо знать о подписке человека: действует ли
+// она, пробная ли, кончается ли скоро и не грейс ли это.
+type bcastPerson struct {
+	alive, trial, soon, grace bool
+}
+
+// match — попадает ли человек в отмеченные группы: хватает любой. Тариф
+// известен по последней покупке; подписка без него (выдана вручную, привязана
+// без покупки) в группу тарифа не попадает.
+func (s bcastSegs) match(u *model.User, p bcastPerson) bool {
 	if len(s) == 0 {
 		return true
 	}
-	if !alive {
+	if (p.grace && s[bcastSegGrace]) || (p.soon && s[bcastSegSoon]) {
+		return true
+	}
+	if !p.alive {
 		return s[bcastSegNone]
 	}
-	if trial {
+	if p.trial {
 		return s[bcastSegTrial]
 	}
 	code := planCodeOf(u.Snapshot)
@@ -666,6 +714,16 @@ func (a *App) bcastRecipients(ctx context.Context, segs bcastSegs, panelExp map[
 		return nil, err
 	}
 	now := time.Now().UTC()
+	grace := map[int64]bool{}
+	if segs[bcastSegSoon] || segs[bcastSegGrace] {
+		rows, err := st.ListGraces(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for i := range rows {
+			grace[rows[i].TelegramID] = rows[i].Active()
+		}
+	}
 	var out []int64
 	for i := range users {
 		u := &users[i]
@@ -674,15 +732,18 @@ func (a *App) bcastRecipients(ctx context.Context, segs bcastSegs, panelExp map[
 		}
 		on := panelSubAlive(u.SubExpireAt)
 		trial := u.NotifyKind == "trial"
+		until, _ := time.Parse(time.RFC3339, u.SubExpireAt)
 		if exp, seen := panelExp[u.TelegramID]; seen {
-			on = exp.After(now)
+			on, until = exp.After(now), exp
 			// Срок в панели дальше конца пробного периода — подписку выдали
 			// в обход бота, и это уже не триал, хотя бот его так помнит.
 			if local, err := time.Parse(time.RFC3339, u.SubExpireAt); trial && (err != nil || exp.After(local.Add(time.Hour))) {
 				trial = false
 			}
 		}
-		if segs.match(u, on, trial) {
+		// В грейсе срок учётки — конец грейса: это не «истекает скоро».
+		inGrace := grace[u.TelegramID]
+		if segs.match(u, bcastPerson{alive: on, trial: on && trial, soon: on && !inGrace && until.Before(now.Add(adminExpiringSoon)), grace: inGrace}) {
 			out = append(out, u.TelegramID)
 		}
 	}

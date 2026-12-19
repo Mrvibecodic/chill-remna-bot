@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"remnabot/internal/i18n"
 	"remnabot/internal/model"
 )
 
@@ -189,7 +190,7 @@ func (s *Server) handleAdminStatic(w http.ResponseWriter, r *http.Request, file 
 }
 
 type adminUsersProvider interface {
-	AdminWebUsers(context.Context, string, int) ([]model.AdminWebUser, int, error)
+	AdminWebUsers(ctx context.Context, query, filter string, page int) ([]model.AdminWebUser, int, error)
 }
 
 type adminUserAccessProvider interface {
@@ -260,7 +261,7 @@ func (s *Server) handleAdminUserDetail(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	detail, err := p.AdminWebUserDetail(r.Context(), uid)
+	detail, err := p.AdminWebUserDetail(i18n.WithLanguage(r.Context(), r.Header.Get("X-Admin-Language")), uid)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
@@ -376,7 +377,7 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	users, total, err := p.AdminWebUsers(r.Context(), r.URL.Query().Get("query"), page)
+	users, total, err := p.AdminWebUsers(r.Context(), r.URL.Query().Get("query"), r.URL.Query().Get("filter"), page)
 	if err != nil {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return

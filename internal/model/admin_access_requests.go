@@ -11,6 +11,7 @@ type AdminAccessRequest struct {
 	UserID      string `json:"user_id"`
 	Name        string `json:"name"`
 	Username    string `json:"username"`
+	Email       string `json:"email,omitempty"`
 	RequestedAt string `json:"requested_at"`
 }
 

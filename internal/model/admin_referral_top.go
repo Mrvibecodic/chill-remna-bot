@@ -24,6 +24,7 @@ type AdminWebReferralTopRow struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`
 	Name     string `json:"name"`
+	Email    string `json:"email,omitempty"`
 	Invited  int    `json:"invited"`
 	Paid     int    `json:"paid"`
 	Earned   string `json:"earned"`

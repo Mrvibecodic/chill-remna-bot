@@ -14,48 +14,30 @@ func (a *App) AdminWebDashboard(ctx context.Context) (model.AdminWebDashboard, e
 	if st == nil {
 		return out, errors.New("storage unavailable")
 	}
-	// These are cached bot records, not an authoritative panel inventory.
-	const batch = 500
-	now := time.Now()
-	out.AccessClosed = a.accessMode() != model.AccessPublic
+	// Разбивка — по срокам, сохранённым ботом, а не по списку панели.
+	states, err := a.userStates(ctx, st)
+	if err != nil {
+		return out, err
+	}
+	out.AccessClosed = states.closed
 	out.GraceEnabled = a.graceCfg().Enabled
-	inGrace := map[int64]bool{}
-	if graces, err := st.ListGraces(ctx); err == nil {
-		for i := range graces {
-			if graces[i].Active() {
-				inGrace[graces[i].TelegramID] = true
-			}
+	count := func(n *int, on bool) {
+		if on {
+			*n++
 		}
 	}
-	for offset := 0; ; offset += batch {
-		users, total, err := st.ListUsers(ctx, batch, offset)
-		if err != nil {
-			return out, err
-		}
-		out.Users = total
-		for _, u := range users {
-			active := false
-			if t, ok := parseStamp(u.SubExpireAt); ok && t.After(now) {
-				active = true
-				out.ActiveCached++
-				if u.NotifyKind == "trial" {
-					out.TrialCached++
-				}
-			}
-			switch {
-			case u.Blocked:
-				out.Blocked++
-			case out.AccessClosed && a.dashboardPending(u):
-				out.Pending++
-			case !active && inGrace[u.TelegramID]:
-				out.Grace++
-			case !active:
-				out.NoSub++
-			}
-		}
-		if len(users) < batch || offset+len(users) >= total {
-			break
-		}
+	if err := eachUser(ctx, st, "", func(u *model.User) {
+		r := states.of(a, u)
+		out.Users++
+		count(&out.ActiveCached, r.active)
+		count(&out.TrialCached, r.trial)
+		count(&out.Expiring, r.expiring)
+		count(&out.Blocked, r.blocked)
+		count(&out.Pending, r.pending)
+		count(&out.Grace, r.grace)
+		count(&out.NoSub, r.noSub)
+	}); err != nil {
+		return out, err
 	}
 	out.Panel = "not_configured"
 	if panel := a.panelClient(); panel != nil {
@@ -74,7 +56,7 @@ func (a *App) AdminWebDashboard(ctx context.Context) (model.AdminWebDashboard, e
 // не в белом списке (ID, добавленные заранее, при регистрации переносятся в
 // флаг), e-mail-аккаунт кабинета ещё не одобрен и не отклонён. Админ доступ
 // имеет всегда.
-func (a *App) dashboardPending(u model.User) bool {
+func (a *App) dashboardPending(u *model.User) bool {
 	if u.TelegramID == a.cfg.AdminID {
 		return false
 	}

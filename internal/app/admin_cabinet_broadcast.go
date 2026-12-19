@@ -15,18 +15,21 @@ import (
 )
 
 type adminBroadcastPreview struct {
-	text     string
+	draft    model.AdminBroadcastDraft
 	segments bcastSegs
 	owner    string
 	audience broadcastAudienceHash
 	expires  time.Time
 }
 
-func (a *App) AdminWebBroadcastPreview(ctx context.Context, text string, segments []string, owner string) (model.AdminBroadcastPreview, error) {
+func (a *App) AdminWebBroadcastPreview(ctx context.Context, draft model.AdminBroadcastDraft, owner string) (model.AdminBroadcastPreview, error) {
 	var out model.AdminBroadcastPreview
-	text = strings.TrimSpace(text)
-	if text == "" || len(text) > 4096 || len(segments) > 100 || owner == "" {
+	draft.Text = strings.TrimSpace(draft.Text)
+	if len(draft.Segments) > 100 || owner == "" {
 		return out, errors.New("invalid broadcast")
+	}
+	if err := checkBroadcastDraft(&draft); err != nil {
+		return out, err
 	}
 	if a.storeRef() == nil {
 		return out, errors.New("storage unavailable")
@@ -35,12 +38,12 @@ func (a *App) AdminWebBroadcastPreview(ctx context.Context, text string, segment
 	if err != nil {
 		return out, err
 	}
-	known := map[string]bool{bcastSegTrial: true, bcastSegNone: true}
+	known := map[string]bool{bcastSegTrial: true, bcastSegNone: true, bcastSegSoon: true, bcastSegGrace: true}
 	for _, p := range plans {
 		known[bcastSegPlan+p.Code] = true
 	}
 	segs := bcastSegs{}
-	for _, seg := range segments {
+	for _, seg := range draft.Segments {
 		if !known[seg] {
 			return out, errors.New("invalid segment")
 		}
@@ -62,7 +65,8 @@ func (a *App) AdminWebBroadcastPreview(ctx context.Context, text string, segment
 		a.adminBroadcasts = map[string]adminBroadcastPreview{}
 	}
 	for k, v := range a.adminBroadcasts {
-		if !now.Before(v.expires) {
+		// Картинка в памяти одна на сессию: прежний просмотр с ней не нужен.
+		if !now.Before(v.expires) || (v.owner == owner && len(v.draft.Image) > 0) {
 			delete(a.adminBroadcasts, k)
 		}
 	}
@@ -70,7 +74,7 @@ func (a *App) AdminWebBroadcastPreview(ctx context.Context, text string, segment
 		return out, errors.New("too many previews")
 	}
 	a.adminBroadcasts[nonce] = adminBroadcastPreview{
-		text: text, segments: segs, owner: owner, audience: hashBroadcastAudience(ids), expires: now.Add(10 * time.Minute),
+		draft: draft, segments: segs, owner: owner, audience: hashBroadcastAudience(ids), expires: now.Add(10 * time.Minute),
 	}
 	lang := i18n.ContextLanguage(ctx, a.botLang())
 	return model.AdminBroadcastPreview{Nonce: nonce, Count: len(ids), Audience: bcastSegsLabel(lang, segs, plans)}, nil
@@ -114,9 +118,33 @@ func (a *App) AdminWebBroadcastStart(ctx context.Context, nonce, owner string) e
 		}
 	}
 	a.runBroadcast(&bcastJob{
-		Admin: a.cfg.AdminID, Text: p.text, Origin: "web", Label: bcastSegsLabel(a.botLang(), p.segments, plans),
+		Admin: a.cfg.AdminID, Text: p.draft.Text, Origin: "web", Label: bcastSegsLabel(a.botLang(), p.segments, plans),
+		HasImage: len(p.draft.Image) > 0, image: p.draft.Image, ButtonText: p.draft.ButtonText, ButtonURL: p.draft.ButtonURL,
 	}, p.segments, &p.audience)
 	return nil
+}
+
+// AdminWebBroadcastTest отправляет рассылку одному администратору — ровно в
+// том виде, в каком её получат люди. plain — Telegram не принял разметку.
+func (a *App) AdminWebBroadcastTest(ctx context.Context, draft model.AdminBroadcastDraft) (plain bool, err error) {
+	if a.msg == nil || a.cfg == nil || a.cfg.AdminID == 0 {
+		return false, errors.New("unavailable")
+	}
+	draft.Text = strings.TrimSpace(draft.Text)
+	if err := checkBroadcastDraft(&draft); err != nil {
+		return false, err
+	}
+	admin := &model.User{TelegramID: a.cfg.AdminID}
+	if st := a.storeRef(); st != nil {
+		if u, err := st.GetUser(ctx, a.cfg.AdminID); err == nil && u != nil {
+			admin = u
+		}
+	}
+	res, err := a.msg.SendPost(ctx, a.cfg.AdminID, telegramPost{
+		Text:  a.applyPremium(a.expandBroadcastVars(draft.Text, admin, a.lang(a.cfg.AdminID))),
+		Image: draft.Image, Rows: linkButtonRows(draft.ButtonText, draft.ButtonURL),
+	})
+	return res.Plain, err
 }
 
 func (a *App) AdminWebBroadcastStop() error {

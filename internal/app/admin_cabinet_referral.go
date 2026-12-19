@@ -62,9 +62,14 @@ func (a *App) AdminWebReferralTop(ctx context.Context, order string) ([]model.Ad
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]int64, len(rows))
+	for i := range rows {
+		ids[i] = rows[i].TelegramID
+	}
+	ref := a.userRefs(ctx, st, ids)
 	out := make([]model.AdminWebReferralTopRow, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, model.AdminWebReferralTopRow{ID: strconv.FormatInt(r.TelegramID, 10), Username: r.Username, Name: r.FirstName,
+		out = append(out, model.AdminWebReferralTopRow{ID: strconv.FormatInt(r.TelegramID, 10), Username: r.Username, Name: r.FirstName, Email: ref(r.TelegramID).Email,
 			Invited: r.Invited, Paid: r.Paid, Earned: kopecksToRub(r.Earned)})
 	}
 	return out, nil

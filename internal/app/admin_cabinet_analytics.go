@@ -1,52 +1,134 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"time"
 
+	"remnabot/internal/i18n"
 	"remnabot/internal/model"
 )
 
+// analyticsMaxDays — самый длинный период отчёта.
+const analyticsMaxDays = 3660
+
+// AdminWebAnalyticsPeriod — отчёт за период: выручка по дням, сравнение с
+// таким же периодом перед ним, новые клиенты и повторные покупки, тарифы.
+// Даты включительно, по Москве.
 func (a *App) AdminWebAnalyticsPeriod(ctx context.Context, from, to string) (model.AdminWebAnalyticsPeriod, error) {
 	var out model.AdminWebAnalyticsPeriod
-	start, err := time.ParseInLocation("2006-01-02", from, displayTZ)
-	if err != nil || start.Format("2006-01-02") != from {
+	start, err := time.ParseInLocation(time.DateOnly, from, displayTZ)
+	if err != nil || start.Format(time.DateOnly) != from {
 		return out, errors.New("invalid start date")
 	}
-	end, err := time.ParseInLocation("2006-01-02", to, displayTZ)
-	if err != nil || end.Format("2006-01-02") != to || end.Before(start) {
+	last, err := time.ParseInLocation(time.DateOnly, to, displayTZ)
+	if err != nil || last.Format(time.DateOnly) != to || last.Before(start) {
 		return out, errors.New("invalid end date")
 	}
-	end = end.AddDate(0, 0, 1)
 	st := a.storeRef()
 	if st == nil {
 		return out, errors.New("storage unavailable")
 	}
+	out.From, out.To = from, to
+	index := map[string]int{}
+	for day := start; !day.After(last); day = day.AddDate(0, 0, 1) {
+		if len(out.Days) == analyticsMaxDays {
+			return model.AdminWebAnalyticsPeriod{}, errors.New("period too long")
+		}
+		index[day.Format(time.DateOnly)] = len(out.Days)
+		out.Days = append(out.Days, model.AdminAnalyticsDay{Date: day.Format(time.DateOnly)})
+	}
+	end, prevStart := last.AddDate(0, 0, 1), start.AddDate(0, 0, -len(out.Days))
+
 	payments, err := st.PaidPayments(ctx)
 	if err != nil {
 		return out, err
 	}
-	out.From, out.To = from, to
-	payers := map[int64]bool{}
-	for _, p := range payments {
-		at, err := time.Parse(time.RFC3339, p.CreatedAt)
-		if err != nil {
+	sales := make([]datedPayment, 0, len(payments))
+	for i := range payments {
+		at, ok := payStamp(payments[i].CreatedAt)
+		if !ok {
 			out.InvalidDates++
 			continue
 		}
-		if at.Before(start) || !at.Before(end) {
+		sales = append(sales, datedPayment{&payments[i], at})
+	}
+	// Первая покупка человека — новый клиент, остальные — повторные: для этого
+	// оплаты нужны по порядку и с самого начала.
+	slices.SortStableFunc(sales, func(x, y datedPayment) int { return x.at.Compare(y.at) })
+	var payers, prevPayers, bought = map[int64]bool{}, map[int64]bool{}, map[int64]bool{}
+	plans := map[string]*model.AdminAnalyticsPlan{}
+	names := map[string]string{}
+	lang := i18n.ContextLanguage(ctx, a.botLang())
+	for _, p := range sales {
+		purchase := payKindOf(p.Payment) != payKindTopUp
+		first := purchase && !bought[p.TelegramID]
+		if purchase {
+			bought[p.TelegramID] = true
+		}
+		amount, rub := parseAmountRubOnly(p.Amount)
+		if !rub {
+			amount = 0
+		}
+		// Оплата с баланса — не новые деньги: они пришли пополнением.
+		revenue := amount
+		if p.Method == model.PayMethodBalance {
+			revenue = 0
+		}
+		if !p.at.Before(prevStart) && p.at.Before(start) {
+			out.Previous.Payments++
+			out.Previous.Revenue += revenue
+			prevPayers[p.TelegramID] = true
+			out.Previous.AddPurchase(purchase, first)
+		}
+		if p.at.Before(start) || !p.at.Before(end) {
 			continue
 		}
 		out.Payments++
+		out.Revenue += revenue
 		payers[p.TelegramID] = true
-		amount, rub := parseAmountRubOnly(p.Amount)
-		if rub && p.Method != model.PayMethodBalance {
-			out.Revenue += amount
+		out.AddPurchase(purchase, first)
+		day := &out.Days[index[p.at.Format(time.DateOnly)]]
+		day.Payments++
+		day.Revenue += revenue
+		if purchase {
+			name := a.payPlanName(ctx, lang, p.Snapshot, names)
+			plan := plans[name]
+			if plan == nil {
+				plan = &model.AdminAnalyticsPlan{Name: name}
+				plans[name] = plan
+			}
+			plan.Sales++
+			plan.Amount += amount
 		}
 	}
-	out.Payers = len(payers)
-	return out, nil
+	out.Payers, out.Previous.Payers = len(payers), len(prevPayers)
+	out.Plans = make([]model.AdminAnalyticsPlan, 0, len(plans))
+	for _, plan := range plans {
+		out.Plans = append(out.Plans, *plan)
+	}
+	slices.SortFunc(out.Plans, func(x, y model.AdminAnalyticsPlan) int {
+		return cmp.Or(cmp.Compare(y.Amount, x.Amount), cmp.Compare(y.Sales, x.Sales), cmp.Compare(x.Name, y.Name))
+	})
+	err = eachUser(ctx, st, "", func(u *model.User) {
+		at, ok := parseStamp(u.CreatedAt)
+		switch {
+		case !ok || at.Before(prevStart) || !at.Before(end):
+		case at.Before(start):
+			out.Previous.Registered++
+		default:
+			out.Registered++
+		}
+	})
+	return out, err
+}
+
+// datedPayment — платёж с разобранным временем.
+type datedPayment struct {
+	*model.Payment
+	at time.Time
 }
 
 func (a *App) AdminWebAnalytics(ctx context.Context) (model.AdminWebAnalytics, error) {

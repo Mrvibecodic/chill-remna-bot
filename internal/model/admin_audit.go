@@ -1,14 +1,5 @@
 package model
 
-type AdminWebAnalyticsPeriod struct {
-	From         string  `json:"from"`
-	To           string  `json:"to"`
-	Payments     int     `json:"payments"`
-	Payers       int     `json:"payers"`
-	Revenue      float64 `json:"revenue_rub"`
-	InvalidDates int     `json:"invalid_dates"`
-}
-
 type AdminAuditEntry struct {
 	ID        string `json:"id"`
 	ActorID   string `json:"actor_id"`

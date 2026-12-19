@@ -6,11 +6,12 @@ import (
 	"testing"
 
 	"remnabot/internal/i18n"
+	"remnabot/internal/model"
 )
 
 func TestAdminBroadcastPreviewUsesPanelAudience(t *testing.T) {
 	a, _ := bcastSegApp(t, false)
-	preview, err := a.AdminWebBroadcastPreview(i18n.WithLanguage(context.Background(), "en"), "test message", []string{bcastSegNone}, "session-a")
+	preview, err := a.AdminWebBroadcastPreview(i18n.WithLanguage(context.Background(), "en"), model.AdminBroadcastDraft{Text: "test message", Segments: []string{bcastSegNone}}, "session-a")
 	if err != nil || preview.Count != 3 || preview.Audience != i18n.T("en", "bcast.seg_none") {
 		t.Fatalf("preview: %+v, err=%v", preview, err)
 	}
@@ -26,7 +27,7 @@ func TestAdminBroadcastRejectsAnotherSessionAndChangedAudience(t *testing.T) {
 	if err := st.UpsertUser(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	preview, err := a.AdminWebBroadcastPreview(ctx, "msg {id}", nil, "session-a")
+	preview, err := a.AdminWebBroadcastPreview(ctx, model.AdminBroadcastDraft{Text: "msg {id}"}, "session-a")
 	if err != nil || preview.Count != 1 {
 		t.Fatalf("preview: %+v, err=%v", preview, err)
 	}

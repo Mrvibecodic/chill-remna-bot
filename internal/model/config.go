@@ -293,8 +293,12 @@ type AdminWebUser struct {
 	ID                  string `json:"id"`
 	Username            string `json:"username"`
 	Name                string `json:"name"`
+	Email               string `json:"email,omitempty"`
 	Blocked             bool   `json:"blocked"`
 	SubscriptionExpires string `json:"subscription_expires"`
+	// Trial — подписка пробная; GraceUntil — до какого времени идёт грейс.
+	Trial      bool   `json:"trial,omitempty"`
+	GraceUntil string `json:"grace_until,omitempty"`
 }
 
 type AdminAccessResult struct {
@@ -380,12 +384,12 @@ type AdminYooMoneyUpdate struct {
 }
 
 type AdminWebPayment struct {
-	ID        string `json:"id"`
-	UserID    string `json:"user_id"`
-	Method    string `json:"method"`
-	Amount    string `json:"amount"`
-	Status    string `json:"status"`
-	CreatedAt string `json:"created_at"`
+	ID        string       `json:"id"`
+	User      AdminUserRef `json:"user"`
+	Method    string       `json:"method"`
+	Amount    string       `json:"amount"`
+	Status    string       `json:"status"`
+	CreatedAt string       `json:"created_at"`
 }
 
 type AdminWebAnalytics struct {
@@ -415,6 +419,8 @@ type AdminWebDashboard struct {
 	NoSub   int `json:"no_sub"`
 	Blocked int `json:"blocked"`
 	Pending int `json:"pending"`
+	// Expiring — подписка кончается в ближайшие дни (часть действующих).
+	Expiring int `json:"expiring"`
 	// Grace — в грейсе: оплаченный срок кончился, доступ продлён грейсом.
 	Grace        int  `json:"grace"`
 	GraceEnabled bool `json:"grace_enabled"`
@@ -470,15 +476,15 @@ type AdminWebUserPayments struct {
 }
 
 type AdminWebP2PRequest struct {
-	ID        string `json:"id"`
-	UserID    string `json:"user_id"`
-	Price     string `json:"price"`
-	Months    int    `json:"months"`
-	Purpose   string `json:"purpose"`
-	Status    string `json:"status"`
-	CreatedAt string `json:"created_at"`
-	Receipt   string `json:"receipt"`
-	IsTopUp   bool   `json:"is_topup"`
+	ID        string       `json:"id"`
+	User      AdminUserRef `json:"user"`
+	Price     string       `json:"price"`
+	Months    int          `json:"months"`
+	Purpose   string       `json:"purpose"`
+	Status    string       `json:"status"`
+	CreatedAt string       `json:"created_at"`
+	Receipt   string       `json:"receipt"`
+	IsTopUp   bool         `json:"is_topup"`
 }
 
 type AdminWebUserDetail struct {
@@ -495,10 +501,22 @@ type AdminWebUserDetail struct {
 	TrafficUsedBytes    string       `json:"traffic_used_bytes,omitempty"`
 	TrafficLimitBytes   string       `json:"traffic_limit_bytes,omitempty"`
 	TrafficNextReset    string       `json:"traffic_next_reset,omitempty"`
-	// Balance — баланс в рублях, пока кошелёк в ходу (как в карточке бота);
+	// Balance — баланс в рублях, BalanceKopecks — он же для правки;
 	// RefEarned — реферальные начисления за всё время, если были.
-	Balance   string `json:"balance,omitempty"`
-	RefEarned string `json:"ref_earned,omitempty"`
+	Balance        string `json:"balance"`
+	BalanceKopecks string `json:"balance_kopecks"`
+	RefEarned      string `json:"ref_earned,omitempty"`
+	// Plan — тариф действующей сделки; пусто — сделок не было.
+	Plan string `json:"plan,omitempty"`
+	// Traffic — трафик-тариф: срока у подписки нет.
+	Traffic bool `json:"traffic_plan,omitempty"`
+	// TrafficBonus — сейчас накинут разовый подарочный трафик.
+	TrafficBonus bool              `json:"traffic_bonus,omitempty"`
+	Referrer     *AdminUserRef     `json:"referrer,omitempty"`
+	Referrals    int               `json:"referrals"`
+	AutoPay      *AdminUserAutoPay `json:"autopay,omitempty"`
+	// PaidUntil — когда кончился оплаченный срок у того, кто в грейсе.
+	PaidUntil string `json:"paid_until,omitempty"`
 }
 
 type AdminGrantPreview struct {

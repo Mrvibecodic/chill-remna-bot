@@ -69,6 +69,9 @@ type Storage interface {
 
 	ListUsers(ctx context.Context, limit, offset int) ([]model.User, int, error)
 	SearchUsers(ctx context.Context, q string, limit, offset int) ([]model.User, int, error)
+	// UserContacts — имя, ник и почта кабинета по номерам; кого нет в базе,
+	// того нет и в ответе.
+	UserContacts(ctx context.Context, ids []int64) (map[int64]model.UserContact, error)
 	SetBlocked(ctx context.Context, telegramID int64, blocked bool) error
 	SetWhitelisted(ctx context.Context, telegramID int64, on bool) error
 	AddWhitelistID(ctx context.Context, telegramID int64) error
@@ -201,6 +204,9 @@ type Storage interface {
 	UsersForNotify(ctx context.Context) ([]model.User, error)
 
 	AddBalance(ctx context.Context, telegramID int64, kopecks int64) error
+	// SwapBalance ставит баланс next, только если сейчас он равен expected;
+	// false — баланс успел измениться или пользователя нет.
+	SwapBalance(ctx context.Context, telegramID int64, expected, next int64) (bool, error)
 
 	DeductBalance(ctx context.Context, telegramID int64, kopecks int64) (bool, error)
 
@@ -617,7 +623,7 @@ func (b *base) ListUsers(ctx context.Context, limit, offset int) ([]model.User, 
 		return nil, 0, err
 	}
 	rows, err := b.db.QueryContext(ctx,
-		"SELECT telegram_id, username, first_name, p2p_approved, blocked, created_at, sub_expire_at, notify_kind FROM users "+
+		"SELECT telegram_id, username, first_name, p2p_approved, blocked, created_at, sub_expire_at, notify_kind, whitelisted, web_approved, web_denied FROM users "+
 			"ORDER BY created_at DESC, telegram_id DESC LIMIT "+b.ph(1)+" OFFSET "+b.ph(2),
 		limit, offset)
 	if err != nil {
@@ -626,13 +632,10 @@ func (b *base) ListUsers(ctx context.Context, limit, offset int) ([]model.User, 
 	defer rows.Close()
 	var out []model.User
 	for rows.Next() {
-		var u model.User
-		var approved, blocked int
-		if err := rows.Scan(&u.TelegramID, &u.Username, &u.FirstName, &approved, &blocked, &u.CreatedAt, &u.SubExpireAt, &u.NotifyKind); err != nil {
+		u, err := scanListedUser(rows)
+		if err != nil {
 			return nil, 0, err
 		}
-		u.P2PApproved = approved != 0
-		u.Blocked = blocked != 0
 		out = append(out, u)
 	}
 	return out, total, rows.Err()
@@ -693,7 +696,7 @@ func (b *base) SearchUsers(ctx context.Context, q string, limit, offset int) ([]
 	}
 	// #nosec G202 -- b.ph выдаёт только placeholder драйвера ($1/?), значения передаются биндовыми параметрами
 	rows, err := b.db.QueryContext(ctx,
-		"SELECT u.telegram_id, u.username, u.first_name, u.p2p_approved, u.blocked, u.created_at, u.sub_expire_at, u.notify_kind "+
+		"SELECT u.telegram_id, u.username, u.first_name, u.p2p_approved, u.blocked, u.created_at, u.sub_expire_at, u.notify_kind, u.whitelisted, u.web_approved, u.web_denied "+
 			from+where+" ORDER BY u.created_at DESC, u.telegram_id DESC LIMIT "+b.ph(n+1)+" OFFSET "+b.ph(n+2),
 		append(args, limit, offset)...)
 	if err != nil {
@@ -702,13 +705,10 @@ func (b *base) SearchUsers(ctx context.Context, q string, limit, offset int) ([]
 	defer rows.Close()
 	var out []model.User
 	for rows.Next() {
-		var u model.User
-		var approved, blocked int
-		if err := rows.Scan(&u.TelegramID, &u.Username, &u.FirstName, &approved, &blocked, &u.CreatedAt, &u.SubExpireAt, &u.NotifyKind); err != nil {
+		u, err := scanListedUser(rows)
+		if err != nil {
 			return nil, 0, err
 		}
-		u.P2PApproved = approved != 0
-		u.Blocked = blocked != 0
 		out = append(out, u)
 	}
 	return out, total, rows.Err()

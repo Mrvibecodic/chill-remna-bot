@@ -42,6 +42,8 @@ type messenger interface {
 	// нельзя отличить «человек заблокировал бота» от временной неудачи, и
 	// такие адресаты тратят по два обращения на каждую рассылку вечно.
 	SendErr(ctx context.Context, chatID int64, text string) (int, error)
+	// SendPost — как SendErr, но с картинкой и кнопками.
+	SendPost(ctx context.Context, chatID int64, post telegramPost) (postResult, error)
 	SendKB(ctx context.Context, chatID int64, text string, rows [][]models.InlineKeyboardButton) int
 	// SendEnt отправляет текст с телеграмными entities (форматирование 1-в-1,
 	// без ParseMode) — для сообщений, набранных админом в клиенте Telegram.
@@ -2587,13 +2589,20 @@ func (m botMessenger) SendKB(ctx context.Context, chatID int64, text string, row
 // Сбой сети или 5xx не значат, что сообщение не дошло, и повтор дал бы дубль.
 // Рассылке дубль хуже недоставки; уведомлениям по-прежнему важнее дойти.
 func (m botMessenger) sendKBErr(ctx context.Context, chatID int64, text string, rows [][]models.InlineKeyboardButton, strict bool) (int, error) {
+	id, _, err := m.sendTextErr(ctx, chatID, text, rows, strict)
+	return id, err
+}
+
+// sendTextErr — sendKBErr, который ещё говорит, что Telegram не принял
+// разметку и текст ушёл без неё (plain).
+func (m botMessenger) sendTextErr(ctx context.Context, chatID int64, text string, rows [][]models.InlineKeyboardButton, strict bool) (id int, plain bool, err error) {
 	rows = fitKeyboard(rows)
 	params := &bot.SendMessageParams{ChatID: chatID, Text: text, ParseMode: models.ParseModeHTML, ProtectContent: protectedCtx(ctx)}
 	if len(rows) > 0 {
 		params.ReplyMarkup = models.InlineKeyboardMarkup{InlineKeyboard: rows}
 	}
 	var msg *models.Message
-	err := m.sendWithRetry(ctx, func() (e error) {
+	err = m.sendWithRetry(ctx, func() (e error) {
 		msg, e = m.b.SendMessage(ctx, params)
 		return e
 	})
@@ -2604,12 +2613,13 @@ func (m botMessenger) sendKBErr(ctx context.Context, chatID int64, text string, 
 		// каждом уведомлении.
 		if errors.Is(err, bot.ErrorForbidden) {
 			m.log.Warn("send message: чат недоступен", "chat_id", chatID)
-			return 0, err
+			return 0, false, err
 		}
 		if strict && !htmlRejected(err) {
 			m.log.Warn("send message", "chat_id", chatID, "err", err)
-			return 0, err
+			return 0, false, err
 		}
+		plain = true
 		params.ParseMode = ""
 		params.Text = stripHTMLTags(text)
 		err = m.sendWithRetry(ctx, func() (e error) {
@@ -2618,11 +2628,11 @@ func (m botMessenger) sendKBErr(ctx context.Context, chatID int64, text string, 
 		})
 		if err != nil {
 			m.log.Error("send message", "err", err)
-			return 0, err
+			return 0, false, err
 		}
 		m.log.Warn("send message: HTML rejected, sent as plain text", "chat_id", chatID)
 	}
-	return msg.ID, nil
+	return msg.ID, plain, nil
 }
 
 func (m botMessenger) SendEnt(ctx context.Context, chatID int64, text string, entities []models.MessageEntity, rows [][]models.InlineKeyboardButton) int {

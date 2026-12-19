@@ -10,6 +10,7 @@ import (
 	"remnabot/internal/i18n"
 	"remnabot/internal/model"
 	"remnabot/internal/remnawave"
+	"remnabot/internal/storage"
 )
 
 func (a *App) AdminWebPanelUserSearch(ctx context.Context, query string) (model.AdminPanelSearchResult, error) {
@@ -74,7 +75,30 @@ func (a *App) AdminWebUserDetail(ctx context.Context, uid int64) (model.AdminWeb
 	if u == nil {
 		return result, errors.New("user not found")
 	}
-	result.User = model.AdminWebUser{ID: strconv.FormatInt(u.TelegramID, 10), Username: u.Username, Name: u.FirstName, Blocked: u.Blocked, SubscriptionExpires: u.SubExpireAt}
+	result.User = model.AdminWebUser{ID: strconv.FormatInt(u.TelegramID, 10), Username: u.Username, Name: u.FirstName, Blocked: u.Blocked,
+		SubscriptionExpires: u.SubExpireAt, Trial: u.NotifyKind == "trial"}
+	ref := a.userRefs(ctx, st, []int64{uid, u.ReferredBy})
+	result.User.Email = ref(uid).Email
+	if u.ReferredBy != 0 {
+		r := ref(u.ReferredBy)
+		result.Referrer = &r
+	}
+	if result.Referrals, err = st.CountReferrals(ctx, uid); err != nil {
+		return result, err
+	}
+	if result.AutoPay, err = adminUserAutoPay(ctx, st, uid); err != nil {
+		return result, err
+	}
+	g, err := st.GetGrace(ctx, uid)
+	if err != nil {
+		return result, err
+	}
+	if g.Active() {
+		result.User.GraceUntil, result.PaidUntil = g.GraceUntil, g.PaidExpire
+	}
+	result.Plan = a.payPlanName(ctx, i18n.ContextLanguage(ctx, a.botLang()), u.Snapshot, map[string]string{})
+	result.Traffic = u.Snapshot.IsTraffic()
+	result.TrafficBonus = u.TrafficBonus != nil
 	result.CreatedAt = u.CreatedAt
 	result.P2PApproved = u.P2PApproved
 	result.WebApproved = u.WebApproved
@@ -83,9 +107,8 @@ func (a *App) AdminWebUserDetail(ctx context.Context, uid int64) (model.AdminWeb
 	if !result.Whitelisted {
 		result.Whitelisted, _ = st.IsWhitelistID(ctx, uid)
 	}
-	if u.Balance != 0 || a.topUpOpen(false) || a.topUpOpen(true) {
-		result.Balance = kopecksToRub(u.Balance)
-	}
+	result.Balance = kopecksToRub(u.Balance)
+	result.BalanceKopecks = strconv.FormatInt(u.Balance, 10)
 	if u.RefEarned > 0 {
 		result.RefEarned = kopecksToRub(u.RefEarned)
 	}
@@ -108,6 +131,16 @@ func (a *App) AdminWebUserDetail(ctx context.Context, uid int64) (model.AdminWeb
 		}
 	}
 	return result, nil
+}
+
+// adminUserAutoPay — автопродление пользователя; nil — не подключено.
+func adminUserAutoPay(ctx context.Context, st storage.Storage, uid int64) (*model.AdminUserAutoPay, error) {
+	ap, err := st.GetAutoPay(ctx, uid)
+	if err != nil || ap == nil {
+		return nil, err
+	}
+	return &model.AdminUserAutoPay{Enabled: ap.Enabled, Method: ap.Method, Title: ap.Title, Months: ap.Months,
+		Amount: strings.TrimSpace(ap.Amount + " " + ap.Currency), LastPayAt: ap.LastPayAt, Fails: ap.Fails, LastError: ap.LastError}, nil
 }
 
 func (a *App) AdminWebSetCabinetApproval(ctx context.Context, uid int64, approved bool) error {
@@ -210,39 +243,6 @@ func (a *App) AdminWebDeleteUser(ctx context.Context, uid int64, deleteSub bool)
 		return result, errors.New("operation partially failed")
 	}
 	return result, nil
-}
-
-// AdminWebUser deliberately exposes only the fields needed by this screen.
-func (a *App) AdminWebUsers(ctx context.Context, query string, page int) ([]model.AdminWebUser, int, error) {
-	if page < 0 || page > 100000 || len(query) > 200 {
-		return nil, 0, errors.New("invalid query")
-	}
-	st := a.storeRef()
-	if st == nil {
-		return nil, 0, errors.New("storage unavailable")
-	}
-	query = strings.TrimSpace(query)
-	var total int
-	var out []model.AdminWebUser
-	var users []model.User
-	var n int
-	var err error
-	if query != "" {
-		users, n, err = st.SearchUsers(ctx, query, 20, page*20)
-	} else {
-		users, n, err = st.ListUsers(ctx, 20, page*20)
-	}
-	if err != nil {
-		return nil, 0, err
-	}
-	total = n
-	for _, u := range users {
-		out = append(out, model.AdminWebUser{ID: strconv.FormatInt(u.TelegramID, 10), Username: u.Username, Name: u.FirstName, Blocked: u.Blocked, SubscriptionExpires: u.SubExpireAt})
-	}
-	if out == nil {
-		out = []model.AdminWebUser{}
-	}
-	return out, total, nil
 }
 
 func (a *App) AdminWebSetUserAccess(ctx context.Context, uid int64, target string, blocked bool) (model.AdminAccessResult, error) {

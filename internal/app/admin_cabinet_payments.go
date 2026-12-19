@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"html"
-	"strconv"
 	"strings"
 	"time"
 
@@ -142,11 +141,7 @@ func (a *App) AdminWebPaymentsByExternalID(ctx context.Context, page int, extern
 	if err != nil {
 		return nil, 0, err
 	}
-	out := make([]model.AdminWebPayment, 0, len(payments))
-	for _, p := range payments {
-		out = append(out, model.AdminWebPayment{ID: strconv.FormatInt(p.ID, 10), UserID: strconv.FormatInt(p.TelegramID, 10), Method: p.Method, Amount: p.Amount, Status: p.Status, CreatedAt: p.CreatedAt})
-	}
-	return out, total, nil
+	return a.adminPayments(ctx, st, payments), total, nil
 }
 
 func (a *App) AdminWebPayments(ctx context.Context, page int, userID int64) ([]model.AdminWebPayment, int, error) {
@@ -168,11 +163,7 @@ func (a *App) AdminWebPayments(ctx context.Context, page int, userID int64) ([]m
 	if err != nil {
 		return nil, 0, err
 	}
-	out := make([]model.AdminWebPayment, 0, len(payments))
-	for _, p := range payments {
-		out = append(out, model.AdminWebPayment{ID: strconv.FormatInt(p.ID, 10), UserID: strconv.FormatInt(p.TelegramID, 10), Method: p.Method, Amount: p.Amount, Status: p.Status, CreatedAt: p.CreatedAt})
-	}
-	return out, total, nil
+	return a.adminPayments(ctx, st, payments), total, nil
 }
 
 func (a *App) AdminWebUserPayments(ctx context.Context, uid int64, page int) (model.AdminWebUserPayments, error) {
@@ -203,10 +194,7 @@ func (a *App) AdminWebUserPayments(ctx context.Context, uid int64, page int) (mo
 	out.Total = total
 	out.Page = page
 	out.TotalsTruncated = total > userPaysTotalsLimit
-	out.Items = make([]model.AdminWebPayment, 0, len(items))
-	for _, p := range items {
-		out.Items = append(out.Items, model.AdminWebPayment{ID: strconv.FormatInt(p.ID, 10), UserID: strconv.FormatInt(p.TelegramID, 10), Method: p.Method, Amount: p.Amount, Status: p.Status, CreatedAt: p.CreatedAt})
-	}
+	out.Items = a.adminPayments(ctx, st, items)
 	return out, nil
 }
 
@@ -241,7 +229,7 @@ func (a *App) AdminWebPayment(ctx context.Context, id int64) (*model.AdminWebPay
 		kindLabel = "pack"
 	}
 	return &model.AdminWebPaymentDetail{
-		AdminWebPayment: model.AdminWebPayment{ID: strconv.FormatInt(p.ID, 10), UserID: strconv.FormatInt(p.TelegramID, 10), Method: p.Method, Amount: p.Amount, Status: p.Status, CreatedAt: p.CreatedAt},
+		AdminWebPayment: a.adminPayments(ctx, st, []model.Payment{*p})[0],
 		Kind:            kindLabel, Term: stripHTMLTags(term), Terms: terms, PlanName: a.payPlanName(ctx, lang, p.Snapshot, map[string]string{}),
 		Comment: p.Comment, ExternalID: p.ExtID, Snapshot: p.Snapshot,
 		CanResendSubscription: canResendSubscription(p), CanResendReceipt: canResendReceipt(p),

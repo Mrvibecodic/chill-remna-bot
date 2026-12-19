@@ -65,6 +65,8 @@ type fakeMsg struct {
 	forbidden map[int64]bool
 	// sendErrs — чем Telegram ответит SendErr на этот чат.
 	sendErrs map[int64]error
+	// posts — что ушло через SendPost.
+	posts []telegramPost
 	// onSendErr зовётся перед каждой отправкой SendErr.
 	onSendErr func(chatID int64)
 	// edited — тексты, на которые правились сообщения (EditText).
@@ -206,6 +208,17 @@ func (f *fakeMsg) SendErr(_ context.Context, chatID int64, text string) (int, er
 		return 0, errors.New("не доставлено")
 	}
 	return id, nil
+}
+func (f *fakeMsg) SendPost(ctx context.Context, chatID int64, post telegramPost) (postResult, error) {
+	id, err := f.SendErr(ctx, chatID, post.Text)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.posts = append(f.posts, post)
+	res := postResult{ID: id, FileID: post.FileID}
+	if err == nil && len(post.Image) > 0 {
+		res.FileID = "file-1"
+	}
+	return res, err
 }
 func (f *fakeMsg) SendKB(ctx context.Context, _ int64, text string, rows [][]models.InlineKeyboardButton) int {
 	if f.failIcons && rowsHaveIcon(rows) {
@@ -1604,6 +1617,35 @@ func (s *fakeStore) AddBalance(_ context.Context, id int64, kopecks int64) error
 	}
 	s.users[id].Balance += kopecks
 	return nil
+}
+func (s *fakeStore) SwapBalance(_ context.Context, id, expected, next int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.users[id]
+	if u == nil || u.Balance != expected {
+		return false, nil
+	}
+	u.Balance = next
+	return true, nil
+}
+func (s *fakeStore) UserContacts(_ context.Context, ids []int64) (map[int64]model.UserContact, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[int64]model.UserContact{}
+	for _, id := range ids {
+		u := s.users[id]
+		if u == nil {
+			continue
+		}
+		c := model.UserContact{Name: u.FirstName, Username: u.Username}
+		for _, w := range s.webUsers {
+			if w.TgID == id {
+				c.Email = w.Email
+			}
+		}
+		out[id] = c
+	}
+	return out, nil
 }
 func (s *fakeStore) DeductBalance(_ context.Context, id int64, kopecks int64) (bool, error) {
 	s.mu.Lock()

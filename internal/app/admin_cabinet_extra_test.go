@@ -354,7 +354,7 @@ func TestAdminWebUserPaymentsScopedAndPaged(t *testing.T) {
 		t.Fatalf("first: %+v %v", first, err)
 	}
 	second, err := a.AdminWebUserPayments(ctx, -123, 1)
-	if err != nil || len(second.Items) != 2 || second.Items[0].UserID != "-123" {
+	if err != nil || len(second.Items) != 2 || second.Items[0].User.ID != "-123" {
 		t.Fatalf("second: %+v %v", second, err)
 	}
 	if _, err := a.AdminWebUserPayments(ctx, 456, 0); err == nil {
@@ -379,8 +379,8 @@ func TestAdminWebPaymentsFilterAndPagination(t *testing.T) {
 		t.Fatalf("filtered page: total=%d items=%d err=%v", total, len(items), err)
 	}
 	for _, item := range items {
-		if item.UserID != "-123" {
-			t.Fatalf("unexpected user: %s", item.UserID)
+		if item.User.ID != "-123" {
+			t.Fatalf("unexpected user: %s", item.User.ID)
 		}
 	}
 	_, total, err = a.AdminWebPayments(ctx, 0, 0)

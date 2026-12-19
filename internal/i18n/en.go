@@ -1401,6 +1401,8 @@ var en = map[string]string{
 	"bcast.seg_all":                "Everyone",
 	"bcast.seg_trial":              "🎁 Trial",
 	"bcast.seg_none":               "No subscription",
+	"bcast.seg_soon":               "⏳ Expires within 3 days",
+	"bcast.seg_grace":              "🕊 In grace",
 	"bcast.panel_failed":           "❌ Could not check subscriptions with the panel, the broadcast was not started. Try again later.",
 	"bcast.audience_changed":       "⚠️ The recipient list changed. Open a new preview.",
 	"bcast.progress_failed":        "⚠️ The broadcast stopped because the job or its progress could not be saved.",
