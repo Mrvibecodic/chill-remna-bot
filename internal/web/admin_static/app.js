@@ -24,12 +24,26 @@ function setBadge(id, count) {
     badge.textContent = count > 99 ? '99+' : String(count);
   }
 }
-const requestCounts = {cabinet: 0, p2p: 0};
-on('access-requests-count', ({kind, total}) => {
-  requestCounts[kind] = total;
-  setBadge('requests', requestCounts.cabinet + requestCounts.p2p);
+on('pending', counts => {
+  setBadge('requests', counts.cabinet + counts.p2p_access);
+  setBadge('p2p', counts.p2p);
 });
-on('p2p-count', count => setBadge('p2p', count));
+
+// Заявки приходят, пока кабинет открыт: счётчики обновляются сами, пока
+// вкладка на виду.
+const PENDING_POLL = 30000;
+let pendingPolling = false;
+async function pollPending() {
+  if (pendingPolling || adminSession !== 'open' || document.hidden) return;
+  pendingPolling = true;
+  try {
+    setPending(await request('/api/admin/pending-counts', undefined, {background: true}));
+  } catch (_) { /* следующий опрос через полминуты */ } finally {
+    pendingPolling = false;
+  }
+}
+setInterval(pollPending, PENDING_POLL);
+document.addEventListener('visibilitychange', pollPending);
 
 // Название сервиса из оформления клиентских страниц: шапка меню, страница
 // входа и заголовок вкладки. Пустое название — без подписи.
@@ -56,8 +70,32 @@ function closeDrawer() {
   document.body.classList.remove('drawer-open');
   el('burger').setAttribute('aria-expanded', 'false');
 }
-function openSection(id, focus = true) {
-  const s = adminSectionByID.get(id) || adminSectionByID.get('overview');
+// Адрес в строке браузера: каждый раздел и карточка пользователя — запись
+// истории, поэтому «Назад» ведёт к прошлому экрану, а не из кабинета.
+let shownAddress = null;
+function setAddress(hash, state = null, replace = false) {
+  if (location.hash !== hash) {
+    if (replace) history.replaceState(history.state, '', hash);
+    else history.pushState(state, '', hash);
+  }
+  shownAddress = {hash, state: history.state};
+}
+// Уход с адреса карточки: если её открыли из кабинета — шаг назад, а если по
+// ссылке — адрес списка.
+let leaving = false;
+function leaveAddress(fallback) {
+  if (history.state?.card) {
+    leaving = true;
+    history.back();
+  } else setAddress(fallback, null, true);
+}
+function currentAddress() {
+  const [id, param = ''] = location.hash.slice(1).split('/');
+  return {id, param};
+}
+
+function showSection(id, focus = false) {
+  const s = adminSectionByID.get(id);
   const reopen = adminCurrentSection === s.id;
   adminCurrentSection = s.id;
   for (const [key, pane] of sectionPanes) pane.hidden = key !== s.id;
@@ -70,16 +108,34 @@ function openSection(id, focus = true) {
   const title = el('section-title');
   title.textContent = t(s.title);
   updateDocumentTitle();
-  if (location.hash !== '#' + s.id) history.replaceState(null, '', '#' + s.id);
   closeDrawer();
   if (!reopen) window.scrollTo({top: 0});
   if (focus) title.focus({preventScroll: true});
-  if (s.reloadOnOpen && s.loaded) loadSection(s, true);
-  else loadSection(s);
+  loadSection(s, s.reloadOnOpen && s.loaded);
+}
+// Переход в раздел. param — часть адреса после «/»: отбор или карточка
+// в «Пользователях».
+function openSection(id, focus = true, param = '') {
+  const s = adminSectionByID.get(id) || adminSectionByID.get('overview');
+  setAddress('#' + s.id + (param ? '/' + param : ''));
+  s.route?.(param);
+  showSection(s.id, focus);
 }
 window.addEventListener('hashchange', () => {
-  const id = location.hash.slice(1);
-  if (id && id !== adminCurrentSection && adminSectionByID.has(id)) openSection(id, false);
+  const back = leaving;
+  leaving = false;
+  const {id, param} = currentAddress();
+  if (!adminSession || !adminSectionByID.has(id)) return;
+  // «Назад» при открытом окне или меню закрывает их, а не раздел под ними.
+  const dialogs = document.querySelectorAll('dialog[open]');
+  const drawer = document.body.classList.contains('drawer-open');
+  if (!back && shownAddress && (dialogs.length || drawer)) {
+    setAddress(shownAddress.hash, shownAddress.state);
+    if (dialogs.length) dialogs[dialogs.length - 1].dispatchEvent(new Event('cancel', {cancelable: true}));
+    else closeDrawer();
+    return;
+  }
+  openSection(id, false, param);
 });
 
 const SECTION_ORDER = ['overview', 'users', 'requests', 'access', 'invites', 'whitelist',
@@ -91,6 +147,48 @@ function sectionRank(s) {
   const i = SECTION_ORDER.indexOf(s.id);
   return i < 0 ? SECTION_ORDER.length : i;
 }
+// Поиск по меню: по названию раздела и подписям его карточек, полей и
+// переключателей — «логотип» находит «Оформление».
+function buildNavSearch(nav) {
+  const words = new Map();
+  for (const s of adminSections) {
+    const labels = s.cards.flatMap(part => [...part.querySelectorAll('h2, h3, .field-label, .check > span, summary')]);
+    words.set(s.id, [t(s.title), ...labels.map(label => label.textContent)].join(' ').toLowerCase());
+  }
+  const input = h('input', {type: 'search', placeholder: t('Найти раздел'), 'aria-label': t('Найти раздел'), autocomplete: 'off'});
+  const nothing = muted(t('Ничего не найдено.'));
+  nothing.hidden = true;
+  const find = () => {
+    const query = input.value.trim().toLowerCase();
+    let found = 0;
+    for (const item of nav.children) {
+      if (item.classList.contains('grp')) {
+        item.hidden = query !== '';
+        continue;
+      }
+      const match = words.get(item.dataset.section).includes(query);
+      item.hidden = !match;
+      if (match) found++;
+    }
+    nothing.hidden = found > 0;
+  };
+  const clear = () => {
+    input.value = '';
+    find();
+  };
+  input.oninput = find;
+  input.onkeydown = event => {
+    if (event.key === 'Enter') nav.querySelector('a:not([hidden])')?.click();
+    else if (event.key === 'Escape' && input.value) {
+      event.stopPropagation();
+      clear();
+    }
+  };
+  nav.addEventListener('click', clear);
+  nav.before(h('label', {class: 'search nav-search'}, icon('search'), input));
+  nav.after(nothing);
+}
+
 function buildNavigation() {
   const nav = el('nav');
   for (const [group, label] of ADMIN_GROUPS) {
@@ -98,7 +196,7 @@ function buildNavigation() {
     if (!items.length) continue;
     if (label) nav.append(h('div', {class: 'grp', text: t(label)}));
     for (const s of items) {
-      const link = h('a', {class: 'nav', href: '#' + s.id}, icon(s.icon), h('span', {text: t(s.title)}));
+      const link = h('a', {class: 'nav', href: '#' + s.id, dataset: {section: s.id}}, icon(s.icon), h('span', {text: t(s.title)}));
       link.onclick = event => {
         event.preventDefault();
         openSection(s.id);
@@ -107,6 +205,7 @@ function buildNavigation() {
       nav.append(link);
     }
   }
+  buildNavSearch(nav);
   const bottom = el('bottom');
   for (const [id, label] of BOTTOM_NAV) {
     const s = adminSectionByID.get(id);
@@ -155,17 +254,77 @@ function storedTheme() {
 }
 applyTheme(storedTheme());
 
+// Вход выполнен: первый — собирает кабинет; повторный, когда сеанс кончился, —
+// убирает окно входа, а открытый раздел и набранное в нём остаются.
 async function enter() {
+  const session = await request('/api/admin/session');
+  adminCSRF = session.csrf_token;
+  adminSession = 'open';
+  el('session-info').textContent = t('Сессия до ') + dateTime(session.expires_at);
+  if (relogin) {
+    closeRelogin();
+    return;
+  }
   el('login').hidden = true;
   el('app').hidden = false;
   if (!sectionPanes.size) buildNavigation();
   request('/api/admin/config').then(config => applyBrand(config.name)).catch(() => {});
-  const id = location.hash.slice(1);
-  openSection(adminSectionByID.has(id) ? id : 'overview', false);
-  request('/api/admin/session').then(session => {
-    const expiry = new Date(session.expires_at);
-    el('session-info').textContent = Number.isNaN(expiry.valueOf()) ? '' : t('Сессия до ') + expiry.toLocaleString(document.documentElement.lang);
-  }).catch(() => {});
+  const {id, param} = currentAddress();
+  const known = adminSectionByID.has(id);
+  if (!known) setAddress('#overview', null, true);
+  openSection(known ? id : 'overview', false, known ? param : '');
+  pollPending();
+}
+
+// Сеанс кончился посреди работы: вход открывается окном поверх всего, даже
+// других окон. read — не прочитался раздел: после входа он перечитывается.
+let relogin = null;
+on('session-lost', ({read}) => {
+  if (relogin) {
+    relogin.read ||= read;
+    return;
+  }
+  adminSession = 'lost';
+  const dialog = h('dialog', {class: 'relogin', 'aria-label': t('Вход')});
+  dialog.addEventListener('cancel', event => event.preventDefault());
+  relogin = {dialog, read, home: document.createComment('login')};
+  loginBox.replaceWith(relogin.home);
+  dialog.append(loginBox);
+  document.body.append(dialog);
+  showLogin(t('Сеанс закончился. Войдите снова — всё, что вы набрали, останется на месте.'));
+  dialog.showModal();
+  el('username').focus();
+});
+function closeRelogin() {
+  const {dialog, read, home} = relogin;
+  relogin = null;
+  loginBox.hidden = true;
+  home.replaceWith(loginBox);
+  dialog.close();
+  dialog.remove();
+  toast(read ? t('Вы снова вошли.') : t('Вы снова вошли. Повторите последнее действие.'));
+  const s = adminSectionByID.get(adminCurrentSection);
+  if (read && s) loadSection(s, true);
+  pollPending();
+}
+
+const loginBox = el('login');
+let loginReady = false;
+// Страница входа: способы входа подключаются один раз.
+async function showLogin(message = '') {
+  loginBox.hidden = false;
+  el('login-note').textContent = message;
+  el('error').textContent = '';
+  if (loginReady) return;
+  loginReady = true;
+  try {
+    const config = await request('/api/admin/config');
+    applyBrand(config.name);
+    await setupTelegram(config);
+  } catch (_) {
+    loginReady = false;
+    el('error').textContent = t('Кабинет недоступен.');
+  }
 }
 
 async function setupTelegram(config) {
@@ -203,7 +362,6 @@ window.adminTelegram = async function(user) {
   try {
     adminCSRF = (await request('/api/admin/auth/csrf')).csrf_token;
     await request('/api/admin/auth/telegram', user);
-    adminCSRF = (await request('/api/admin/session')).csrf_token;
     await enter();
   } catch (e) {
     el('error').textContent = t('Не удалось войти через Telegram.');
@@ -222,7 +380,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       adminCSRF = (await request('/api/admin/auth/csrf')).csrf_token;
       await request('/api/admin/auth/password', {login: el('username').value, password: el('password').value});
       el('password').value = '';
-      adminCSRF = (await request('/api/admin/session')).csrf_token;
       await enter();
     } catch (e) {
       el('error').textContent = t('Не удалось войти.');
@@ -249,19 +406,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
   el('scrim').onclick = closeDrawer;
   document.addEventListener('keydown', event => { if (event.key === 'Escape') closeDrawer(); });
-  for (const link of document.querySelectorAll('.lang a')) link.href = link.getAttribute('href') + location.hash;
+  // Смена языка открывает тот же раздел: адрес берётся в момент нажатия.
+  for (const link of document.querySelectorAll('.lang a')) {
+    const base = link.getAttribute('href');
+    link.addEventListener('click', () => { link.href = base + location.hash; });
+  }
   try {
-    adminCSRF = (await request('/api/admin/session')).csrf_token;
     await enter();
   } catch (e) {
-    el('login').hidden = false;
-    try {
-      adminCSRF = (await request('/api/admin/auth/csrf')).csrf_token;
-      const config = await request('/api/admin/config');
-      applyBrand(config.name);
-      await setupTelegram(config);
-    } catch (_) {
-      el('error').textContent = t('Кабинет недоступен.');
-    }
+    await showLogin();
   }
 });

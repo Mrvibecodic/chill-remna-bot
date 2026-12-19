@@ -58,10 +58,10 @@ function paymentDetailButton(payment, row) {
       const kinds = {subscription: t('Подписка'), topup: t('Пополнение баланса'), trial: t('Пробный период'), grant: t('Выдано администратором'),
         balance: t('Покупка с баланса'), pack: t('Пакет трафика'), pack_refund: t('Возврат за пакет на баланс')};
       const kv = h('dl', {class: 'kv'});
-      for (const [label, value] of [['Тип', kinds[data.kind] || data.kind], ['Пользователь', data.user_id], ['Дата', data.created_at], ['Статус', paymentStatusLabel(data.status)],
-        ['Способ', data.method], ['Сумма', data.amount], ['Срок', data.term], ['Тариф', data.plan_name], ['Стратегия', data.snapshot?.strategy],
+      for (const [label, value] of [['Тип', kinds[data.kind] || data.kind], ['Пользователь', personLink(data.user)], ['Дата', dateTime(data.created_at)], ['Статус', paymentStatusLabel(data.status)],
+        ['Способ', methodName(data.method)], ['Сумма', data.amount], ['Срок', data.term], ['Тариф', data.plan_name], ['Стратегия', data.snapshot?.strategy],
         ['Комментарий', data.comment], ['Внешний номер', data.external_id]]) {
-        if (value !== undefined && value !== null && value !== '') kv.append(h('dt', {text: t(label)}), h('dd', {text: String(value)}));
+        if (value !== undefined && value !== null && value !== '') kv.append(h('dt', {text: t(label)}), h('dd', {}, value instanceof Node ? value : String(value)));
       }
       box.append(kv);
       for (const line of data.terms || []) box.append(text('p', line));
@@ -80,9 +80,10 @@ function paymentDetailButton(payment, row) {
   };
   return details;
 }
-function paymentRow(payment, main, sub) {
+// sub — подпись строки: текст или элементы (имя плательщика ссылкой).
+function paymentRow(payment, main, ...sub) {
   const row = h('div', {class: 'row pay-row'},
-    h('div', {class: 'row-main'}, h('b', {text: main}), h('span', {class: 'muted', text: sub})),
+    h('div', {class: 'row-main'}, h('b', {text: main}), h('span', {class: 'muted'}, ...sub)),
     h('div', {class: 'row-side'}, paymentStatusPill(payment.status)));
   row.append(paymentDetailButton(payment, row));
   return row;
@@ -106,7 +107,7 @@ function paymentRow(payment, main, sub) {
   }
   function updatePaymentSearchMode() {
     clearPaymentMatches();
-    paymentUser.placeholder = paymentSearchMode.value === 'user_id' ? t('Имя, @username или Telegram ID') : t('Внешний номер');
+    paymentUser.placeholder = paymentSearchMode.value === 'user_id' ? t('Имя, @username, почта или ID') : t('Внешний номер');
     paymentUser.setAttribute('aria-label', paymentUser.placeholder);
   }
   updatePaymentSearchMode();
@@ -148,8 +149,7 @@ function paymentRow(payment, main, sub) {
     paymentMatches.append(muted(t('Выберите пользователя для просмотра платежей.')));
     const list = h('div', {class: 'chips-list'});
     for (const user of users) {
-      const label = [user.name, user.username ? '@' + user.username : '', user.id].filter(Boolean).join(' · ');
-      list.append(button(label, () => choose(user), 'btn sec sm'));
+      list.append(button(personName(user) + ' · ' + personNote(user), () => choose(user), 'btn sec sm'));
     }
     paymentMatches.append(list);
     if (page > 0 || (page + 1) * 20 < data.total) {
@@ -189,7 +189,7 @@ function paymentRow(payment, main, sub) {
     if (!current()) return;
     paymentItems.replaceChildren();
     for (const payment of data.items || []) {
-      paymentItems.append(paymentRow(payment, payment.amount + ' · ' + payment.method, t('Пользователь ') + payment.user_id + ' · ' + payment.created_at));
+      paymentItems.append(paymentRow(payment, (payment.amount || '—') + ' · ' + methodName(payment.method), personLink(payment.user), ' · ' + dateTime(payment.created_at)));
     }
     if (!data.items.length) paymentItems.append(muted(t('Платежей нет')));
     payPages.show(page, data.total);
@@ -212,7 +212,7 @@ function paymentRow(payment, main, sub) {
       const d = await request('/api/admin/payment-log?query=' + encodeURIComponent(query));
       payLogResults.replaceChildren(text('p', t('Найдено записей: ') + d.items.length + (d.limit_reached ? t(' (показаны первые 2000)') : '')));
       for (const item of d.items) {
-        payLogResults.append(h('div', {class: 'log-row'}, h('span', {class: 'mono', text: item.created_at}), h('b', {text: item.method + ' · ' + item.stage}),
+        payLogResults.append(h('div', {class: 'log-row'}, h('span', {class: 'mono', text: dateTime(item.created_at)}), h('b', {text: methodName(item.method) + ' · ' + item.stage}),
           h('span', {class: 'muted', text: t('ID: ') + item.user_id + ' · ' + item.external_id + ' · ' + item.detail})));
       }
     } catch (e) {
@@ -254,7 +254,7 @@ function paymentRow(payment, main, sub) {
     try {
       const {days, total, rows, items} = await request('/api/admin/payment-log/errors');
       payErrorsStatus.textContent = t('Ошибок за последние ') + days + t(' дней: ') + total + '.' + (rows < total ? t(' Сводка составлена по ') + rows + t(' из ') + total + t(' записей.') : '');
-      for (const {method, stage, count} of items) payErrorsList.append(text('li', method + ' · ' + stage + ' · ' + count));
+      for (const {method, stage, count} of items) payErrorsList.append(text('li', methodName(method) + ' · ' + stage + ' · ' + count));
     } catch (_) {
       payErrorsStatus.textContent = t('Не удалось загрузить сводку по ошибкам платежей.');
     } finally {

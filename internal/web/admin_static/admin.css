@@ -210,6 +210,9 @@ details.card.fold > summary + .muted { margin-top: -6px; font-size: 13.5px; }
 .row-main .pill { align-self: flex-start; }
 .row-main span { font-size: 13.5px; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 4px 0 12px; font-size: 14.5px; }
+/* Имя пользователя ссылкой на его карточку. */
+.person { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-align: inherit; overflow-wrap: anywhere; }
+.person:hover { text-decoration: underline; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; text-align: right; font-weight: 550; overflow-wrap: anywhere; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 4px 0 14px; }
@@ -222,6 +225,31 @@ details.card.fold > summary + .muted { margin-top: -6px; font-size: 13.5px; }
 .bars-h { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; }
 .bar-row { display: grid; grid-template-columns: minmax(90px, 140px) 1fr 44px; align-items: center; gap: 10px; font-size: 14px; }
 .bar-row b { text-align: right; color: var(--muted); font-weight: 500; }
+.plan-sales .bar-row { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 116px; }
+.bad-text { color: var(--bad); }
+/* Столбики выручки: подпись шкалы над линией, столбик тянется от нуля. */
+.chart { margin: 14px 0 4px; }
+.chart-plot { position: relative; height: 200px; margin-top: 18px; }
+.chart-line { position: absolute; left: 0; right: 0; border-top: 1px solid var(--stroke); pointer-events: none; }
+.chart-line span { position: absolute; left: 0; bottom: 2px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chart-bars, .chart-axis { display: flex; gap: 2px; padding-left: 62px; }
+.chart-bars { position: absolute; inset: 0; }
+.chart-bar { flex: 1 1 0; min-width: 0; display: flex; align-items: flex-end; justify-content: center; }
+.chart-bar i { display: block; width: 100%; max-width: 24px; background: var(--accent); border-radius: 4px 4px 0 0; }
+.chart-bar:hover i { filter: brightness(1.15); }
+.chart-axis { margin-top: 6px; }
+.chart-axis span { flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: visible; display: flex; justify-content: center; }
+.chart-tip { position: absolute; bottom: calc(100% - 10px); z-index: 2; display: flex; flex-direction: column; gap: 1px; padding: 8px 12px; border-radius: 10px; background: var(--surface);
+  border: 1px solid var(--stroke-strong); box-shadow: 0 8px 24px rgba(0, 0, 0, .16); font-size: 13px; white-space: nowrap; pointer-events: none; }
+.chart-tip span { color: var(--muted); }
+.chart-table { margin-top: 10px; }
+.chart-table table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+.chart-table :is(th, td) { text-align: right; padding: 7px 0; border-top: 1px solid var(--stroke); }
+.chart-table :is(th, td):first-child { text-align: left; }
+.chart-table th { color: var(--muted); font-weight: 600; border-top: 0; }
+.receipt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 4px; }
+.receipt img { flex: 0 0 auto; max-width: 100%; max-height: 420px; border-radius: 10px; border: 1px solid var(--stroke); }
+.audit-target { font-weight: 400; }
 details.group { border: 1px solid var(--stroke); border-radius: 12px; padding: 0 14px; margin: 10px 0; }
 details.group > summary { min-height: 46px; display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; list-style: none; }
 details.group > summary::-webkit-details-marker { display: none; }
@@ -379,6 +407,10 @@ dialog.plan-dlg > .tabs { margin: 0; padding: 0 14px; flex: none; }
 .login .brand { justify-content: center; padding-bottom: 20px; }
 .login .card { padding: 26px; }
 .login h1 { font-size: 22px; margin-bottom: 4px; }
+#login-note:empty { display: none; }
+/* Повторный вход, когда сеанс кончился: поверх всего, кабинет под ним цел. */
+dialog.relogin { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--bg); color: var(--text); overflow: auto; }
+.relogin .lang { display: none; }
 .login .btn { width: 100%; margin-top: 8px; }
 .login .error { color: var(--bad); min-height: 1.4em; margin: 10px 0 0; }
 .login .lang { justify-content: center; margin-top: 16px; }
@@ -392,6 +424,7 @@ dialog.plan-dlg > .tabs { margin: 0; padding: 0 14px; flex: none; }
 .brand-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
 .login .brand { font-size: 18px; }
 .login .brand .logo { width: 40px; height: 40px; font-size: 18px; }
+.nav-search { flex: none; margin: 0 0 6px; }
 #nav { display: flex; flex-direction: column; gap: 1px; }
 .grp { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 14px 10px 6px; }
 .nav { display: flex; align-items: center; gap: 11px; padding: 0 10px; min-height: 38px; border-radius: 9px; color: var(--text); text-decoration: none; font-size: 14.5px; }
@@ -414,6 +447,8 @@ dialog.plan-dlg > .tabs { margin: 0; padding: 0 14px; flex: none; }
 /* В одну колонку карточки идут в исходном порядке (order), а не по колонкам. */
 @container main (max-width: 959.98px) {
   .cols.interleave > .col { display: contents; }
+  /* Список важнее настроек рядом с ним: на узком экране он первый. */
+  .cols.list-first > .col:last-child { order: -1; }
 }
 /* На телефоне поле с кнопкой — во всю ширину, кнопки под полем и пояснением. */
 @container main (max-width: 599.98px) {
@@ -441,9 +476,12 @@ dialog.plan-dlg > .tabs { margin: 0; padding: 0 14px; flex: none; }
 .kpi { margin: 0; }
 .kpi-l { color: var(--muted); font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
 .kpi-v { font-size: 26px; font-weight: 680; letter-spacing: -.02em; margin-top: 6px; overflow-wrap: anywhere; }
+.kpi-v a { color: inherit; text-decoration: none; }
+.kpi-v a:hover { color: var(--accent); }
 .kpi-d { font-size: 13px; color: var(--muted); margin-top: 2px; }
 .kpi-split { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.ks { display: inline-flex; align-items: baseline; gap: 5px; padding: 4px 10px; border-radius: 9px; background: var(--surface-2); color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.ks { display: inline-flex; align-items: baseline; gap: 5px; padding: 4px 10px; border-radius: 9px; background: var(--surface-2); color: var(--muted); font-size: 12.5px; white-space: nowrap; text-decoration: none; }
+a.ks:hover { box-shadow: inset 0 0 0 1px var(--stroke-hover); }
 .ks b { color: var(--text); font-size: 13.5px; font-weight: 650; }
 .ks.bad { background: var(--bad-soft); color: var(--bad); }
 .ks.warn { background: var(--warn-soft); color: var(--warn); }

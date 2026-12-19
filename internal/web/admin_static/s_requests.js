@@ -4,7 +4,10 @@
 {
   const accessRequestSections = {cabinet: 'Доступ в кабинет', p2p: 'Доступ к ручным переводам'};
   const kindTabs = h('div', {class: 'seg', role: 'tablist', 'aria-label': t('Тип заявки')});
+  // Счётчик вида заявки среди общих счётчиков меню.
+  const pendingKey = {cabinet: 'cabinet', p2p: 'p2p_access'};
   let kind = 'cabinet';
+  let shownTotal = 0;
   const refresh = button(t('Обновить'), null, 'btn sec');
   const list = h('div', {class: 'list'});
   const status = statusLine();
@@ -35,12 +38,12 @@
         await loadAccessRequests();
         return;
       }
-      emit('access-requests-count', {kind: requestKind, total: data.total});
+      shownTotal = data.total;
+      setPending({[pendingKey[requestKind]]: data.total});
       status.textContent = data.total ? t('Ожидают решения: ') + data.total : t('Нет заявок.');
       pages.show(requestPage, data.total);
       for (const item of data.items) {
-        const name = item.name || (item.username ? '@' + item.username : item.user_id);
-        const when = new Date(item.requested_at).toLocaleString(document.documentElement.lang);
+        const person = {id: item.user_id, name: item.name, username: item.username, email: item.email};
         const decisionButtons = [];
         const actions = h('div', {class: 'actions'}, button(t('Карточка'), () => openUser(item.user_id).catch(() => uiAlert(t('Не удалось открыть карточку.'))), 'btn sec sm'));
         for (const enabled of [true, false]) {
@@ -48,7 +51,7 @@
           const decision = button(action, null, enabled ? 'btn sm' : 'btn sec sm danger-text');
           decisionButtons.push(decision);
           decision.onclick = async () => {
-            if (!await uiConfirm(action + t(' заявку пользователя ') + item.user_id + '?', {ok: action, danger: !enabled})) return;
+            if (!await uiConfirm(action + t(' заявку пользователя ') + personName(person) + '?', {ok: action, danger: !enabled})) return;
             for (const b of decisionButtons) b.disabled = true;
             try {
               await request('/api/admin/access-requests/decide', {kind: requestKind, user_id: item.user_id, requested_at: item.requested_at, approve: enabled});
@@ -65,8 +68,8 @@
           };
           actions.append(decision);
         }
-        list.append(h('div', {class: 'row'}, h('div', {class: 'urow-flat'}, avatar(name), h('div', {class: 'row-main'}, h('b', {text: name}),
-          h('span', {class: 'muted', text: t('ID ') + item.user_id + ' · ' + when}))), actions));
+        list.append(h('div', {class: 'row'}, h('div', {class: 'urow-flat'}, avatar(personName(person)), h('div', {class: 'row-main'}, h('b', {text: personName(person)}),
+          h('span', {class: 'muted', text: personNote(person) + ' · ' + dateTime(item.requested_at)}))), actions));
       }
     } catch (_) {
       if (current()) {
@@ -76,5 +79,6 @@
     }
   }
   refresh.onclick = loadAccessRequests;
+  reloadOnPending('requests', counts => counts[pendingKey[kind]] !== shownTotal, loadAccessRequests);
   section({id: 'requests', group: 'users', title: 'Заявки на доступ', icon: 'inbox', cards: [requestsCard], load: loadAccessRequests, reloadOnOpen: true});
 }

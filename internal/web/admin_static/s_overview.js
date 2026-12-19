@@ -18,10 +18,11 @@
     group(t('Состояние системы'), null, system));
   const kpi = (label, value, note, extra) => h('div', {class: 'card kpi'},
     h('div', {class: 'kpi-l'}, h('span', {text: label})),
-    h('div', {class: 'kpi-v', text: String(value)}), note ? h('div', {class: 'kpi-d', text: note}) : null, extra || null);
-  // Разбивка пользователей: число и подпись, ненулевые «тревожные» группы подсвечены.
-  const split = items => h('div', {class: 'kpi-split'}, ...items.filter(Boolean).map(([label, value, tone]) =>
-    h('span', {class: 'ks' + (value && tone ? ' ' + tone : '')}, h('b', {text: String(value || 0)}), h('span', {text: label}))));
+    h('div', {class: 'kpi-v'}, value instanceof Node ? value : String(value)), note ? h('div', {class: 'kpi-d', text: note}) : null, extra || null);
+  // Разбивка пользователей: число и подпись, ненулевые «тревожные» группы
+  // подсвечены. Число ведёт на список этих людей.
+  const split = items => h('div', {class: 'kpi-split'}, ...items.filter(Boolean).map(([label, value, filter, tone]) =>
+    h('a', {class: 'ks' + (value && tone ? ' ' + tone : ''), href: '#users/' + filter}, h('b', {text: String(value || 0)}), h('span', {text: label}))));
   const showPanel = state => {
     const tone = {available: 'good', unavailable: 'bad'}[state] || '';
     const text = {available: t('Панель доступна'), unavailable: t('Панель недоступна'), not_configured: t('Панель не настроена')}[state] || state;
@@ -30,31 +31,42 @@
     panelBadge.replaceChildren(h('span', {class: 'dot' + (tone ? ' ' + tone : '')}), h('span', {text}));
     panelBadge.hidden = false;
   };
-  const money = value => Number(value || 0).toLocaleString(document.documentElement.lang === 'en' ? 'en-GB' : 'ru-RU', {maximumFractionDigits: 2}) + ' ₽';
   const attentionItem = (iconName, tone, title, note, target) => h('div', {class: 'qi'},
     h('span', {class: 'qi-ic ' + tone}, icon(iconName)),
     h('div', {class: 'qi-t'}, h('b', {text: title}), h('span', {text: note})),
     button(t('Открыть'), () => openSection(target, true), 'btn sec sm'));
 
+  // Что ждёт решения: рисуется по счётчикам и обновляется вместе с меню.
+  function showAttention(counts) {
+    attention.replaceChildren();
+    if (counts.p2p) attention.append(attentionItem('hand', 'warn', t('Ручные платежи'), t('Заявок на проверке: ') + counts.p2p, 'p2p'));
+    const requests = counts.cabinet + counts.p2p_access;
+    if (requests) attention.append(attentionItem('inbox', 'accent', t('Заявки на доступ'), t('Ожидают решения: ') + requests, 'requests'));
+    if (!attention.children.length) attention.append(h('div', {class: 'empty'}, icon('shield'), h('span', {text: t('Ничего не ждёт решения.')})));
+  }
+  on('pending', showAttention);
+
   async function loadOverview() {
-    const [dashboard, analytics, cabinet, p2pAccess, p2p] = await Promise.allSettled([
-      request('/api/admin/dashboard'), request('/api/admin/analytics'),
-      request('/api/admin/access-requests?kind=cabinet&page=0'), request('/api/admin/access-requests?kind=p2p&page=0'), request('/api/admin/p2p'),
+    const [dashboard, analytics, counts] = await Promise.allSettled([
+      request('/api/admin/dashboard'), request('/api/admin/analytics'), request('/api/admin/pending-counts'),
     ]);
     kpis.replaceChildren();
     if (dashboard.status === 'fulfilled') {
       const d = dashboard.value;
       showPanel(d.panel);
       const users = kpi(t('Пользователей в боте'), d.users, null, split([
-        [t('без подписки'), d.no_sub],
-        [t('заблокированы'), d.blocked, 'bad'],
-        d.access_closed ? [t('ожидают одобрения'), d.pending, 'warn'] : null,
-        d.grace_enabled || d.grace ? [t('в грейсе'), d.grace, 'warn'] : null,
+        [t('без подписки'), d.no_sub, 'none'],
+        [t('заблокированы'), d.blocked, 'blocked', 'bad'],
+        d.access_closed ? [t('ждут доступа'), d.pending, 'pending', 'warn'] : null,
+        d.grace_enabled || d.grace ? [t('в грейсе'), d.grace, 'grace', 'warn'] : null,
       ]));
       users.classList.add('kpi-users');
-      kpis.append(users, kpi(t('Активных подписок'), d.active_cached, t('Из них триалов') + ': ' + d.trial_cached));
+      kpis.append(users, kpi(t('Активных подписок'), h('a', {href: '#users/active', text: String(d.active_cached)}), null, split([
+        [t('пробные'), d.trial_cached, 'trial'],
+        [t('истекают за 3 дня'), d.expiring, 'expiring', 'warn'],
+      ])));
       // append(null) вставил бы текст «null»: карточку выручки добавляем, только если она есть.
-      if (analytics.status === 'fulfilled') kpis.append(kpi(t('Выручка за 30 дней'), money(analytics.value.days_30_rub), t('Оплаченных записей') + ': ' + analytics.value.payments_30));
+      if (analytics.status === 'fulfilled') kpis.append(kpi(t('Выручка за 30 дней'), rub(analytics.value.days_30_rub), t('Оплаченных записей') + ': ' + analytics.value.payments_30));
     } else {
       panelBadge.hidden = true;
       kpis.append(muted(t('Не удалось загрузить состояние пользователей и панели.')));
@@ -65,27 +77,15 @@
       const d = analytics.value;
       sales.replaceChildren(
         h('div', {class: 'tiles'},
-          tile(t('Сегодня'), money(d.today_rub), t('оплат: ') + d.payments_today),
-          tile(t('7 дней'), money(d.days_7_rub), t('оплат: ') + d.payments_7),
-          tile(t('30 дней'), money(d.days_30_rub), t('оплат: ') + d.payments_30)),
+          tile(t('Сегодня'), rub(d.today_rub), t('оплат: ') + d.payments_today),
+          tile(t('7 дней'), rub(d.days_7_rub), t('оплат: ') + d.payments_7),
+          tile(t('30 дней'), rub(d.days_30_rub), t('оплат: ') + d.payments_30)),
         h('dl', {class: 'kv'}, h('dt', {text: t('Конверсия, %')}), h('dd', {text: Number(d.conversion).toFixed(1)}),
           h('dt', {text: t('Популярный срок, месяцев')}), h('dd', {text: String(d.popular_months || '—')})),
         Object.keys(d.methods || {}).length ? methodBars(d.methods, 5) : '');
     } else sales.replaceChildren(muted(t('Не удалось загрузить выручку.')));
-    attention.replaceChildren();
-    if (p2p.status === 'fulfilled') {
-      const items = p2p.value.items || [];
-      emit('p2p-count', items.length);
-      if (items.length) attention.append(attentionItem('hand', 'warn', t('Ручные платежи'), t('Заявок на проверке: ') + items.length, 'p2p'));
-    }
-    let requests = 0;
-    for (const [kind, result] of [['cabinet', cabinet], ['p2p', p2pAccess]]) {
-      if (result.status !== 'fulfilled') continue;
-      emit('access-requests-count', {kind, total: result.value.total});
-      requests += result.value.total;
-    }
-    if (requests) attention.append(attentionItem('inbox', 'accent', t('Заявки на доступ'), t('Ожидают решения: ') + requests, 'requests'));
-    if (!attention.children.length) attention.append(h('div', {class: 'empty'}, icon('shield'), h('span', {text: t('Ничего не ждёт решения.')})));
+    if (counts.status === 'fulfilled') setPending(counts.value);
+    else attention.replaceChildren(muted(t('Не удалось загрузить заявки.')));
   }
   async function loadSystem() {
     system.replaceChildren(muted(t('Загрузка…')));

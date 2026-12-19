@@ -40,6 +40,9 @@ const DEFAULTS = {
   'GET /api/admin/texts': {json: {items: [{key: 'menu.title', where: 'Главное меню', text: 'Привет', default: 'Привет', vars: [], custom: false}], total: 1, language: 'ru'}},
   'GET /api/admin/access-requests': {json: {items: [], total: 0}},
   'GET /api/admin/p2p': {json: {items: []}},
+  'GET /api/admin/pending-counts': {json: {cabinet: 0, p2p_access: 0, p2p: 0}},
+  'GET /api/admin/analytics/period': {json: {revenue_rub: 0, payments: 0, payers: 0, new_clients: 0, repeat: 0, registered: 0, days: [], plans: [], invalid_dates: 0,
+    previous: {revenue_rub: 0, payments: 0, payers: 0, new_clients: 0, repeat: 0, registered: 0}}},
   'GET /api/admin/invites': {json: {items: [], bot_username: 'bot'}},
   'GET /api/admin/panel': {json: {url: 'https://old.example', token_set: true, api_key_set: false, cookie_set: false, local: false}},
   'GET /api/admin/backup': {json: {hours: 0, password_set: true, chat_id: '0', bot_set: false, last_at: ''}},
@@ -83,7 +86,7 @@ async function setup(page, {routes = {}, lang = 'ru'} = {}) {
     if (raw && (req.headers()['content-type'] || '').includes('json')) {
       try { body = JSON.parse(raw); } catch (_) { body = raw; }
     }
-    const call = {method, path: url.pathname, query: Object.fromEntries(url.searchParams), body, headers: req.headers()};
+    const call = {method, path: url.pathname, query: Object.fromEntries(url.searchParams), body, raw, headers: req.headers()};
     calls.push(call);
     const key = method + ' ' + url.pathname;
     let handler = routes[key] ?? DEFAULTS[key];

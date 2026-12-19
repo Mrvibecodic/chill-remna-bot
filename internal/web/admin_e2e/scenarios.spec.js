@@ -120,7 +120,7 @@ test('этап 3: удаление тарифа передаёт версию и
 
 test('этап 2: подтверждение ручного платежа передаёт сумму с карточки', async ({page}) => {
   const api = await start(page, {routes: {
-    'GET /api/admin/p2p': {json: {items: [{id: 'r1', price: '450', user_id: '9', created_at: 'сегодня', receipt: 'none'}]}},
+    'GET /api/admin/p2p': {json: {items: [{id: 'r1', price: '450', user: {id: '9', name: 'Пётр', username: ''}, created_at: 'сегодня', receipt: 'none'}]}},
     'POST /api/admin/p2p/r1/approve': {json: {}},
   }});
   const p2p = await open(page, 'p2p');

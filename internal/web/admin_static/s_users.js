@@ -2,13 +2,17 @@
 // Пользователи: список с поиском, поиск в панели, карточка пользователя.
 // Части карточки объявлены в s_usercard.js через userCardPart().
 
-const usersQuery = h('input', {type: 'search', placeholder: t('Имя, @username или ID'), 'aria-label': t('Поиск пользователя'), autocomplete: 'off'});
+const usersQuery = h('input', {type: 'search', placeholder: t('Имя, @username, почта или ID'), 'aria-label': t('Поиск пользователя'), autocomplete: 'off'});
+// Отборы — те же группы, что на «Обзоре»: числа оттуда ведут сюда.
+const USER_FILTERS = [['', 'Все'], ['active', 'С подпиской'], ['trial', 'Пробный период'], ['expiring', 'Истекает за 3 дня'], ['expired', 'Истекла'],
+  ['none', 'Без подписки'], ['grace', 'В грейсе'], ['blocked', 'Заблокированы'], ['pending', 'Ждут доступа']];
+const usersFilter = h('select', {'aria-label': t('Состояние подписки')}, ...USER_FILTERS.map(([value, label]) => option(value, t(label))));
 const usersList = h('div', {class: 'ulist', 'aria-live': 'polite'});
 const usersPages = pager(() => reloadUsers());
 const usersListCard = h('section', {class: 'card users-list'},
   h('form', {class: 'toolbar', onsubmit: event => { event.preventDefault(); usersPages.page = 0; reloadUsers(); }},
     h('label', {class: 'search'}, icon('search'), usersQuery),
-    h('button', {class: 'btn', type: 'submit', text: t('Найти')})),
+    h('button', {class: 'btn', type: 'submit', text: t('Найти')}), usersFilter),
   usersList,
   usersPages.el);
 const userDetail = h('section', {class: 'card user-detail', hidden: true});
@@ -17,20 +21,27 @@ const usersSplit = h('div', {class: 'users-split'}, usersListCard, userDetail);
 let usersSelected = '';
 const usersSeq = sequence();
 
-function subscriptionPill(expires, blocked) {
-  if (blocked) return h('span', {class: 'pill bad', text: t('Заблокирован')});
-  if (!expires) return h('span', {class: 'pill mut', text: t('Нет подписки')});
-  const date = new Date(expires);
-  if (Number.isNaN(date.getTime())) return h('span', {class: 'pill mut', text: expires});
+// Метка подписки в списке — по срокам, сохранённым ботом.
+function subscriptionPill(u) {
+  const pill = (tone, label) => h('span', {class: 'pill ' + tone, text: label});
+  if (u.blocked) return pill('bad', t('Заблокирован'));
+  if (u.grace_until) return pill('warn', t('Грейс'));
+  if (!u.subscription_expires) return pill('mut', t('Нет подписки'));
+  const date = new Date(u.subscription_expires);
+  if (Number.isNaN(date.getTime())) return pill('mut', u.subscription_expires);
   const left = date.getTime() - Date.now();
-  if (left <= 0) return h('span', {class: 'pill mut', text: t('Истекла')});
-  if (left < 3 * 86400000) return h('span', {class: 'pill warn', text: t('Истекает')});
-  return h('span', {class: 'pill good', text: t('Активна')});
+  if (left <= 0) return pill('mut', t('Истекла'));
+  if (left < 3 * 86400000) return pill('warn', t('Истекает'));
+  return pill('good', u.trial ? t('Триал') : t('Активна'));
 }
-function shortDate(value) {
-  const date = new Date(value);
-  if (!value || Number.isNaN(date.getTime())) return value || '—';
-  return date.toLocaleDateString(document.documentElement.lang === 'en' ? 'en-GB' : 'ru-RU');
+function subscriptionUntil(u) {
+  const until = u.grace_until || u.subscription_expires;
+  if (!until || u.blocked) return null;
+  return h('span', {text: isEternal(until) ? t('бессрочно') : t('до ') + dateOnly(until)});
+}
+// Состояние учётки в панели словами.
+function panelStatus(status) {
+  return {ACTIVE: ['good', t('Активна')], LIMITED: ['warn', t('Трафик кончился')], EXPIRED: ['mut', t('Истекла')], DISABLED: ['bad', t('Отключена')]}[status] || ['good', status || t('Активна')];
 }
 function avatar(name) {
   const letters = String(name || '?').trim().split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
@@ -38,10 +49,10 @@ function avatar(name) {
 }
 
 async function loadUsers() {
-  const current = usersSeq(), query = usersQuery.value, page = usersPages.page;
+  const current = usersSeq(), query = usersQuery.value, filter = usersFilter.value, page = usersPages.page;
   let r;
   try {
-    r = await request('/api/admin/users?query=' + encodeURIComponent(query) + '&page=' + page);
+    r = await request('/api/admin/users?query=' + encodeURIComponent(query) + (filter ? '&filter=' + filter : '') + '&page=' + page);
   } catch (error) {
     if (current()) throw error;
     return;
@@ -51,19 +62,17 @@ async function loadUsers() {
   for (const u of r.items) usersList.append(userRow(u));
   if (!r.items.length) usersList.append(muted(t('Пользователи не найдены')));
   usersPages.show(page, r.total);
-  if (query.trim() && r.total === 0 && page === 0) await searchPanelUser(current, query.trim());
+  if (query.trim() && !filter && r.total === 0 && page === 0) await searchPanelUser(current, query.trim());
 }
 function reloadUsers() {
   return loadUsers().catch(() => { usersList.textContent = t('Ошибка загрузки.'); });
 }
 
 function userRow(u) {
-  const name = u.name || u.username || u.id;
   const row = h('button', {type: 'button', class: 'urow' + (u.id === usersSelected ? ' sel' : ''), dataset: {id: u.id, blocked: String(u.blocked)}},
-    avatar(name),
-    h('span', {class: 'urow-main'}, h('b', {text: name}), h('span', {text: (u.username ? '@' + u.username + ' · ' : '') + u.id})),
-    h('span', {class: 'urow-side'}, subscriptionPill(u.subscription_expires, u.blocked),
-      u.subscription_expires && !u.blocked ? h('span', {text: t('до ') + shortDate(u.subscription_expires)}) : null));
+    avatar(personName(u)),
+    h('span', {class: 'urow-main'}, h('b', {text: personName(u)}), h('span', {text: personNote(u)})),
+    h('span', {class: 'urow-side'}, subscriptionPill(u), subscriptionUntil(u)));
   row.onclick = () => openUser(u.id, row).catch(() => uiAlert(t('Не удалось открыть карточку.')));
   return row;
 }
@@ -100,15 +109,42 @@ let activeUserCard = null;
 let userCardOpener = null;
 let userCardTab = 'sub';
 
-function closeUserCard(detail, restoreFocus) {
+// Адрес раздела: #users, #users/<отбор> или #users/<номер> — открытая карточка.
+const USER_ROUTE = /^-?\d+$/;
+const usersListHash = () => '#users' + (usersFilter.value ? '/' + usersFilter.value : '');
+function closeUserCard(detail, restoreFocus, {keepAddress = false} = {}) {
   if (detail !== activeUserCard) return;
   activeUserCard = null;
+  const address = '#users/' + usersSelected;
   usersSelected = '';
   userDetail.hidden = true;
   userDetail.replaceChildren();
   usersSplit.classList.remove('user-open');
   for (const row of usersList.querySelectorAll('.urow.sel')) row.classList.remove('sel');
   if (restoreFocus && userCardOpener?.isConnected) userCardOpener.focus();
+  // Закрытая карточка возвращает туда, откуда её открыли.
+  if (!keepAddress && location.hash === address) leaveAddress(usersListHash());
+}
+function setUsersFilter(value) {
+  if (usersFilter.value === value) return;
+  usersFilter.value = value;
+  usersPages.page = 0;
+  if (adminSectionByID.get('users').loaded) reloadUsers();
+}
+usersFilter.onchange = () => {
+  usersPages.page = 0;
+  setAddress(usersListHash());
+  if (activeUserCard) closeUserCard(activeUserCard, false, {keepAddress: true});
+  reloadUsers();
+};
+// Переход по адресу раздела: карточка или отбор.
+function routeUsers(param) {
+  if (USER_ROUTE.test(param)) {
+    if (param !== usersSelected) openUser(param, null).catch(() => uiAlert(t('Не удалось открыть карточку.')));
+    return;
+  }
+  if (activeUserCard) closeUserCard(activeUserCard, false, {keepAddress: true});
+  setUsersFilter(USER_FILTERS.some(([value]) => value === param) ? param : '');
 }
 async function refreshUserCard(id, detail) {
   if (detail === activeUserCard) return openUser(id, userCardOpener);
@@ -127,7 +163,9 @@ async function openUser(id, opener = document.activeElement) {
   }
   userDetail.hidden = false;
   usersSplit.classList.add('user-open');
-  if (adminCurrentSection !== 'users') openSection('users', false);
+  // Другая карточка поверх открытой заменяет её в истории: «Назад» ведёт к списку.
+  setAddress('#users/' + usersSelected, {card: true}, USER_ROUTE.test(location.hash.replace('#users/', '')));
+  if (adminCurrentSection !== 'users') showSection('users');
   if (!keepScroll && window.matchMedia('(max-width: 900px)').matches) window.scrollTo({top: 0});
   try {
     const data = await request('/api/admin/users/' + encodeURIComponent(id));
@@ -145,15 +183,15 @@ async function openUser(id, opener = document.activeElement) {
   }
 }
 function renderUserCard(id, detail, data) {
-  const name = data.user.name || data.user.username || data.user.id;
-  const heading = text('h2', name);
+  const heading = text('h2', personName(data.user));
   heading.tabIndex = -1;
   const close = closeButton(() => closeUserCard(detail, true));
+  const [tone, status] = panelStatus(data.subscription_status);
   const state = data.user.blocked ? h('span', {class: 'pill bad', text: t('Заблокирован')})
-    : data.subscription_state === 'present' ? h('span', {class: 'pill good', text: data.subscription_status || t('Активна')})
+    : data.subscription_state === 'present' ? h('span', {class: 'pill ' + (data.user.grace_until ? 'warn' : tone), text: data.user.grace_until ? t('Грейс') : status})
       : h('span', {class: 'pill mut', text: data.subscription_state === 'unavailable' ? t('панель недоступна') : t('Нет подписки')});
-  detail.append(h('div', {class: 'dh'}, close, avatar(name),
-    h('div', {class: 'dh-main'}, heading, h('span', {class: 'mono', text: (data.user.username ? '@' + data.user.username + ' · ' : '') + data.user.id})),
+  detail.append(h('div', {class: 'dh'}, close, avatar(personName(data.user)),
+    h('div', {class: 'dh-main'}, heading, h('span', {class: 'mono', text: personNote(data.user)})),
     state));
   const tabs = h('div', {class: 'tabs', role: 'tablist'});
   const panes = new Map();
@@ -177,5 +215,5 @@ function renderUserCard(id, detail, data) {
   }
 }
 
-section({id: 'users', group: 'users', title: 'Пользователи', icon: 'users', cards: [usersSplit], load: reloadUsers});
+section({id: 'users', group: 'users', title: 'Пользователи', icon: 'users', cards: [usersSplit], load: reloadUsers, route: routeUsers});
 

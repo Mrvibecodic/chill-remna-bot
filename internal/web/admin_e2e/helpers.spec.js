@@ -236,7 +236,7 @@ test('рефералы: топ сортируется', async ({page}) => {
   await expect(list.first()).toContainText('Иван');
   await pane.getByRole('radio', {name: 'Оплатили'}).click();
   await expect(list.first()).toContainText('12');
-  await expect(list.first()).toContainText('150.50 ₽');
+  await expect(list.first()).toContainText('150,50 ₽');
   expect(api.calls.filter(c => c.path === '/api/admin/referral/top').map(c => c.query.order)).toEqual(['invited', 'paid']);
   await pane.getByRole('radio', {name: 'Заработано'}).click();
   await expect(pane.getByText('Пока никто никого не пригласил.')).toBeVisible();

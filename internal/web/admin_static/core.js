@@ -23,9 +23,12 @@ function translateStatic(root) {
 
 // Запросы. Все обращения к API идут через apiFetch: POST несёт CSRF и
 // заголовок X-Admin-Request; ошибка содержит статус и тело ответа
-// (error.status, error.data).
+// (error.status, error.data). Сеанс кончился — событие session-lost, вход
+// показывает app.js; background — фоновый опрос, он вход не перечитывает.
 let adminCSRF = '';
-async function apiFetch(path, body, type) {
+// '' — ещё не вошли, open — сеанс идёт, lost — кончился, ждём входа.
+let adminSession = '';
+function adminFetch(path, body, type) {
   const options = {credentials: 'same-origin', cache: 'no-store', headers: {'X-Admin-Language': document.documentElement.lang}};
   if (body !== undefined) {
     options.method = 'POST';
@@ -33,7 +36,26 @@ async function apiFetch(path, body, type) {
     if (type) options.headers['Content-Type'] = type;
     options.body = body;
   }
-  const r = await fetch(path, options);
+  return fetch(path, options);
+}
+// Отказ 403 при записи: сеанса нет или вход в другой вкладке сменил CSRF.
+// true — сеанс жив, CSRF обновлён, запрос можно повторить: сервер его отверг
+// до выполнения.
+async function renewCSRF() {
+  const r = await adminFetch('/api/admin/session');
+  if (r.status === 401) emit('session-lost', {read: false});
+  if (!r.ok) return false;
+  const token = (await r.json()).csrf_token;
+  const changed = token !== adminCSRF;
+  adminCSRF = token;
+  return changed;
+}
+async function apiFetch(path, body, type, {background = false} = {}) {
+  let r = await adminFetch(path, body, type);
+  if (adminSession && !path.startsWith('/api/admin/auth/')) {
+    if (r.status === 401) emit('session-lost', {read: !background});
+    else if (r.status === 403 && body !== undefined && await renewCSRF()) r = await adminFetch(path, body, type);
+  }
   if (!r.ok) {
     const e = Error('request failed');
     e.status = r.status;
@@ -43,8 +65,8 @@ async function apiFetch(path, body, type) {
   return r;
 }
 // JSON-запрос: без тела — GET, с телом — POST.
-async function request(path, body) {
-  const r = await apiFetch(path, body === undefined ? undefined : JSON.stringify(body), 'application/json');
+async function request(path, body, options) {
+  const r = await apiFetch(path, body === undefined ? undefined : JSON.stringify(body), 'application/json', options);
   return r.json();
 }
 // Отправка файла: Blob уходит как поток байт, FormData — формой, строка —
@@ -75,6 +97,44 @@ function sequence() {
     const id = ++last;
     return () => id === last;
   };
+}
+
+// Показ значений. Неизвестный вид даты показывается как есть.
+const adminLocale = document.documentElement.lang === 'en' ? 'en-GB' : 'ru-RU';
+function showDate(value, options) {
+  const date = new Date(value);
+  return !value || Number.isNaN(date.getTime()) ? String(value || '—') : date.toLocaleString(adminLocale, options);
+}
+const dateOnly = value => showDate(value, {day: '2-digit', month: '2-digit', year: 'numeric'});
+const dateTime = value => showDate(value, {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'});
+// Срок подписки: 2099 год у панели значит «бессрочно».
+const isEternal = value => new Date(value).getFullYear() >= 2099;
+const dateUntil = value => (isEternal(value) ? t('бессрочно') : dateTime(value));
+function rub(value) {
+  const sum = Number(value || 0);
+  return sum.toLocaleString(adminLocale, {minimumFractionDigits: Number.isInteger(sum) ? 0 : 2, maximumFractionDigits: 2}) + ' ₽';
+}
+const GIB = 1073741824;
+const gigabytes = bytes => Number((Number(bytes) / GIB).toFixed(2)).toLocaleString(adminLocale, {useGrouping: false}) + t(' ГБ');
+function methodName(method) {
+  return {p2p: t('Перевод'), yookassa: t('ЮKassa'), stars: 'Telegram Stars', cryptobot: 'CryptoBot', platega: 'Platega', heleket: 'Heleket', yoomoney: t('ЮMoney'),
+    tribute: 'Tribute', balance: t('Баланс'), grant: t('Выдано администратором'), trial: t('Пробный период')}[method] || method || '—';
+}
+// Пользователь {id, name, username, email}: как назвать и чем дополнить.
+const personName = u => u.name || (u.username ? '@' + u.username : '') || u.email || u.id;
+const personNote = u => [u.username ? '@' + u.username : '', u.email, u.id].filter(v => v && v !== personName(u)).join(' · ') || u.id;
+// Имя кнопкой: открывает карточку пользователя.
+function personLink(u) {
+  const b = button(personName(u), () => openUser(u.id, b).catch(() => uiAlert(t('Не удалось открыть карточку.'))), 'person');
+  b.title = personNote(u);
+  return b;
+}
+// Почему сообщение не принято: ответ сервера {refused, limit}; '' — причина другая.
+function refusalText(error) {
+  const limit = error.data?.limit;
+  return {empty: t('Напишите текст сообщения.'), too_long: t('Текст слишком длинный. Предел Telegram, знаков: ') + limit + '.',
+    bad_button: t('Подпись кнопки пустая или длиннее, чем знаков: ') + limit + '.', bad_url: t('Адрес кнопки не подходит: нужна ссылка https или @канал.'),
+    bad_image: t('Картинка не подходит: нужен PNG, JPEG или WebP до 5 МБ.')}[error.data?.refused] || '';
 }
 
 // Элементы.
@@ -402,7 +462,7 @@ function tile(label, value, note) {
 function methodBars(methods, limit) {
   const entries = Object.entries(methods || {}).sort((a, b) => b[1] - a[1]);
   const total = entries.reduce((sum, [, count]) => sum + count, 0) || 1;
-  return h('div', {class: 'bars-h'}, ...entries.slice(0, limit).map(([method, count]) => h('div', {class: 'bar-row'}, h('span', {text: method}),
+  return h('div', {class: 'bars-h'}, ...entries.slice(0, limit).map(([method, count]) => h('div', {class: 'bar-row'}, h('span', {text: methodName(method)}),
     h('div', {class: 'meter'}, h('i', {style: {width: (count / total * 100).toFixed(1) + '%'}})), h('b', {text: String(count)}))));
 }
 // Предпросмотр выбранного изображения в <img> до загрузки; файл больше
@@ -537,4 +597,19 @@ function emit(name, detail) {
 }
 function on(name, handler) {
   adminEvents.addEventListener(name, event => handler(event.detail));
+}
+
+// Заявки, ждущие решения: счётчики меню. Раздел, который перечитал свой
+// список, сообщает новое число через setPending.
+const pendingCounts = {cabinet: 0, p2p_access: 0, p2p: 0};
+function setPending(counts) {
+  Object.assign(pendingCounts, counts);
+  emit('pending', pendingCounts);
+}
+// Список заявок перечитывается сам, когда число изменилось, раздел открыт и
+// поверх него нет диалога.
+function reloadOnPending(id, changed, reload) {
+  on('pending', counts => {
+    if (adminCurrentSection === id && changed(counts) && !document.querySelector('dialog[open]')) reload();
+  });
 }

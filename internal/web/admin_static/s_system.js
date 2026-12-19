@@ -24,7 +24,7 @@
     for (const entry of d.items) {
       const status = entry.failed ? t(panelLogErrorLabels.get(entry.error_kind) || 'Ошибка соединения') : entry.status;
       panelLogBody.append(h('div', {class: 'log-row' + (entry.failed || Number(entry.status) >= 400 ? ' bad' : '')},
-        h('span', {class: 'mono', text: new Date(entry.time).toLocaleString(document.documentElement.lang)}),
+        h('span', {class: 'mono', text: dateTime(entry.time)}),
         h('span', {class: 'mono', text: entry.method + ' ' + entry.path}),
         h('b', {text: String(status)}), h('span', {class: 'muted', text: entry.duration_ms + t(' мс')})));
     }
@@ -76,7 +76,7 @@
       updatesLast.textContent = '';
       return;
     }
-    const at = new Date(last.at).toLocaleString(document.documentElement.lang);
+    const at = dateTime(last.at);
     const outcome = {done: t('установлено'), same_version: t('перезапуск без смены сборки'), failed: t('не удалось'), no_restart: t('бот не перезапустился')}[last.status] || t('завершено');
     updatesLast.textContent = t('Последнее обновление: ') + outcome + ' · ' + at;
   };
@@ -320,7 +320,7 @@
     const d = await request('/api/admin/backup');
     backupInterval.value = String(d.hours);
     backupState.textContent = t('Пароль: ') + (d.password_set ? t('задан') : t('не задан')) + t(' · получатель: ') + (d.chat_id === '0' ? t('администратор') : d.chat_id) +
-      (d.bot_set ? t(' · отправитель: ') + (d.bot_name || t('отдельный бот')) : t(' · отправитель: текущий бот')) + t(' · последняя копия: ') + (d.last_at || t('нет'));
+      (d.bot_set ? t(' · отправитель: ') + (d.bot_name || t('отдельный бот')) : t(' · отправитель: текущий бот')) + t(' · последняя копия: ') + (d.last_at ? dateTime(d.last_at) : t('нет'));
     showSecret(backupPassword, d.password_set);
     backupChat.value = d.chat_id;
     showSecret(backupBot, d.bot_set, d.bot_hint);
@@ -398,7 +398,7 @@
       form.append('password', restorePass.value);
       const d = await upload('/api/admin/backup/restore/preview', form);
       if (restoreFile.files[0] !== file) return;
-      restoreResult.replaceChildren(text('p', t('Копия: ') + d.created_at + t(' · версия: ') + d.app + t(' · база: ') + d.db));
+      restoreResult.replaceChildren(text('p', t('Копия: ') + dateTime(d.created_at) + t(' · версия: ') + d.app + t(' · база: ') + d.db));
       const kv = h('dl', {class: 'kv'});
       for (const [k, v] of Object.entries(d.rows || {})) kv.append(h('dt', {text: k}), h('dd', {text: String(v)}));
       const apply = button(t('Восстановить базу'), null, 'btn danger');
@@ -476,7 +476,7 @@
     const username = report.username || (hasUser ? id : '—');
     const repeats = report.last_30_days > 1 ? ' ×' + report.last_30_days + t(' за 30 дней') : '';
     const row = h('div', {class: 'row'}, h('div', {class: 'row-main'}, h('b', {text: username + repeats}),
-      h('span', {class: 'muted', text: report.created_at + ' · ' + report.ip + ' · ' + report.node + ' · ' + report.block_seconds + t(' сек.')})));
+      h('span', {class: 'muted', text: dateTime(report.created_at) + ' · ' + report.ip + ' · ' + report.node + ' · ' + report.block_seconds + t(' сек.')})));
     if (hasUser) {
       const details = button(t('Карточка'), () => openUser(id).catch(() => uiAlert(t('Не удалось открыть карточку.'))), 'btn sec sm');
       details.setAttribute('aria-label', t('Открыть карточку пользователя ') + id);
@@ -731,10 +731,12 @@
     if (!current()) return;
     auditList.replaceChildren();
     for (const e of d.items || []) {
-      const result = e.source === 'telegram' ? {200: t('выполнено'), 207: t('частично выполнено'), 409: t('ошибка')}[e.status] || t('запрошено') : 'HTTP ' + e.status;
-      auditList.append(h('div', {class: 'log-row' + (Number(e.status) >= 400 ? ' bad' : '')},
-        h('span', {class: 'mono', text: e.created_at}),
-        h('b', {text: e.action + (e.target ? t(' · ID ') + e.target : '')}),
+      // Бот записывает и простой факт запроса (0), и принятую к исполнению операцию.
+      const status = Number(e.status);
+      const result = status === 207 ? t('частично выполнено') : status >= 400 ? t('ошибка') : status === 202 || !status ? t('запрошено') : t('выполнено');
+      auditList.append(h('div', {class: 'log-row' + (status >= 400 ? ' bad' : '')},
+        h('span', {class: 'mono', text: dateTime(e.created_at)}),
+        h('b', {title: e.action}, auditLabel(e.action), e.target ? auditTarget(e) : ''),
         h('span', {class: 'muted', text: (e.source === 'telegram' ? 'Telegram' : t('веб')) + t(' · администратор ') + e.actor_id + ' · ' + result})));
     }
     if (!(d.items || []).length) auditList.append(muted(t('Записей нет.')));

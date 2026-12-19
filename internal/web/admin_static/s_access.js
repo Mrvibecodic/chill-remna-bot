@@ -76,10 +76,12 @@ const whitelistPartialMessage = 'Изменения применены част�
     const d = await request('/api/admin/invites');
     inviteList.replaceChildren();
     for (const inv of d.items || []) {
+      const ended = inv.Revoked ? t('отозвано') : inv.ExpiresAt && new Date(inv.ExpiresAt) <= new Date() ? t('срок истёк')
+        : inv.MaxUses > 0 && inv.Used >= inv.MaxUses ? t('использовано') : '';
       const info = h('div', {class: 'row-main'},
         h('b', {text: inv.Code}),
-        h('span', {class: inv.Revoked ? 'pill mut' : 'pill good', text: inv.Revoked ? t('отозвано') : t('действует или срок истёк')}),
-        h('span', {class: 'muted', text: t('Использовано: ') + inv.Used + '/' + (inv.MaxUses || '∞') + t(' · срок: ') + (inv.ExpiresAt || t('без ограничения'))}));
+        h('span', {class: ended ? 'pill mut' : 'pill good', text: ended || t('действует')}),
+        h('span', {class: 'muted', text: t('Использовано: ') + inv.Used + '/' + (inv.MaxUses || '∞') + t(' · срок: ') + (inv.ExpiresAt ? dateTime(inv.ExpiresAt) : t('без ограничения'))}));
       if (d.bot_username) {
         info.append(h('a', {href: 'https://t.me/' + encodeURIComponent(d.bot_username) + '?start=inv_' + encodeURIComponent(inv.Code), target: '_blank', rel: 'noopener noreferrer', text: t('Ссылка')}));
       }
@@ -96,7 +98,7 @@ const whitelistPartialMessage = 'Изменения применены част�
         }, 'btn sec sm' + (action === 'delete' ? ' danger-text' : '')));
       }
       controls.append(button(t('Использования'), () => showHistoryPage(t('Номер страницы использований'),
-        '/api/admin/invites/' + encodeURIComponent(inv.Code) + '/uses?page=', u => u.id + ' · ' + u.created_at, t('Не удалось загрузить список.')), 'btn sec sm'));
+        '/api/admin/invites/' + encodeURIComponent(inv.Code) + '/uses?page=', u => u.id + ' · ' + dateTime(u.created_at), t('Не удалось загрузить список.')), 'btn sec sm'));
       inviteList.append(h('div', {class: 'row'}, info, controls));
     }
     if (!(d.items || []).length) inviteList.append(muted(t('Приглашений нет.')));
@@ -142,7 +144,7 @@ const whitelistPartialMessage = 'Изменения применены част�
     }
     if (!current()) return;
     whiteItems.replaceChildren();
-    const users = (d.users || []).map(u => ({id: u.id, label: u.name || u.username || u.id}));
+    const users = (d.users || []).map(u => ({id: u.id, label: personName(u)}));
     const ids = (d.ids || []).map(id => ({id, label: id + t(' · ожидает регистрации')}));
     for (const item of [...users, ...ids]) {
       const del = button(t('Удалить'), async () => {

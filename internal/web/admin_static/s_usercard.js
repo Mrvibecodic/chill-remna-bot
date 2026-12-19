@@ -3,159 +3,293 @@
 // «Платежи». Карточку и вкладки строит s_users.js, части объявлены здесь
 // через userCardPart(вкладка, порядок, render).
 
+const userPath = (id, action) => '/api/admin/users/' + encodeURIComponent(id) + (action ? '/' + action : '');
+
 // ——— Подписка ———
 
-// Сводка: срок, баланс, трафик, ссылка на подписку.
+function autopayText(ap) {
+  if (!ap.enabled) return t('выключен');
+  const parts = [t('включён'), methodName(ap.method), ap.title, ap.amount && ap.months ? ap.amount + t(' за ') + ap.months + t(' мес.') : ap.amount];
+  if (ap.fails) parts.push(t('неудачных попыток: ') + ap.fails);
+  return parts.filter(Boolean).join(' · ');
+}
+
+// Сводка: тариф, срок, грейс, автоплатёж, пригласивший, трафик.
 userCardPart('sub', 0, (id, area, data) => {
-  const subscription = data.subscription_state === 'unavailable' ? t('панель недоступна')
-    : data.subscription_state === 'missing' ? t('не найдена')
-      : data.subscription_status + ' · ' + data.subscription_expires;
+  const user = data.user;
   const kv = h('dl', {class: 'kv'});
-  const add = (label, value) => kv.append(h('dt', {text: label}), h('dd', {text: value}));
-  add(t('ID'), data.user.id);
-  add(t('Создан'), data.created_at || '—');
-  add(t('Доступ к боту'), data.user.blocked ? t('заблокирован') : t('разрешён'));
-  add(t('Подписка'), subscription);
-  if (data.balance !== undefined) add(t('Баланс'), data.balance + ' ₽');
-  if (data.ref_earned !== undefined) add(t('Заработано на рефералах'), data.ref_earned + ' ₽');
+  const add = (label, value) => kv.append(h('dt', {text: label}), h('dd', {}, value));
+  add(t('Тариф'), user.trial && user.subscription_expires ? t('Пробный период') : data.plan || '—');
+  if (data.subscription_state === 'present') {
+    add(t('Подписка'), panelStatus(data.subscription_status)[1]);
+    add(user.grace_until ? t('Грейс до') : t('Действует до'), dateUntil(data.subscription_expires));
+  } else add(t('Подписка'), data.subscription_state === 'missing' ? t('не найдена') : t('панель недоступна'));
+  if (data.paid_until) add(t('Оплачено было до'), dateTime(data.paid_until));
+  if (data.autopay) add(t('Автоплатёж'), autopayText(data.autopay));
+  add(t('Баланс'), rub(data.balance));
+  if (data.referrer) add(t('Кто пригласил'), personLink(data.referrer));
+  if (data.referrals) add(t('Пригласил сам'), String(data.referrals));
+  if (data.ref_earned !== undefined) add(t('Заработано на рефералах'), rub(data.ref_earned));
+  add(t('Доступ к боту'), user.blocked ? t('заблокирован') : t('разрешён'));
+  add(t('В боте с'), dateTime(data.created_at));
   area.append(kv);
+  if (data.autopay?.last_error) area.append(h('p', {class: 'notice', text: t('Последний автоплатёж не прошёл: ') + data.autopay.last_error}));
   if (data.subscription_state === 'present' && data.traffic_used_bytes !== undefined) {
-    const gib = value => (Number(value) / 1073741824).toFixed(2);
-    const limit = BigInt(data.traffic_limit_bytes);
-    const used = Number(data.traffic_used_bytes);
-    const share = limit === 0n ? 0 : Math.min(100, used / Number(limit) * 100);
+    const limit = Number(data.traffic_limit_bytes);
+    const share = limit === 0 ? 0 : Math.min(100, Number(data.traffic_used_bytes) / limit * 100);
     area.append(h('div', {class: 'traffic'},
       h('div', {class: 'traffic-head'}, h('span', {text: t('Трафик текущего периода')}),
-        h('b', {text: gib(data.traffic_used_bytes) + t(' ГБ из ') + (limit === 0n ? t('безлимита') : gib(limit) + ' ГБ')})),
-      limit === 0n ? null : h('div', {class: 'meter'}, h('i', {style: {width: share.toFixed(1) + '%'}})),
-      data.traffic_next_reset ? muted(t('следующий сброс: ') + data.traffic_next_reset) : null));
+        h('b', {text: gigabytes(data.traffic_used_bytes) + t(' из ') + (limit === 0 ? t('безлимита') : gigabytes(limit))})),
+      limit === 0 ? null : h('div', {class: 'meter'}, h('i', {style: {width: share.toFixed(1) + '%'}})),
+      data.traffic_next_reset ? muted(t('следующий сброс: ') + dateOnly(data.traffic_next_reset)) : null));
   }
+  const actions = h('div', {class: 'actions'});
   if (data.subscription_url) {
     try {
       const url = new URL(data.subscription_url);
       if (url.protocol === 'https:' || url.protocol === 'http:') {
-        area.append(h('a', {class: 'btn sec', href: url.href, target: '_blank', rel: 'noopener noreferrer', text: t('Открыть подписку')}));
+        actions.append(h('a', {class: 'btn sec', href: url.href, target: '_blank', rel: 'noopener noreferrer', text: t('Открыть подписку')}));
       }
     } catch (_) {}
   }
+  area.append(actions);
+  // У аккаунта кабинета без Telegram номер отрицательный: писать некуда.
+  if (!String(id).startsWith('-')) userMessage(id, area, actions);
 });
 
-// Срок подписки: сокращение со сверкой текущего срока.
+// Личное сообщение от бота: форма раскрывается под сводкой, текст остаётся,
+// если отправить не вышло.
+function userMessage(id, area, actions) {
+  const write = button(t('Написать'), null, 'btn sec');
+  const message = h('textarea', {rows: 4});
+  const send = button(t('Отправить'), null, 'btn');
+  const status = statusLine();
+  const form = h('div', {class: 'form', hidden: true},
+    field(t('Сообщение от бота'), message, t('Можно разметку Telegram и переменные {name}, {username}, {id}, {balance}, {expire}.')), status, h('div', {class: 'actions'}, send));
+  actions.append(write);
+  area.append(form);
+  write.onclick = () => {
+    form.hidden = !form.hidden;
+    if (!form.hidden) message.focus();
+  };
+  send.onclick = async () => {
+    send.disabled = true;
+    status.textContent = '';
+    try {
+      const result = await request(userPath(id, 'message'), {text: message.value, confirm: true});
+      message.value = '';
+      form.hidden = true;
+      toast(result.plain ? t('Отправлено без разметки: Telegram её не принял.') : t('Сообщение отправлено.'));
+    } catch (e) {
+      status.textContent = refusalText(e) || (e.data?.unreachable ? t('Пользователь заблокировал бота или ещё не писал ему.')
+        : t('Отправка не подтверждена. Проверьте чат перед повтором.'));
+    } finally {
+      send.disabled = false;
+    }
+  };
+}
+
+// Срок подписки: добавить дни или сократить — со сверкой текущего срока.
 userCardPart('sub', 10, (id, area, data, detail) => {
-  const edit = button(t('Сократить срок'), null, 'btn sec');
+  if (data.subscription_state !== 'present' || data.traffic_plan || isEternal(data.subscription_expires)) return;
+  const extend = button(t('Добавить дни'), null, 'btn sec');
+  const shorten = button(t('Сократить срок'), null, 'btn sec');
   const box = h('div');
-  area.append(h('div', {class: 'sub'}, text('h3', t('Срок подписки')), h('div', {class: 'actions'}, edit), box));
-  const url = '/api/admin/users/' + encodeURIComponent(id) + '/expiry';
-  edit.onclick = async () => {
-    edit.disabled = true;
+  area.append(h('div', {class: 'sub'}, text('h3', t('Срок подписки')), h('div', {class: 'actions'}, extend, shorten), box));
+  const url = userPath(id, 'expiry');
+  // Форма открывается по свежему сроку из панели.
+  const openForm = build => async () => {
+    extend.disabled = shorten.disabled = true;
     box.textContent = t('Загрузка…');
     try {
-      const preview = await request(url);
-      const current = new Date(preview.expiry);
-      const input = h('input', {type: 'datetime-local'});
-      const save = button(t('Подтвердить сокращение'), null, 'btn');
-      const status = statusLine();
-      box.replaceChildren(text('p', t('Текущий срок: ') + current.toLocaleString(document.documentElement.lang)), field(t('Новый срок по местному времени'), input), h('div', {class: 'actions'}, save), status);
-      let pending;
-      save.onclick = async () => {
-        if (!pending) {
-          const next = new Date(input.value);
-          if (!Number.isFinite(next.getTime()) || next.getTime() <= Date.now() || next >= current) {
-            status.textContent = t('Новый срок должен быть позже текущего времени и раньше окончания подписки.');
-            return;
-          }
-          if (!await uiConfirm(t('Сократить срок подписки пользователя ') + id + t(' до ') + next.toLocaleString(document.documentElement.lang) + '?')) return;
-          pending = {ref: preview.ref, expected: preview.expiry, expiry: next.toISOString(), confirm: true};
-          input.disabled = true;
-        }
-        save.disabled = true;
-        try {
-          const result = await request(url, pending);
-          if (result.local_synced && result.add_sub_synced) {
-            box.replaceChildren(text('p', t('Срок обновлён до ') + new Date(pending.expiry).toLocaleString(document.documentElement.lang) + '.'));
-            await refreshUserCard(id, detail).catch(() => {});
-            return;
-          }
-          const remaining = [];
-          if (!result.local_synced) remaining.push(t('данные бота'));
-          if (!result.add_sub_synced) remaining.push(t('дополнительная подписка'));
-          status.textContent = t('Основной срок обновлён. Не удалось синхронизировать: ') + remaining.join(', ') + '.';
-        } catch (_) {
-          status.textContent = t('Изменение не подтверждено. Повторите с той же датой или заново загрузите текущий срок.');
-        }
-        save.textContent = t('Повторить с той же датой');
-        save.disabled = false;
-      };
+      build(await request(url));
     } catch (_) {
       box.textContent = t('Срок недоступен. Проверьте подключение панели и тип подписки.');
     } finally {
-      edit.disabled = false;
+      extend.disabled = shorten.disabled = false;
     }
+  };
+  extend.onclick = openForm(preview => {
+    const days = h('input', {type: 'number', min: '1', max: '3650', step: '1', value: '30', inputMode: 'numeric'});
+    const save = button(t('Добавить'), null, 'btn');
+    const status = statusLine();
+    box.replaceChildren(text('p', t('Текущий срок: ') + dateTime(preview.expiry)),
+      h('div', {class: 'field-row'}, field(t('Сколько дней добавить'), days, t('Без оплаты: тариф и лимиты не меняются. Истёкшей подписке и грейсу дни считаются от сегодня.')), save), status);
+    save.onclick = async () => {
+      if (!filledNumbers(days)) return;
+      if (!await uiConfirm(t('Добавить дней: ') + days.value + t('. Пользователь: ') + personName(data.user) + '?', {ok: t('Добавить')})) return;
+      save.disabled = days.disabled = true;
+      try {
+        const result = await request(userPath(id, 'extend'), {ref: preview.ref, expected: preview.expiry, days: Number(days.value), confirm: true});
+        toast(t('Срок продлён до ') + dateTime(result.expiry));
+        await refreshUserCard(id, detail).catch(() => {});
+      } catch (_) {
+        // Срок перечитывается перед повтором: дни не добавятся дважды.
+        status.textContent = t('Продление не подтверждено. Нажмите «Добавить дни» ещё раз и сверьте текущий срок.');
+      }
+    };
+  });
+  shorten.onclick = openForm(preview => {
+    const current = new Date(preview.expiry);
+    const input = h('input', {type: 'datetime-local'});
+    const save = button(t('Подтвердить сокращение'), null, 'btn');
+    const status = statusLine();
+    box.replaceChildren(text('p', t('Текущий срок: ') + dateTime(preview.expiry)), field(t('Новый срок по местному времени'), input), h('div', {class: 'actions'}, save), status);
+    let change;
+    save.onclick = async () => {
+      if (!change) {
+        const next = new Date(input.value);
+        if (!Number.isFinite(next.getTime()) || next.getTime() <= Date.now() || next >= current) {
+          status.textContent = t('Новый срок должен быть позже текущего времени и раньше окончания подписки.');
+          return;
+        }
+        if (!await uiConfirm(t('Сократить срок подписки пользователя ') + personName(data.user) + t(' до ') + dateTime(next) + '?')) return;
+        change = {ref: preview.ref, expected: preview.expiry, expiry: next.toISOString(), confirm: true};
+        input.disabled = true;
+      }
+      save.disabled = true;
+      try {
+        const result = await request(url, change);
+        if (result.local_synced && result.add_sub_synced) {
+          toast(t('Срок обновлён до ') + dateTime(change.expiry));
+          await refreshUserCard(id, detail).catch(() => {});
+          return;
+        }
+        const remaining = [];
+        if (!result.local_synced) remaining.push(t('данные бота'));
+        if (!result.add_sub_synced) remaining.push(t('дополнительная подписка'));
+        status.textContent = t('Основной срок обновлён. Не удалось синхронизировать: ') + remaining.join(', ') + '.';
+      } catch (_) {
+        status.textContent = t('Изменение не подтверждено. Повторите с той же датой или заново загрузите текущий срок.');
+      }
+      save.textContent = t('Повторить с той же датой');
+      save.disabled = false;
+    };
+  });
+});
+
+// Лимиты трафика (в гигабайтах) и устройств, сброс израсходованного трафика.
+userCardPart('sub', 20, (id, area, data, detail) => {
+  if (data.subscription_state !== 'present') return;
+  const edit = button(t('Изменить лимиты'), null, 'btn sec');
+  const reset = button(t('Сбросить трафик'), null, 'btn sec');
+  const box = h('div');
+  area.append(h('div', {class: 'sub'}, text('h3', t('Лимиты')), h('div', {class: 'actions'}, edit, reset), box));
+  reset.onclick = async () => {
+    if (!await uiConfirm(t('Обнулить израсходованный трафик? Пользователь: ') + personName(data.user) + '.' +
+      (data.traffic_bonus ? t(' Разовый подарочный трафик после сброса снимется.') : ''), {ok: t('Сбросить')})) return;
+    reset.disabled = true;
+    try {
+      await request(userPath(id, 'traffic-reset'), {confirm: true});
+      toast(t('Трафик сброшен.'));
+      await refreshUserCard(id, detail).catch(() => {});
+    } catch (_) {
+      uiAlert(t('Панель не подтвердила сброс. Проверьте трафик в карточке перед повтором.'));
+    } finally {
+      reset.disabled = false;
+    }
+  };
+  edit.onclick = async () => {
+    edit.disabled = true;
+    box.textContent = t('Загрузка…');
+    const [traffic, devices] = await Promise.allSettled([request(userPath(id, 'traffic-limit')), request(userPath(id, 'device-limit'))]);
+    edit.disabled = false;
+    if (traffic.status === 'rejected' && devices.status === 'rejected') {
+      box.textContent = t('Не удалось получить лимиты: проверьте подписку и панель.');
+      return;
+    }
+    const gb = h('input', {type: 'number', min: '0', max: '1073741824', step: 'any', inputMode: 'decimal'});
+    const limitGB = traffic.value ? String(Number((Number(traffic.value.limit_bytes) / GIB).toFixed(3))) : '';
+    gb.value = limitGB;
+    gb.disabled = !traffic.value;
+    const mode = h('select', {}, option('default', t('Как в настройках панели')), option('0', t('Без ограничения')), option('own', t('Своё число')));
+    const count = h('input', {type: 'number', min: '1', max: '1000000', step: '1', inputMode: 'numeric'});
+    const countField = field(t('Сколько устройств'), count);
+    const own = devices.value && devices.value.limit !== 'default' && devices.value.limit !== '0';
+    mode.value = own ? 'own' : devices.value?.limit || 'default';
+    count.value = own ? devices.value.limit : '3';
+    mode.disabled = !devices.value;
+    const syncMode = () => { countField.hidden = count.disabled = mode.disabled || mode.value !== 'own'; };
+    mode.onchange = syncMode;
+    syncMode();
+    const save = button(t('Сохранить лимиты'), null, 'btn');
+    const status = statusLine();
+    box.replaceChildren(fields(
+      field(t('Трафик, ГБ (0 — безлимит)'), gb, traffic.value ? null : t('Сейчас не меняется: действует разовый подарочный трафик или панель не ответила.')),
+      field(t('Устройства'), mode), countField),
+    muted(t('При следующей выдаче или продлении условия тарифа могут заменить лимиты.')), status, h('div', {class: 'actions'}, save));
+    save.onclick = async () => {
+      if (!filledNumbers(gb, count)) return;
+      const changes = [];
+      if (traffic.value && gb.value !== limitGB) {
+        changes.push([t('трафик'), 'traffic-limit', {ref: traffic.value.ref, expected_bytes: traffic.value.limit_bytes, limit_bytes: String(Math.round(Number(gb.value) * GIB)), confirm: true}]);
+      }
+      const nextDevices = mode.value === 'own' ? String(Number(count.value)) : mode.value;
+      if (devices.value && nextDevices !== devices.value.limit) {
+        changes.push([t('устройства'), 'device-limit', {ref: devices.value.ref, expected: devices.value.limit, limit: nextDevices, confirm: true}]);
+      }
+      if (!changes.length) {
+        status.textContent = t('Изменений нет.');
+        return;
+      }
+      save.disabled = true;
+      const failed = [];
+      for (const [label, action, body] of changes) {
+        try {
+          await request(userPath(id, action), body);
+        } catch (_) {
+          failed.push(label);
+        }
+      }
+      if (failed.length) {
+        status.textContent = t('Не подтверждено: ') + failed.join(', ') + t('. Нажмите «Изменить лимиты» ещё раз и сверьте значения.');
+        return;
+      }
+      toast(t('Лимиты обновлены.'));
+      await refreshUserCard(id, detail).catch(() => {});
+    };
   };
 });
 
-// Лимиты трафика и устройств.
-userCardPart('sub', 20, (id, area, data, detail) => {
-  const traffic = button(t('Изменить лимит трафика'), null, 'btn sec');
-  const devices = button(t('Изменить лимит устройств'), null, 'btn sec');
-  area.append(h('div', {class: 'sub'}, text('h3', t('Лимиты')),
-    muted(t('Лимит задаётся в байтах; 0 означает безлимит. Изменение недоступно при активном бонусе трафика.')),
-    muted(t('Введите default для лимита панели, 0 для безлимита или положительное число устройств. При следующей выдаче или продлении условия тарифа могут заменить этот лимит.')),
-    h('div', {class: 'actions'}, traffic, devices)));
-  traffic.onclick = async () => {
-    traffic.disabled = true;
+// Подключённые устройства и их отключение.
+userCardPart('sub', 25, (id, area, data) => {
+  if (data.subscription_state !== 'present') return;
+  const show = button(t('Показать устройства'), null, 'btn sec');
+  const reset = button(t('Отключить все'), null, 'btn sec danger-text');
+  reset.hidden = true;
+  const list = h('div', {class: 'list', 'aria-live': 'polite'});
+  area.append(h('div', {class: 'sub'}, text('h3', t('Устройства')), h('div', {class: 'actions'}, show, reset), list));
+  async function loadDevices() {
+    show.disabled = true;
+    list.textContent = t('Загрузка…');
     try {
-      const preview = await request('/api/admin/users/' + encodeURIComponent(id) + '/traffic-limit');
-      if (detail !== activeUserCard) return;
-      const value = await uiPrompt(t('Текущий лимит: ') + preview.limit_bytes + t(' байт. Введите новый лимит в байтах (0 — безлимит):'), preview.limit_bytes);
-      if (value === null) return;
-      const next = value.trim();
-      if (!/^\d+$/.test(next) || BigInt(next) > 1152921504606846976n) {
-        uiAlert(t('Введите целое число от 0 до 1152921504606846976.'));
-        return;
+      const d = await request(userPath(id, 'devices'));
+      list.replaceChildren(muted(t('Подключено: ') + d.used + (d.limit ? t(' из ') + d.limit : '')));
+      for (const item of d.items) {
+        const main = [item.model, item.app].filter(Boolean).join(' · ') || item.platform || t('Устройство');
+        const note = [item.platform, item.hwid, item.last_seen ? t('был ') + dateTime(item.last_seen) : ''].filter(v => v && v !== main).join(' · ');
+        list.append(h('div', {class: 'row'}, h('div', {class: 'row-main'}, h('b', {text: main}), h('span', {class: 'muted', text: note}))));
       }
-      if (!await uiConfirm(t('Изменить лимит пользователя ') + id + t(' с ') + preview.limit_bytes + t(' на ') + next + t(' байт?'))) return;
-      try {
-        await request('/api/admin/users/' + encodeURIComponent(id) + '/traffic-limit', {ref: preview.ref, expected_bytes: preview.limit_bytes, limit_bytes: next, confirm: true});
-        await refreshUserCard(id, detail);
-        uiAlert(t('Лимит обновлён.'));
-      } catch (e) {
-        uiAlert(t('Изменение не подтверждено или данные устарели. Проверьте лимит перед повтором.'));
-      }
-    } catch (e) {
-      uiAlert(t('Не удалось получить лимит: проверьте подписку, панель и активный бонус трафика.'));
+      reset.hidden = !d.used;
+      show.textContent = t('Обновить список');
+    } catch (_) {
+      list.textContent = t('Не удалось получить устройства: проверьте панель.');
     } finally {
-      traffic.disabled = false;
+      show.disabled = false;
     }
-  };
-  devices.onclick = async () => {
-    devices.disabled = true;
+  }
+  show.onclick = loadDevices;
+  reset.onclick = async () => {
+    if (!await uiConfirm(t('Отключить все устройства? Ключи сменятся: пользователю нужно обновить подписку в приложении, иначе VPN не подключится.'), {ok: t('Отключить'), danger: true})) return;
+    reset.disabled = true;
     try {
-      const d = await request('/api/admin/users/' + encodeURIComponent(id) + '/device-limit');
-      if (detail !== activeUserCard) return;
-      const input = await uiPrompt(t('Текущий лимит: ') + d.limit + t('. Новый лимит:'), d.limit);
-      if (input === null) return;
-      const next = input.trim();
-      if (next !== 'default' && !/^(0|[1-9][0-9]{0,6})$/.test(next)) {
-        uiAlert(t('Введите default или целое число от 0 до 1000000.'));
-        return;
-      }
-      if (next !== 'default' && Number(next) > 1000000) {
-        uiAlert(t('Максимум: 1000000.'));
-        return;
-      }
-      if (!await uiConfirm(t('Изменить лимит устройств пользователя ') + id + t(' с ') + d.limit + t(' на ') + next + '?')) return;
-      try {
-        await request('/api/admin/users/' + encodeURIComponent(id) + '/device-limit', {ref: d.ref, expected: d.limit, limit: next, confirm: true});
-        await refreshUserCard(id, detail);
-        uiAlert(t('Лимит обновлён.'));
-      } catch (e) {
-        uiAlert(t('Изменение не подтверждено или данные устарели. Проверьте лимит перед повтором.'));
-      }
-    } catch (e) {
-      uiAlert(t('Не удалось получить данные подписки или панели.'));
+      await request(userPath(id, 'devices/reset'), {confirm: true});
+      toast(t('Устройства отключены.'));
+      await loadDevices();
+    } catch (_) {
+      uiAlert(t('Панель не подтвердила отключение. Обновите список перед повтором.'));
     } finally {
-      devices.disabled = false;
+      reset.disabled = false;
     }
   };
 });
@@ -165,7 +299,7 @@ userCardPart('sub', 30, (id, area) => {
   const show = button(t('Настроить сквады'), null, 'btn sec');
   const box = h('div');
   area.append(h('div', {class: 'sub'}, text('h3', t('Сквады пользователя')), muted(t('При следующей выдаче или продлении условия тарифа могут заменить выбор.')), h('div', {class: 'actions'}, show), box));
-  const url = '/api/admin/users/' + encodeURIComponent(id) + '/squads';
+  const url = userPath(id, 'squads');
   show.onclick = async () => {
     show.disabled = true;
     box.textContent = t('Загрузка…');
@@ -217,7 +351,7 @@ userCardPart('sub', 30, (id, area) => {
         if (next === currentExternal || !await uiConfirm(t('Выбран внешний сквад «') + choices.get(next) + t('». Сохранить?'))) return;
         saveExternal.disabled = select.disabled = true;
         try {
-          await request('/api/admin/users/' + encodeURIComponent(id) + '/external-squad', {ref: data.ref, expected: currentExternal, squad: next, confirm: true});
+          await request(userPath(id, 'external-squad'), {ref: data.ref, expected: currentExternal, squad: next, confirm: true});
           currentExternal = next;
           externalStatus.textContent = t('Внешний сквад обновлён.');
         } catch (_) {
@@ -235,11 +369,11 @@ userCardPart('sub', 30, (id, area) => {
 });
 
 // Выдача подписки или пакета: предпросмотр условий, подтверждение, выдача.
-userCardPart('sub', 90, (id, pane) => {
+userCardPart('sub', 5, (id, pane) => {
   const box = h('div', {class: 'sub'});
   const show = button(t('Выбрать подписку или пакет'), null, 'btn');
   const area = h('div', {'aria-live': 'polite'});
-  box.append(text('h3', t('Выдача подписки')), show, area);
+  box.append(text('h3', t('Выдать или продлить')), show, area);
   pane.append(box);
   const owner = activeUserCard;
   const base = '/api/admin/users/' + encodeURIComponent(id);
@@ -307,8 +441,8 @@ userCardPart('sub', 90, (id, pane) => {
           const snapshot = preview.snapshot || {};
           const summary = [
             t('Тариф или пакет: ') + choice.label,
-            t('Текущий срок: ') + (preview.current_expiry || t('нет')),
-            t('Расчётный срок: ') + (preview.estimated_expiry || t('без срока')),
+            t('Текущий срок: ') + (preview.current_expiry ? dateUntil(preview.current_expiry) : t('нет')),
+            t('Расчётный срок: ') + (preview.estimated_expiry ? dateUntil(preview.estimated_expiry) : t('без срока')),
             t('Трафик: ') + (snapshot.pack_gb || snapshot.traffic_gb || t('безлимит')) + (snapshot.pack_gb || snapshot.traffic_gb ? ' ГБ' : ''),
             t('Лимит устройств: ') + (snapshot.device_limit || t('настройка панели')),
             ...(preview.warnings || []),
@@ -319,7 +453,7 @@ userCardPart('sub', 90, (id, pane) => {
           }
           try {
             const result = await request(base + '/grant/commit', {nonce: preview.nonce});
-            const messages = [t('Выдача пользователю ') + id + t(' завершена. Срок: ') + (result.expire_at || t('см. карточку'))];
+            const messages = [t('Выдача пользователю ') + id + t(' завершена. Срок: ') + (result.expire_at ? dateUntil(result.expire_at) : t('см. карточку'))];
             if (result.list_state === 5) messages.push(t('Не удалось добавить пользователя в список тарифа.'));
             if (result.list_state === 4) messages.push(t('Пользователь добавлен в список тарифа.'));
             if (result.list_state === 3) messages.push(t('Нет адреса для внесения в список тарифа.'));
@@ -367,7 +501,7 @@ userCardPart('access', 0, (id, area, data, detail) => {
     if (!await uiConfirm((blocked ? t('Заблокировать') : t('Разблокировать')) + t(' пользователя ') + id + '?', {ok: blocked ? t('Заблокировать') : t('Разблокировать'), danger: blocked})) return;
     blockButton.disabled = unblockButton.disabled = true;
     try {
-      const r = await request('/api/admin/users/' + encodeURIComponent(id) + '/access', {target, blocked});
+      const r = await request(userPath(id, 'access'), {target, blocked});
       if (r.result.addon_error) uiAlert(t('Доп-подписка в панели не изменена. Повторите операцию.'));
       else if (r.partial || (!r.result.bot_applied && !r.result.subscription_applied)) uiAlert(t('Операция выполнена частично или не выполнена. Проверьте состояние пользователя.'));
       else toast(t('Готово'));
@@ -414,7 +548,7 @@ userCardPart('access', 10, (id, area, data, detail) => {
       if (!await uiConfirm(t(label) + t(' доступ к кабинету для пользователя ') + id + '?', {ok: t(label)})) return;
       b.disabled = true;
       try {
-        await request('/api/admin/users/' + encodeURIComponent(id) + '/cabinet', {enabled});
+        await request(userPath(id, 'cabinet'), {enabled});
         await refreshUserCard(id, detail);
       } catch (e) {
         uiAlert(t('Не удалось изменить доступ к кабинету.'));
@@ -437,7 +571,7 @@ userCardPart('access', 20, (id, area) => {
     show.disabled = true;
     list.textContent = t('Загрузка…');
     try {
-      const data = await request('/api/admin/users/' + encodeURIComponent(id) + '/plan-access');
+      const data = await request(userPath(id, 'plan-access'));
       list.replaceChildren();
       if (!data.items.length) list.append(muted(t('Нет тарифов с доступом по списку.')));
       for (const p of data.items) {
@@ -445,7 +579,7 @@ userCardPart('access', 20, (id, area) => {
         toggle.onclick = async () => {
           toggle.disabled = true;
           try {
-            await request('/api/admin/users/' + encodeURIComponent(id) + '/plan-access', {code: p.code, enabled: !p.enabled});
+            await request(userPath(id, 'plan-access'), {code: p.code, enabled: !p.enabled});
             await loadUserPlanAccess();
           } catch (e) {
             uiAlert(t('Изменение не подтверждено. Проверьте допуск перед повтором.'));
@@ -474,7 +608,7 @@ userCardPart('access', 100, (id, area, data, detail) => {
       t('? История платежей и заявки пользователя также будут удалены.'), {ok: t('Удалить'), danger: true})) return;
     b.disabled = true;
     try {
-      const r = await request('/api/admin/users/' + encodeURIComponent(id) + '/delete', {delete_subscription: full, confirm: true});
+      const r = await request(userPath(id, 'delete'), {delete_subscription: full, confirm: true});
       if (r.partial && !r.result.user_deleted) {
         uiAlert(t('Подписка в панели удалена не полностью, данные пользователя в боте не тронуты. Повторите удаление.'));
         return;
@@ -503,11 +637,11 @@ userCardPart('panel', 0, (id, area, data, detail) => {
   unlink.onclick = async () => {
     unlink.disabled = true;
     try {
-      const preview = await request('/api/admin/users/' + encodeURIComponent(id) + '/unlink');
+      const preview = await request(userPath(id, 'unlink'));
       if (detail !== activeUserCard) return;
       if (!await uiConfirm(t('Отвязать аккаунт панели «') + preview.username + t('» от пользователя ') + id + t('? Аккаунт и срок в панели сохранятся.'))) return;
       try {
-        const r = await request('/api/admin/users/' + encodeURIComponent(id) + '/unlink', {ref: preview.ref, confirm: true});
+        const r = await request(userPath(id, 'unlink'), {ref: preview.ref, confirm: true});
         await refreshUserCard(id, detail);
         uiAlert(r.partial ? t('Аккаунт отвязан в панели, но срок подписки в боте не очищен. Проверьте срок в карточке пользователя.') : t('Аккаунт отвязан.'));
       } catch (e) {
@@ -524,11 +658,11 @@ userCardPart('panel', 0, (id, area, data, detail) => {
     if (!value) return;
     link.disabled = true;
     try {
-      const preview = await request('/api/admin/users/' + encodeURIComponent(id) + '/link', {input: value});
+      const preview = await request(userPath(id, 'link'), {input: value});
       if (detail !== activeUserCard) return;
       if (!await uiConfirm(t('Привязать аккаунт панели «') + preview.username + t('» к пользователю ') + id + '?')) return;
       try {
-        await request('/api/admin/users/' + encodeURIComponent(id) + '/link', {input: value, ref: preview.ref, confirm: true});
+        await request(userPath(id, 'link'), {input: value, ref: preview.ref, confirm: true});
         await refreshUserCard(id, detail);
         uiAlert(t('Аккаунт привязан.'));
       } catch (e) {
@@ -555,10 +689,10 @@ userCardPart('panel', 50, (id, area) => {
     pages.busy();
     list.textContent = t('Загрузка…');
     try {
-      const d = await request('/api/admin/users/' + encodeURIComponent(id) + '/torrent?page=' + current);
+      const d = await request(userPath(id, 'torrent') + '?page=' + current);
       list.replaceChildren();
       if (!d.items.length) list.append(muted(t('Нарушений нет.')));
-      for (const r of d.items) list.append(text('p', r.created_at + ' · ' + r.ip + ' · ' + r.node + ' · ' + r.block_seconds + t(' сек.')));
+      for (const r of d.items) list.append(text('p', dateTime(r.created_at) + ' · ' + r.ip + ' · ' + r.node + ' · ' + r.block_seconds + t(' сек.')));
       pages.show(current, d.total);
       pages.el.hidden = false;
     } catch (e) {
@@ -576,12 +710,44 @@ userCardPart('panel', 50, (id, area) => {
 
 // ——— Платежи ———
 
+// Баланс: изменение на сумму, со сверкой показанного значения.
+userCardPart('payments', 0, (id, area, data, detail) => {
+  const sum = h('input', {inputMode: 'decimal', placeholder: '+100'});
+  const save = button(t('Изменить баланс'), null, 'btn');
+  const status = statusLine();
+  area.append(h('div', {class: 'sub'}, text('h3', t('Баланс: ') + rub(data.balance)),
+    h('div', {class: 'field-row'}, field(t('На сколько изменить, ₽'), sum, t('Плюс — начислить, минус — списать. Сообщение пользователю не отправляется.')), save), status));
+  save.onclick = async () => {
+    const match = sum.value.trim().replace('−', '-').match(/^([+-]?)(\d{1,7})(?:[.,](\d{1,2}))?$/);
+    const change = match ? (Number(match[2]) * 100 + Number((match[3] || '').padEnd(2, '0'))) * (match[1] === '-' ? -1 : 1) : 0;
+    if (!change) {
+      status.textContent = t('Введите сумму, например +100 или -50.');
+      return;
+    }
+    const before = Number(data.balance_kopecks), after = before + change;
+    if (after < 0) {
+      status.textContent = t('На балансе меньше этой суммы.');
+      return;
+    }
+    if (!await uiConfirm(t('Изменить баланс: ') + rub(before / 100) + ' → ' + rub(after / 100) + t('. Пользователь: ') + personName(data.user) + '?', {ok: t('Изменить')})) return;
+    save.disabled = true;
+    try {
+      await request(userPath(id, 'balance'), {expected_kopecks: data.balance_kopecks, kopecks: String(after), confirm: true});
+      toast(t('Баланс изменён.'));
+      await refreshUserCard(id, detail).catch(() => {});
+    } catch (e) {
+      status.textContent = e.data?.changed ? t('Баланс успел измениться. Откройте карточку заново.') : t('Изменение не подтверждено. Откройте карточку заново и сверьте баланс.');
+      save.disabled = false;
+    }
+  };
+});
+
 // История платежей в карточке пользователя.
-userCardPart('payments', 0, (id, area) => {
+userCardPart('payments', 10, (id, area) => {
   const owner = activeUserCard;
   const list = h('div', {class: 'list'});
   const pages = pager(() => loadUserPayments(), {size: 10});
-  area.append(text('h3', t('История платежей')), list, pages.el);
+  area.append(h('div', {class: 'sub'}, text('h3', t('История платежей')), list, pages.el));
   const seq = sequence();
   async function loadUserPayments() {
     const current = seq();
@@ -589,7 +755,7 @@ userCardPart('payments', 0, (id, area) => {
     pages.busy();
     let data;
     try {
-      data = await request('/api/admin/users/' + encodeURIComponent(id) + '/payments?page=' + requestedPage);
+      data = await request(userPath(id, 'payments') + '?page=' + requestedPage);
     } catch (_) {
       if (!current() || owner !== activeUserCard) return;
       list.textContent = t('Не удалось загрузить платежи.');
@@ -600,7 +766,7 @@ userCardPart('payments', 0, (id, area) => {
     list.replaceChildren();
     list.append(text('p', t('Оплачено: ') + (data.paid || '—') + (data.refunded ? t(' · Возвращено: ') + data.refunded : '') + (data.totals_truncated ? t(' · итоги по последним 5000 записям') : '')));
     if (data.has_balance) list.append(muted(t('Оплата с баланса не прибавляется повторно к сумме пополнений.')));
-    for (const payment of data.items || []) list.append(paymentRow(payment, (payment.amount || '—') + ' · ' + payment.method, payment.created_at));
+    for (const payment of data.items || []) list.append(paymentRow(payment, (payment.amount || '—') + ' · ' + methodName(payment.method), dateTime(payment.created_at)));
     if (!data.items.length) list.append(muted(t('Платежей нет.')));
     pages.show(requestedPage, data.total);
   }
