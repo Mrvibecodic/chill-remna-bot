@@ -204,6 +204,7 @@ var accountTables = []struct{ table, col string }{
 	{"plan_access", "telegram_id"},
 	{"torrent_reports", "telegram_id"},
 	{"torrent_strikes", "tg_id"},
+	{"grace_users", "telegram_id"},
 	// Приглашённые этим аккаунтом: без переноса пригласивший терял их вместе с
 	// процентом с их оплат.
 	{"users", "referred_by"},

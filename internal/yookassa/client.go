@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -89,6 +90,30 @@ func (p *Payment) Refunded() bool {
 	}
 	f, err := strconv.ParseFloat(v, 64)
 	return err == nil && f > 0
+}
+
+// FullyRefunded — возвращена вся сумма платежа. Частичный возврат оставляет
+// платёж оплаченным на остаток. Сумма платежа не разобралась — считаем
+// возврат полным, как было до разделения.
+func (p *Payment) FullyRefunded() bool {
+	if !p.Refunded() {
+		return false
+	}
+	refunded, ok1 := cents(p.RefundedAmount.Value)
+	total, ok2 := cents(p.Amount.Value)
+	if !ok1 || !ok2 || total <= 0 {
+		return true
+	}
+	return refunded >= total
+}
+
+// cents разбирает сумму ЮKassa («100.00») в сотые доли.
+func cents(v string) (int64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil || f < 0 {
+		return 0, false
+	}
+	return int64(math.Round(f * 100)), true
 }
 
 type Payment struct {

@@ -139,3 +139,22 @@ func TestAPIErrorClassification(t *testing.T) {
 		t.Error("текст ошибки с описанием")
 	}
 }
+
+func TestFullyRefunded(t *testing.T) {
+	for _, tc := range []struct {
+		amount, refunded string
+		any, full        bool
+	}{
+		{"150.00", "", false, false},
+		{"150.00", "0.00", false, false},
+		{"150.00", "50.00", true, false},
+		{"150.00", "150.00", true, true},
+		{"", "10.00", true, true},
+	} {
+		p := &Payment{}
+		p.Amount.Value, p.RefundedAmount.Value = tc.amount, tc.refunded
+		if p.Refunded() != tc.any || p.FullyRefunded() != tc.full {
+			t.Errorf("%s/%s: refunded=%v full=%v", tc.refunded, tc.amount, p.Refunded(), p.FullyRefunded())
+		}
+	}
+}

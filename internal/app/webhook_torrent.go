@@ -86,22 +86,6 @@ func (a *App) torrentCfg() model.TorrentConfig {
 	return a.botCfg.Torrent
 }
 
-// toggleTorrentNotify переключает уведомление админу (admin=true) или
-// пользователю (admin=false).
-func (a *App) toggleTorrentNotify(admin bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.botCfg == nil {
-		return
-	}
-	a.botCfg.NormalizeTorrent()
-	if admin {
-		a.botCfg.Torrent.NotifyAdmin = !a.botCfg.Torrent.NotifyAdmin
-	} else {
-		a.botCfg.Torrent.NotifyUser = !a.botCfg.Torrent.NotifyUser
-	}
-}
-
 // rwSecret — секрет вебхука панели (пустой = события панели не принимаются).
 func (a *App) rwSecret() string {
 	a.mu.Lock()
@@ -335,7 +319,7 @@ func (a *App) torrentApplyStrikes(ctx context.Context, r *rwTorrentReport, limit
 	if err := st.SetTorrentStrike(bg, uid, time.Now().UTC().Format(time.RFC3339)); err != nil {
 		a.log.Error("торрент-блокер: отметка автоблокировки не сохранена — после рестарта отсчёт пойдёт с 30 дней", "tg_id", uid, "err", err)
 	}
-	a.setAddSubEnabledPanel(bg, uid, false)
+	_ = a.setAddSubEnabledPanel(bg, uid, false) // ошибка уже в журнале
 	a.invalidateSubCache(uid)
 	a.log.Info("торрент-блокер: подписка отключена автоматически", "tg_id", uid, "count", count)
 
@@ -624,8 +608,9 @@ func (a *App) torrentUnblockOnce(ctx context.Context) {
 //
 // checkStale отличает тикер (записи могли пролежать, пока бот был выключен) от
 // ручного снятия (оно происходит здесь и сейчас).
-func (a *App) deliverUnblocks(ctx context.Context, st storage.Storage, due []model.TorrentReport, checkStale bool) {
+func (a *App) deliverUnblocks(ctx context.Context, st storage.Storage, due []model.TorrentReport, checkStale bool) bool {
 	now := time.Now()
+	complete := true
 	notifyUser := a.torrentCfg().NotifyUser
 	// Ответ панели про статус подписки кэшируется на проход: у человека с
 	// несколькими устройствами записей несколько, а ответ один и тот же.
@@ -637,7 +622,7 @@ func (a *App) deliverUnblocks(ctx context.Context, st storage.Storage, due []mod
 	subRetry := map[int64]bool{}
 	for _, r := range due {
 		if a.paused() {
-			return
+			return false
 		}
 		send := notifyUser && r.TelegramID != 0
 		since, sinceOK := time.Duration(0), false
@@ -680,6 +665,9 @@ func (a *App) deliverUnblocks(ctx context.Context, st storage.Storage, due []mod
 			if !known || subOff[r.TelegramID] {
 				if !known {
 					a.log.Info("торрент-блокер: статус подписки неизвестен, о снятии не пишем", "tg_id", r.TelegramID)
+					if subRetry[r.TelegramID] {
+						complete = false
+					}
 					// Молчание панели — не ответ, а его отсутствие. Закрыть
 					// запись сейчас значило бы не прислать обещанное «сообщим
 					// о снятии» никогда. Пробуем ещё, но не бесконечно.
@@ -704,6 +692,7 @@ func (a *App) deliverUnblocks(ctx context.Context, st storage.Storage, due []mod
 		// Пометка ставится в любом случае: иначе запись крутилась бы в очереди
 		// вечно. Решение уже принято выше.
 		if err := st.MarkTorrentUnblockNotified(ctx, r.ID); err != nil {
+			complete = false
 			a.log.Warn("торрент-блокер: пометка разблокировки", "err", err)
 			// Пауза возвращается: запись осталась в очереди, и на следующем
 			// тике решение примут заново — иначе сбой БД съедал бы обещанное
@@ -716,6 +705,7 @@ func (a *App) deliverUnblocks(ctx context.Context, st storage.Storage, due []mod
 			continue
 		}
 		if send && !a.sendTorrentUnblock(ctx, r.TelegramID) {
+			complete = false
 			// Telegram отказал: пауза бесполезна — на следующем тике записи
 			// уже не будет (пометка стоит), но снять её честнее, чем держать
 			// человека под тишиной ещё десять минут.
@@ -725,6 +715,7 @@ func (a *App) deliverUnblocks(ctx context.Context, st storage.Storage, due []mod
 			a.log.Warn("торрент-блокер: уведомление о снятии не доставлено", "tg_id", r.TelegramID)
 		}
 	}
+	return complete
 }
 
 // sendTorrentUnblock шлёт «блокировка снята»: заданный админом текст с его

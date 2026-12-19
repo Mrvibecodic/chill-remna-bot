@@ -2,12 +2,65 @@ package app
 
 import (
 	"context"
+	"encoding/csv"
 	"strings"
 	"testing"
+	"time"
 
 	"remnabot/internal/i18n"
 	"remnabot/internal/model"
 )
+
+func TestAdminWebPaymentLogCSVUsesTextForProviderFields(t *testing.T) {
+	a, _, st := newTestApp(t)
+	a.store = st
+	ctx := context.Background()
+	a.payLog(ctx, model.PayMethodStars, "=charge", -123, "received", " %s", "+payment, с переносом\nстроки")
+	data, rows, total, err := a.AdminWebPaymentLogCSV(ctx)
+	if err != nil || rows != 1 || total != 1 {
+		t.Fatalf("unexpected export: rows=%d total=%d err=%v", rows, total, err)
+	}
+	records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(data), "\ufeff"))).ReadAll()
+	if err != nil || len(records) != 2 || len(records[1]) != 7 {
+		t.Fatalf("invalid CSV: %q %v", data, err)
+	}
+	if row := records[1]; row[4] != "'=charge" || row[5] != "-123" || row[6] != "' +payment, с переносом\nстроки" {
+		t.Fatalf("unexpected record: %q", row)
+	}
+}
+
+func TestAdminWebPaymentErrorWindowsAndTotals(t *testing.T) {
+	a, _, st := newTestApp(t)
+	a.store = st
+	ctx := context.Background()
+	now := time.Now().UTC()
+	for _, row := range []struct {
+		stage string
+		id    string
+		hours time.Duration
+	}{
+		{"invoice_error", "today", 1},
+		{"invoice_error", "this_week", 48},
+		{"invoice_error", "older", 240},
+		{"verified", "paid", 1},
+	} {
+		if err := st.AddPayLog(ctx, &model.PayLogEntry{Method: model.PayMethodStars, Stage: row.stage, ExtID: row.id,
+			CreatedAt: now.Add(-row.hours * time.Hour).Format(time.RFC3339)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	summary, err := a.AdminWebPaymentErrorSummary(ctx)
+	if err != nil || summary.Days != 7 || summary.Rows != 2 || summary.Total != 2 ||
+		len(summary.Items) != 1 || summary.Items[0].Count != 2 || summary.Items[0].Stage != "invoice_error" {
+		t.Fatalf("unexpected summary: %+v %v", summary, err)
+	}
+	for days, want := range map[int]int{1: 1, 7: 2, 0: 3} {
+		report, rows, total, err := a.AdminWebPaymentErrorReport(ctx, days)
+		if err != nil || rows != want || total != int64(want) || strings.Contains(string(report), "ext=paid") {
+			t.Fatalf("unexpected %d-day report: %q, rows=%d total=%d err=%v", days, report, rows, total, err)
+		}
+	}
+}
 
 // Все способы оплаты, кроме P2P, обязаны писать в журнал СБОИ — иначе разбор
 // жалобы «оплата не прошла» упирается в догадки. Тест фиксирует, что этапы,

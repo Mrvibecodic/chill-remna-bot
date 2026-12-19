@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"strconv"
@@ -18,6 +19,8 @@ const (
 	panelScanPageSize = 250
 	panelScanMaxUsers = 10000
 )
+
+var errPanelUnlinkedLocalExpiry = model.ErrPanelUnlinkPartial
 
 func (a *App) panelClient() *remnawave.Client {
 	a.mu.Lock()
@@ -204,98 +207,51 @@ func (a *App) adminLinkPanel(ctx context.Context, adminChat, uid int64, input st
 	lang := a.lang(adminChat)
 	panel := a.panelClient()
 	if panel == nil || uid == 0 {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_fail", i18n.T(lang, "squads.no_panel")))
 		return
 	}
 	pu, ok := a.resolvePanelInput(ctx, adminChat, panel, input)
 	if !ok {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		return
 	}
-	if uid < 0 {
-		a.adminLinkPanelEmail(ctx, adminChat, uid, panel, pu)
-		return
-	}
-	if pu.TelegramID != 0 && pu.TelegramID != uid {
-		a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_busy", escapeName(pu.Username), pu.TelegramID))
-		return
-	}
-	if owner := a.emailOwner(ctx, pu.Email); owner != 0 && owner != uid {
-		a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_busy_owner", escapeName(pu.Username), a.userLabelByID(ctx, owner)))
-		return
-	}
-	if err := panel.LinkTelegramID(ctx, pu.Ref, uid, true); err != nil {
-		a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_fail", html.EscapeString(err.Error())))
-		return
-	}
-	a.markPanelLinked(ctx, uid, pu.ExpireAt)
-	a.log.Info("panel sync: manual link", "tg_id", uid, "panel_user", pu.Username, "panel_ref", pu.Ref.Key())
-	a.notify(ctx, uid, i18n.T(a.lang(uid), "sync.linked", formatExpire(pu.ExpireAt, a.lang(uid))))
-	a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_done", escapeName(pu.Username), formatExpire(pu.ExpireAt, lang)))
-}
-
-// adminLinkPanelEmail привязывает учётку к аккаунту кабинета без Telegram: в
-// учётку пишется его почта, по ней он свою подписку и находит.
-func (a *App) adminLinkPanelEmail(ctx context.Context, adminChat, uid int64, panel *remnawave.Client, pu *remnawave.PanelUser) {
-	lang := a.lang(adminChat)
-	fail := func(reason string) {
+	err := a.linkPanelCore(ctx, panel, uid, pu)
+	setTelegramAuditError(ctx, err)
+	if err != nil {
+		reason := html.EscapeString(err.Error())
+		if conflict, ok := err.(*panelLinkConflict); ok {
+			key := "user.link_has_own"
+			if conflict.code == "email already linked" {
+				key = "user.link_email_taken"
+			}
+			a.sendHome(ctx, adminChat, i18n.T(lang, key, escapeName(conflict.name)))
+			return
+		}
+		if errors.Is(err, errPanelLinkAddon) {
+			a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_addon", escapeName(pu.Username)))
+			return
+		}
+		switch err.Error() {
+		case "telegram owner differs":
+			a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_busy", escapeName(pu.Username), pu.TelegramID))
+			return
+		case "email owner differs":
+			if uid > 0 {
+				a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_busy_owner", escapeName(pu.Username), a.userLabelByID(ctx, a.emailOwner(ctx, pu.Email))))
+			} else {
+				a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_busy_email", escapeName(pu.Username), escapeName(pu.Email)))
+			}
+			return
+		case "email unavailable":
+			reason = i18n.T(lang, "user.link_no_email")
+		case "panel linked but email verification failed":
+			setTelegramAuditStatus(ctx, telegramAuditPartial)
+			reason = i18n.T(lang, "user.link_verify_fail")
+		}
 		a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_fail", reason))
-	}
-	if a.store == nil {
-		fail(i18n.T(lang, "user.link_no_email"))
 		return
 	}
-	wu, err := a.store.GetWebUserByTgID(ctx, uid)
-	if err != nil || wu == nil || model.NormalizeEmail(wu.Email) == "" {
-		fail(i18n.T(lang, "user.link_no_email"))
-		return
-	}
-	email := model.NormalizeEmail(wu.Email)
-	// Живой Telegram ID в учётке — это чужой человек. Отрицательное число там
-	// бывает только мусором от прежней привязки: живых таких id нет.
-	if pu.TelegramID > 0 {
-		a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_busy", escapeName(pu.Username), pu.TelegramID))
-		return
-	}
-	if pu.Email != "" && !strings.EqualFold(strings.TrimSpace(pu.Email), email) {
-		a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_busy_email", escapeName(pu.Username), escapeName(pu.Email)))
-		return
-	}
-	// Своя учётка у аккаунта уже есть — новая оказалась бы в её тени.
-	mine, err := panel.FindByTelegramID(ctx, uid)
-	if err != nil {
-		fail(html.EscapeString(err.Error()))
-		return
-	}
-	if mine != nil && mine.Ref.Key() != pu.Ref.Key() {
-		a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_has_own", escapeName(mine.Username)))
-		return
-	}
-	others, err := panel.UsersByEmail(ctx, email)
-	if err != nil {
-		fail(html.EscapeString(err.Error()))
-		return
-	}
-	for _, o := range others {
-		if o.Ref.Key() != pu.Ref.Key() && o.Tag != remnawave.BotTagAdd {
-			a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_email_taken", escapeName(o.Username)))
-			return
-		}
-	}
-	if err := panel.LinkEmail(ctx, pu.Ref, email, pu.TelegramID < 0); err != nil {
-		fail(html.EscapeString(err.Error()))
-		return
-	}
-	// Админ поручился за человека: без подтверждённой почты учётку не найдёт
-	// поиск (см. panelEmailFor).
-	if wu.VerifiedAt == "" {
-		if err := a.store.SetWebUserVerified(ctx, uid, ""); err != nil {
-			a.log.Warn("panel sync: почта не отмечена подтверждённой", "tg_id", uid, "err", err)
-			fail(i18n.T(lang, "user.link_verify_fail"))
-			return
-		}
-	}
-	a.markPanelLinked(ctx, uid, pu.ExpireAt)
-	a.log.Info("panel sync: manual link by email", "tg_id", uid, "panel_user", pu.Username, "panel_ref", pu.Ref.Key())
 	a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_done", escapeName(pu.Username), formatExpire(pu.ExpireAt, lang)))
 }
 
@@ -316,36 +272,10 @@ func (a *App) emailOwner(ctx context.Context, email string) int64 {
 // админу уже отправлен.
 func (a *App) resolvePanelInput(ctx context.Context, adminChat int64, panel *remnawave.Client, input string) (*remnawave.PanelUser, bool) {
 	lang := a.lang(adminChat)
-	input = strings.TrimSpace(input)
-	if input == "" {
-		a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_not_found"))
+	pu, err := resolvePanelAccount(ctx, panel, input)
+	if ambiguous, ok := err.(*panelInputAmbiguous); ok {
+		a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_ambiguous", ambiguous.byID, ambiguous.byName))
 		return nil, false
-	}
-	var pu *remnawave.PanelUser
-	var err error
-	// Panel 3.0.0 replaced the user uuid with a numeric id, so the admin may
-	// paste a username, a uuid or an id. Digits are ambiguous — a username of
-	// digits is legal too — so both are resolved and a genuine clash is
-	// reported instead of silently linking the wrong account.
-	switch {
-	case looksLikeUUID(input):
-		pu, err = panel.FindByRef(ctx, input)
-	case looksLikeUserID(input):
-		byID, idErr := panel.FindByRef(ctx, input)
-		byName, nameErr := panel.FindByUsername(ctx, input)
-		switch {
-		case byID != nil && byName != nil && byID.Username != byName.Username:
-			a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_ambiguous", byID.Username, byName.Username))
-			return nil, false
-		case byID != nil:
-			pu = byID
-		case byName != nil:
-			pu = byName
-		default:
-			err = firstErr(idErr, nameErr)
-		}
-	default:
-		pu, err = panel.FindByUsername(ctx, input)
 	}
 	if err != nil {
 		a.sendHome(ctx, adminChat, i18n.T(lang, "user.link_fail", html.EscapeString(err.Error())))
@@ -381,15 +311,18 @@ func (a *App) adminUnlinkPanel(ctx context.Context, adminChat, uid int64) {
 	lang := a.lang(adminChat)
 	panel := a.panelClient()
 	if panel == nil || uid == 0 {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.sendHome(ctx, adminChat, i18n.T(lang, "user.unlink_fail", i18n.T(lang, "squads.no_panel")))
 		return
 	}
 	pu, reason, err := a.adminUnlinkTarget(ctx, panel, uid)
 	if err != nil {
+		setTelegramAuditError(ctx, err)
 		a.sendHome(ctx, adminChat, i18n.T(lang, "user.unlink_fail", html.EscapeString(err.Error())))
 		return
 	}
 	if reason != "" {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.sendHome(ctx, adminChat, i18n.T(lang, reason))
 		return
 	}
@@ -397,20 +330,42 @@ func (a *App) adminUnlinkPanel(ctx context.Context, adminChat, uid int64) {
 	// показываем, что отвяжется сейчас, и просим подтвердить заново.
 	ui := a.getUI(adminChat)
 	if ui.unlinkUID != uid || ui.unlinkRef != pu.Ref.Key() {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.askUnlinkPanel(ctx, adminChat, uid)
 		return
 	}
 	ui.unlinkUID, ui.unlinkRef = 0, ""
+	err = a.unlinkPanelCore(ctx, panel, uid, pu)
+	if errors.Is(err, errPanelUnlinkedLocalExpiry) {
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
+	} else {
+		setTelegramAuditError(ctx, err)
+	}
+	if errors.Is(err, errPanelUnlinkedLocalExpiry) {
+		// Учётка уже отвязана в панели: это не отказ, повторять нечего.
+		a.sendHome(ctx, adminChat, i18n.T(lang, "user.unlink_partial", escapeName(pu.Username), html.EscapeString(err.Error())))
+		return
+	}
+	if err != nil {
+		a.sendHome(ctx, adminChat, i18n.T(lang, "user.unlink_fail", html.EscapeString(err.Error())))
+		return
+	}
+	a.sendHome(ctx, adminChat, i18n.T(lang, "user.unlink_done", escapeName(pu.Username)))
+}
+
+// unlinkPanelCore performs the shared side effects after the caller has checked
+// that the target still matches the account confirmed by the administrator.
+func (a *App) unlinkPanelCore(ctx context.Context, panel *remnawave.Client, uid int64, pu *remnawave.PanelUser) error {
 	// Telegram ID снимается у Telegram-пользователя и мусорный — у аккаунта
 	// кабинета; почта — если это почта самого пользователя: после привязки
 	// Telegram к аккаунту кабинета в учётке остаются обе.
 	clearTG := uid > 0 || pu.TelegramID < 0
 	clearEmail := pu.Email != "" && strings.EqualFold(strings.TrimSpace(pu.Email), a.userEmail(ctx, uid))
 	if err := panel.UnlinkUser(ctx, pu.Ref, clearTG, clearEmail, pu.Tag == remnawave.BotTag); err != nil {
-		a.sendHome(ctx, adminChat, i18n.T(lang, "user.unlink_fail", html.EscapeString(err.Error())))
-		return
+		return err
 	}
 	a.claimPanelSync(uid)
+	var localErr error
 	if a.store != nil {
 		// Автопривязка снова нашла бы учётку только по цифрам id в её имени —
 		// только тогда и нужна отметка о триале. Остальным её не ставим: у
@@ -422,11 +377,15 @@ func (a *App) adminUnlinkPanel(ctx context.Context, adminChat, uid int64) {
 		}
 		if err := a.store.SetSubExpiry(ctx, uid, "", ""); err != nil {
 			a.log.Warn("panel sync: срок после отвязки не стёрт", "tg_id", uid, "err", err)
+			localErr = err
 		}
 	}
 	a.invalidateSubCache(uid)
 	a.log.Info("panel sync: manual unlink", "tg_id", uid, "panel_user", pu.Username, "panel_ref", pu.Ref.Key())
-	a.sendHome(ctx, adminChat, i18n.T(lang, "user.unlink_done", escapeName(pu.Username)))
+	if localErr != nil {
+		return fmt.Errorf("%w: %w", errPanelUnlinkedLocalExpiry, localErr)
+	}
+	return nil
 }
 
 // firstErr returns the first non-nil error, so a lookup that failed on both

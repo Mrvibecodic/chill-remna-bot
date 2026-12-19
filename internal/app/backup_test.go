@@ -15,11 +15,315 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"remnabot/internal/backupfile"
 	"remnabot/internal/crypto"
 	"remnabot/internal/model"
 	"remnabot/internal/remnawave"
 	"remnabot/internal/storage"
 )
+
+func TestAdminWebBackupDownloadEncrypted(t *testing.T) {
+	a, _, _ := bkTestApp(t)
+	ctx := context.Background()
+	if err := a.AdminWebBackupPassword(ctx, "test-password"); err != nil {
+		t.Fatal(err)
+	}
+	file, name, err := a.AdminWebBackupDownload(ctx)
+	if err != nil || name == "" || !backupfile.IsBackup(file) {
+		t.Fatalf("download: name=%q err=%v", name, err)
+	}
+	if _, err := backupfile.Open(file, "test-password"); err != nil {
+		t.Fatalf("decrypt: %v", err)
+	}
+	a.bkMu.Lock()
+	defer a.bkMu.Unlock()
+	if _, _, err := a.AdminWebBackupDownload(ctx); err == nil {
+		t.Fatal("concurrent backup accepted")
+	}
+}
+
+func TestAdminWebBackupDestinationChecks(t *testing.T) {
+	a, _, _ := bkTestApp(t)
+	ctx := context.Background()
+	if err := a.AdminWebBackupDestination(ctx, "123", nil); err == nil {
+		t.Fatal("positive chat ID accepted")
+	}
+	if err := a.AdminWebBackupDestination(ctx, "-123", nil); err != nil {
+		t.Fatal(err)
+	}
+	if a.backupCfg().ChatID != -123 {
+		t.Fatal("destination not saved")
+	}
+	bad := "bad-token"
+	if err := a.AdminWebBackupDestination(ctx, "0", &bad); err == nil {
+		t.Fatal("invalid token accepted")
+	}
+	if a.backupCfg().ChatID != -123 {
+		t.Fatal("invalid token changed destination")
+	}
+}
+
+func TestTelegramAuditDoesNotRecordCallbackValues(t *testing.T) {
+	a, _, st := bkTestApp(t)
+	ctx := context.Background()
+	a.auditTelegramAction(ctx, "adm:wok:123")
+	a.auditTelegramAction(ctx, "pauth:token:super-secret")
+	a.getUI(100).adminInput = "panel_token"
+	a.auditTelegramInput(ctx, 100)
+	items, total, err := st.ListAdminAudit(ctx, 20, 0)
+	if err != nil || total != 2 || len(items) != 2 || items[0].Action != "input:panel_token" || items[1].Action != "adm:wok" || items[1].Target != "123" || items[1].Source != "telegram" {
+		t.Fatalf("audit: %+v total=%d err=%v", items, total, err)
+	}
+}
+
+func TestTelegramAuditCoversGatewayAndTrialInputs(t *testing.T) {
+	a, _, st := bkTestApp(t)
+	ctx := context.Background()
+	for _, input := range []string{"hl_key", "cb_token", "trial_days", "plan_pk_price"} {
+		a.getUI(100).adminInput = input
+		a.auditTelegramInput(ctx, 100)
+	}
+	items, total, err := st.ListAdminAudit(ctx, 20, 0)
+	if err != nil || total != 4 {
+		t.Fatalf("audit total=%d err=%v", total, err)
+	}
+	for _, item := range items {
+		if item.Target != "" || !strings.HasPrefix(item.Action, "input:") {
+			t.Fatalf("unexpected audit: %+v", item)
+		}
+	}
+}
+
+func TestTelegramAuditDoesNotRecordInviteCodes(t *testing.T) {
+	a, _, st := bkTestApp(t)
+	ctx := context.Background()
+	a.auditTelegramAction(ctx, "acc:revoke:123456789")
+	items, total, err := st.ListAdminAudit(ctx, 20, 0)
+	if err != nil || total != 1 || items[0].Action != "acc:revoke" || items[0].Target != "" {
+		t.Fatalf("audit=%+v total=%d err=%v", items, total, err)
+	}
+}
+
+func TestTelegramAuditCoversUserAndPlanChanges(t *testing.T) {
+	a, _, st := bkTestApp(t)
+	ctx := context.Background()
+	for _, action := range []string{"usr:wlon:-42", "usr:unlinkok:-42", "usr:grok:-42:private-nonce", "pln:asm:on:private-plan", "pln:sqc:3:private-plan", "plq:i:3:private-plan:private-squad", "trial:intsq:private-squad", "alog:clear"} {
+		a.auditTelegramAction(ctx, action)
+	}
+	items, total, err := st.ListAdminAudit(ctx, 20, 0)
+	if err != nil || total != 8 {
+		t.Fatalf("audit total=%d err=%v", total, err)
+	}
+	for _, item := range items {
+		if strings.Contains(item.Action, "private") || strings.Contains(item.Target, "private") {
+			t.Fatalf("unexpected value: %+v", item)
+		}
+		if strings.HasPrefix(item.Action, "usr:") && item.Target != "-42" {
+			t.Fatalf("missing user target: %+v", item)
+		}
+		if strings.HasPrefix(item.Action, "pln:") && item.Target != "" {
+			t.Fatalf("unexpected target: %+v", item)
+		}
+	}
+}
+
+func TestAdminWebUserPlanAccessRealStorage(t *testing.T) {
+	a, _, st := bkTestApp(t)
+	ctx := context.Background()
+	const uid int64 = 33
+	if err := st.UpsertUser(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateWebUser(ctx, &model.WebUser{TgID: uid, Email: "w@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	p := &model.Plan{Code: "vip", Name: "VIP", Availability: model.PlanAvailList}
+	if err := st.SavePlan(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AdminWebSetUserPlanAccess(ctx, uid, p.Code, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.GrantPlanAccess(ctx, p.Code, 0, "w@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AdminWebSetUserPlanAccess(ctx, uid, p.Code, false); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.HasPlanAccess(ctx, p.Code, uid, "w@example.com"); err != nil || ok {
+		t.Fatalf("access remains=%v err=%v", ok, err)
+	}
+}
+
+func TestTelegramAuditRecordsActualAccessOutcome(t *testing.T) {
+	a, _, st := bkTestApp(t)
+	ctx := context.Background()
+	if err := st.UpsertUser(ctx, 42); err != nil {
+		t.Fatal(err)
+	}
+	a.handleCallback(ctx, cb(a.cfg.AdminID, "usr:blockboth:42"))
+	a.handleCallback(ctx, cb(a.cfg.AdminID, "usr:unblockbot:42"))
+	items, total, err := st.ListAdminAudit(ctx, 20, 0)
+	if err != nil || total != 2 || len(items) != 2 ||
+		items[0].Action != "usr:unblockbot" || items[0].Status != telegramAuditOK ||
+		items[1].Action != "usr:blockboth" || items[1].Status != telegramAuditPartial {
+		t.Fatalf("audit: %+v total=%d err=%v", items, total, err)
+	}
+}
+
+func TestAdminWebAccessRequestsStaySeparateUntilDecision(t *testing.T) {
+	a, _, st := bkTestApp(t)
+	ctx := context.Background()
+	const uid int64 = 9876543210123456
+	if err := st.UpsertUser(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	a.botCfg.Cabinet.Approval = model.CabinetApprovalAll
+	a.notifyAdminUserRequest(ctx, uid)
+	if err := a.CabinetApproval(ctx, uid, false); !errors.Is(err, errCabinetPending) {
+		t.Fatalf("cabinet result: %v", err)
+	}
+	t.Cleanup(func() {
+		cabNotifyMu.Lock()
+		delete(cabNotified, uid)
+		cabNotifyMu.Unlock()
+	})
+
+	check := func(kind string, total int) {
+		t.Helper()
+		items, found, err := a.AdminWebAccessRequests(ctx, kind, 0)
+		if err != nil || found != total || len(items) != total ||
+			(total > 0 && (items[0].UserID != "9876543210123456" || items[0].RequestedAt == "")) {
+			t.Fatalf("%s: %+v total=%d err=%v", kind, items, found, err)
+		}
+	}
+	check(model.AdminAccessRequestP2P, 1)
+	check(model.AdminAccessRequestCabinet, 1)
+	if err := a.AdminWebSetCabinetApproval(ctx, uid, false); err != nil {
+		t.Fatal(err)
+	}
+	check(model.AdminAccessRequestCabinet, 0)
+	check(model.AdminAccessRequestP2P, 1)
+	if err := a.AdminWebSetP2PApproval(ctx, uid, true); err != nil {
+		t.Fatal(err)
+	}
+	check(model.AdminAccessRequestP2P, 0)
+}
+
+func TestTelegramAuditCoversMediaInputWithoutValues(t *testing.T) {
+	a, _, st := bkTestApp(t)
+	ctx := context.Background()
+	ui := a.getUI(100)
+	ui.awaitLogo = "dark"
+	a.auditTelegramInput(ctx, 100)
+	ui.awaitLogo = ""
+	ui.awaitSectionBanner = "example"
+	a.auditTelegramInput(ctx, 100)
+	ui.awaitSectionBanner = ""
+	ui.welcomeAwait = "image"
+	a.auditTelegramInput(ctx, 100)
+	ui.welcomeAwait = ""
+	ui.awaitEmojiFor = "secret-value"
+	a.auditTelegramInput(ctx, 100)
+	items, total, err := st.ListAdminAudit(ctx, 20, 0)
+	if err != nil || total != 4 {
+		t.Fatalf("audit total=%d err=%v", total, err)
+	}
+	for _, item := range items {
+		if item.Target != "" || strings.Contains(item.Action, "secret") || strings.Contains(item.Action, "example") {
+			t.Fatalf("unexpected value: %+v", item)
+		}
+	}
+}
+
+func TestAdminWebCabinetDecisionUpdatesBothFlags(t *testing.T) {
+	a, _, st := bkTestApp(t)
+	ctx := context.Background()
+	if err := st.UpsertUser(ctx, -123); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AdminWebSetCabinetApproval(ctx, -123, false); err != nil {
+		t.Fatal(err)
+	}
+	u, err := st.GetUser(ctx, -123)
+	if err != nil || u.WebApproved || !u.WebDenied {
+		t.Fatalf("denied: %+v %v", u, err)
+	}
+	if err := a.AdminWebSetCabinetApproval(ctx, -123, true); err != nil {
+		t.Fatal(err)
+	}
+	u, err = st.GetUser(ctx, -123)
+	if err != nil || !u.WebApproved || u.WebDenied {
+		t.Fatalf("approved: %+v %v", u, err)
+	}
+	if err := a.AdminWebSetCabinetApproval(ctx, -124, true); err == nil {
+		t.Fatal("missing user accepted")
+	}
+}
+
+func TestAdminWebBackupSend(t *testing.T) {
+	a, fm, _ := bkTestApp(t)
+	if err := a.AdminWebBackupSend(); err == nil {
+		t.Fatal("backup started without password")
+	}
+	if err := a.AdminWebBackupPassword(context.Background(), "test-password"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AdminWebBackupSend(); err != nil {
+		t.Fatal(err)
+	}
+	if docCount(fm) != 1 || a.backupCfg().LastAt == "" {
+		t.Fatal("backup was not sent or marked")
+	}
+}
+
+func TestAdminWebRestorePreviewBoundAndApplied(t *testing.T) {
+	a, fm, st := bkTestApp(t)
+	ctx := context.Background()
+	if err := st.UpsertUser(ctx, 101); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AdminWebBackupPassword(ctx, "test-password"); err != nil {
+		t.Fatal(err)
+	}
+	file, _, err := a.AdminWebBackupDownload(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertUser(ctx, 202); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.AdminWebRestorePreview(ctx, file, "wrong-password", "owner"); err == nil {
+		t.Fatal("wrong password accepted")
+	}
+	preview, err := a.AdminWebRestorePreview(ctx, file, "test-password", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	epoch := a.AdminWebSessionEpoch()
+	if err := a.AdminWebRestoreApply(preview.Nonce, "other"); err == nil {
+		t.Fatal("other session accepted")
+	}
+	if a.AdminWebSessionEpoch() != epoch {
+		t.Fatal("rejected restore revoked sessions")
+	}
+	if !hasUser(t, st, 202) {
+		t.Fatal("preview changed database")
+	}
+	before := docCount(fm)
+	if err := a.AdminWebRestoreApply(preview.Nonce, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if a.AdminWebSessionEpoch() <= epoch {
+		t.Fatal("restore did not revoke sessions")
+	}
+	if docCount(fm) != before+1 || hasUser(t, st, 202) || !hasUser(t, st, 101) || !a.RestartRequested() {
+		t.Fatal("restore did not create safety backup and replace database")
+	}
+	if err := a.AdminWebRestoreApply(preview.Nonce, "owner"); err == nil {
+		t.Fatal("preview reused")
+	}
+}
 
 // bkTestApp — бот на настоящей SQLite: бэкап и восстановление проверяются
 // на живой базе, а не на двойнике.
@@ -172,7 +476,11 @@ func TestBackupNowAndRestoreEndToEnd(t *testing.T) {
 		t.Fatal("база изменилась до подтверждения")
 	}
 	before := docCount(fm)
+	epoch := a.AdminWebSessionEpoch()
 	a.handleCallback(ctx, cb(100, "bk:apply"))
+	if a.AdminWebSessionEpoch() <= epoch {
+		t.Fatal("Telegram restore did not revoke admin sessions")
+	}
 
 	if docCount(fm) != before+1 {
 		t.Fatal("бэкап текущей базы перед заменой не отправлен")

@@ -43,7 +43,7 @@ func TestBroadcast_FinishNoticeLeavesOnHome(t *testing.T) {
 			a, fm, _ := planAdminApp(t)
 			planTap(t, a, "menu:marketing")
 			fm.editOK = false // сообщения «запущена» уже нет
-			a.bcastFinish(ctx, &bcastJob{Admin: planAdmin, StatusID: 999}, "✅ Рассылка завершена")
+			a.bcastFinish(ctx, &bcastJob{Admin: planAdmin, StatusID: 999}, &bcastPos{}, "done", "✅ Рассылка завершена")
 			id := fm.seq
 			if !noticed(a, planAdmin, id) {
 				t.Fatal("итог рассылки не учтён: после ухода с него он останется висеть")
@@ -65,7 +65,7 @@ func TestBroadcast_FinishEditsCurrentScreen(t *testing.T) {
 	a.sendKBText(ctx, planAdmin, "🚀 запущена", nil)
 	status := a.screenMsgID(planAdmin)
 	sent := fm.seq
-	a.bcastFinish(ctx, &bcastJob{Admin: planAdmin, StatusID: status}, "✅ Рассылка завершена")
+	a.bcastFinish(ctx, &bcastJob{Admin: planAdmin, StatusID: status}, &bcastPos{}, "done", "✅ Рассылка завершена")
 	if fm.seq != sent || !slices.Contains(fm.edits, status) {
 		t.Fatal("итог не вписан в экран «запущена»")
 	}
@@ -84,7 +84,7 @@ func TestBroadcast_ResumedStatusLeavesOnHome(t *testing.T) {
 	if id := a.bcastStatus(ctx, planAdmin, status, "▶️ продолжена", nil); id != status {
 		t.Fatalf("прежнее сообщение не исправлено: %d", id)
 	}
-	a.bcastFinish(ctx, &bcastJob{Admin: planAdmin, StatusID: status}, "✅ Рассылка завершена")
+	a.bcastFinish(ctx, &bcastJob{Admin: planAdmin, StatusID: status}, &bcastPos{}, "done", "✅ Рассылка завершена")
 	if !noticed(a, planAdmin, status) {
 		t.Fatal("сообщение рассылки после перезапуска не учтено")
 	}

@@ -52,7 +52,8 @@ description: Адрес бота с HTTPS — для уведомлений пл
 | `/webhook/` | вебхуки |
 | `/miniapp/` | мини-апп |
 | `/cabinet/` | веб-кабинет |
-| `/api/` | API мини-аппа и кабинета |
+| `/admin/` | админ-кабинет |
+| `/api/` | API мини-аппа и обоих кабинетов |
 | `/flags/`, `/brand/` | картинки |
 
 :::caution[Только /webhook/ недостаточно]
@@ -81,7 +82,7 @@ server {
     ssl_certificate_key /etc/ssl/example.key;
 
     # Чек об оплате — до 12 МБ; по умолчанию nginx пускает только 1 МБ.
-    client_max_body_size 16m;
+    client_max_body_size 51m;
 
     location / {
         proxy_pass http://remnabot:8080;
@@ -100,13 +101,13 @@ server {
 
 ### Если на домене есть что-то ещё
 
-К боту нужно пропустить только его пути — все шесть. Если путь кабинета изменён (**Система → 🌐 Веб-кабинет → ✏️ Изменить путь**), вместо `cabinet` указывается он.
+Проксируйте перечисленные пути к боту. Если путь пользовательского кабинета изменён (**Система → 🌐 Веб-кабинет → ✏️ Изменить путь**), укажите его вместо `cabinet`.
 
 Caddy:
 
 ```
 bot.example.com {
-	@bot path /webhook/* /miniapp/* /api/* /cabinet/* /flags/* /brand/*
+	@bot path /webhook/* /miniapp/* /api/* /cabinet/* /admin /admin/* /flags/* /brand/*
 	handle @bot {
 		reverse_proxy remnabot:8080
 	}
@@ -118,8 +119,8 @@ bot.example.com {
 nginx — внутри `server { … }` домена:
 
 ```nginx
-location ~ ^/(webhook|miniapp|api|cabinet|flags|brand)/ {
-    client_max_body_size 16m;
+location ~ ^/(admin(/|$)|(webhook|miniapp|api|cabinet|flags|brand)/) {
+    client_max_body_size 51m;
     proxy_pass http://remnabot:8080;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;   # обязательно
@@ -134,6 +135,8 @@ location ~ ^/(webhook|miniapp|api|cabinet|flags|brand)/ {
 ### Проверка
 
 При включённом веб-кабинете адрес `https://bot.example.com/api/cabinet/config` отдаёт короткий ответ вида `{"bot_username":"…","mail_on":false}` — имя бота и признак настроенной почты.
+
+При включённом админ-кабинете `/admin/` открывает экран входа, а `/api/admin/config` возвращает JSON с параметрами входа.
 
 | Что пришло | Причина |
 |---|---|

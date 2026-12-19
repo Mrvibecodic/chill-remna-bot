@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-var BaseURL = "https://app.platega.io"
+var BaseURL = "https://api.payplatform.cc"
 
 const (
 	MethodSBP = 2

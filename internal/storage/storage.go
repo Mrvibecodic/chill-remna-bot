@@ -11,6 +11,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"remnabot/internal/crypto"
@@ -19,8 +20,27 @@ import (
 
 var ErrDuplicateExtID = errors.New("storage: payment with this ext_id already exists")
 
+var lastGeneratedID atomic.Int64
+
+// nextRecordID keeps generated IDs distinct even when the system clock has
+// coarser resolution than nanoseconds or moves backwards within this process.
+func nextRecordID() int64 {
+	for {
+		previous := lastGeneratedID.Load()
+		next := time.Now().UnixNano()
+		if next <= previous {
+			next = previous + 1
+		}
+		if lastGeneratedID.CompareAndSwap(previous, next) {
+			return next
+		}
+	}
+}
+
 type Storage interface {
 	Migrate(ctx context.Context) error
+	AddAdminAudit(context.Context, int64, string, string, string, int) error
+	ListAdminAudit(context.Context, int, int) ([]model.AdminAuditEntry, int, error)
 
 	LoadConfig(ctx context.Context) (*model.BotConfig, bool, error)
 	SaveConfig(ctx context.Context, cfg *model.BotConfig) error
@@ -29,6 +49,9 @@ type Storage interface {
 	SetScreenMsg(ctx context.Context, chatID int64, msgID int) error
 
 	UpsertUser(ctx context.Context, telegramID int64) error
+	// ImportUser заводит пользователя из чужой базы сразу с начальными
+	// суммами и блокировкой. false — строка уже была, ничего не записано.
+	ImportUser(ctx context.Context, telegramID int64, blocked bool, balance, refEarned int64) (bool, error)
 
 	SetUserInfo(ctx context.Context, telegramID int64, username, firstName string) error
 	// FillUserInfo записывает имя и @username, только если оба пусты, и
@@ -36,11 +59,19 @@ type Storage interface {
 	FillUserInfo(ctx context.Context, telegramID int64, username, firstName string) error
 	GetUser(ctx context.Context, telegramID int64) (*model.User, error)
 	SetP2PApproved(ctx context.Context, telegramID int64, approved bool) error
+	RecordAccessRequest(ctx context.Context, kind string, telegramID int64) error
+	ListAccessRequests(ctx context.Context, kind string, limit, offset int) ([]model.AdminAccessRequest, int, error)
+	// DecideAccessRequest записывает решение, только если заявка с этим временем
+	// всё ещё ждёт решения; false — её уже решили или подали заново.
+	DecideAccessRequest(ctx context.Context, kind string, telegramID int64, requestedAt string, approve bool) (bool, error)
 
 	HasApprovedPurchase(ctx context.Context, telegramID int64) (bool, error)
 
 	ListUsers(ctx context.Context, limit, offset int) ([]model.User, int, error)
 	SearchUsers(ctx context.Context, q string, limit, offset int) ([]model.User, int, error)
+	// UserContacts — имя, ник и почта кабинета по номерам; кого нет в базе,
+	// того нет и в ответе.
+	UserContacts(ctx context.Context, ids []int64) (map[int64]model.UserContact, error)
 	SetBlocked(ctx context.Context, telegramID int64, blocked bool) error
 	SetWhitelisted(ctx context.Context, telegramID int64, on bool) error
 	AddWhitelistID(ctx context.Context, telegramID int64) error
@@ -58,6 +89,9 @@ type Storage interface {
 	GetInvite(ctx context.Context, code string) (*model.Invite, error)
 	ListInvites(ctx context.Context) ([]model.Invite, error)
 	UseInvite(ctx context.Context, code string, telegramID int64, open bool) (bool, error)
+	// RedeemInvite — UseInvite закрытого режима вместе с выдачей доступа
+	// (строка пользователя и whitelisted) одной транзакцией.
+	RedeemInvite(ctx context.Context, code string, telegramID int64) (bool, error)
 	InviteUses(ctx context.Context, code string, limit, offset int) ([]model.InviteUse, int, error)
 	RevokeInvite(ctx context.Context, code string) error
 	DeleteInvite(ctx context.Context, code string) error
@@ -106,6 +140,7 @@ type Storage interface {
 	ClearPlanAccess(ctx context.Context, code string) error
 	PrunePlanAccess(ctx context.Context) error
 	CountUsersOnPlan(ctx context.Context, code, activeAfter string) (int, error)
+	PlanUserStats(ctx context.Context, activeAfter string) (map[string]model.PlanUserStats, error)
 
 	CreatePromo(ctx context.Context, p *model.PromoCode) error
 	CreateWebUser(ctx context.Context, u *model.WebUser) error
@@ -116,6 +151,7 @@ type Storage interface {
 	WebUserByPrevID(ctx context.Context, prev int64) (int64, error)
 	SetWebApproved(ctx context.Context, tgID int64, approved bool) error
 	SetWebDenied(ctx context.Context, tgID int64, denied bool) error
+	SetWebDecision(ctx context.Context, tgID int64, approved bool) error
 	SetWebUserVerified(ctx context.Context, tgID int64, at string) error
 	SetWebUserPassword(ctx context.Context, tgID int64, hash string) error
 	UserSessEpoch(ctx context.Context, tgID int64) (int, error)
@@ -168,6 +204,9 @@ type Storage interface {
 	UsersForNotify(ctx context.Context) ([]model.User, error)
 
 	AddBalance(ctx context.Context, telegramID int64, kopecks int64) error
+	// SwapBalance ставит баланс next, только если сейчас он равен expected;
+	// false — баланс успел измениться или пользователя нет.
+	SwapBalance(ctx context.Context, telegramID int64, expected, next int64) (bool, error)
 
 	DeductBalance(ctx context.Context, telegramID int64, kopecks int64) (bool, error)
 
@@ -178,6 +217,8 @@ type Storage interface {
 	SetRefBonusPaid(ctx context.Context, telegramID int64) error
 	AddRefEarned(ctx context.Context, telegramID int64, kopecks int64) error
 	CountReferrals(ctx context.Context, referrerID int64) (int, error)
+	// ReferralTop — пригласившие с итогами, лучшие по order (model.ReferralTop*).
+	ReferralTop(ctx context.Context, order string, limit int) ([]model.ReferralTopRow, error)
 
 	CreateP2PRequest(ctx context.Context, r *model.P2PRequest) error
 	GetP2PRequest(ctx context.Context, id int64) (*model.P2PRequest, error)
@@ -196,7 +237,7 @@ type Storage interface {
 
 	AddPayment(ctx context.Context, p *model.Payment) error
 	AddPaymentAndBalance(ctx context.Context, p *model.Payment, kopecks int64) error
-	SetPaymentStatus(ctx context.Context, extID, status string) error
+	SetPaymentStatus(ctx context.Context, method, extID, status string) error
 	ListPayments(ctx context.Context, limit, offset int) ([]model.Payment, int, error)
 	// ListUserPayments — платежи одного пользователя, новые сверху, и их число.
 	ListUserPayments(ctx context.Context, telegramID int64, limit, offset int) ([]model.Payment, int, error)
@@ -262,6 +303,12 @@ type Storage interface {
 	// число, а не длину среза: иначе на нагруженном боте выгрузка молча теряла
 	// бы всё, что не поместилось в лимит, и админ об этом не узнал бы.
 	PayLogsFiltered(ctx context.Context, stages []string, since string, limit int) ([]model.PayLogEntry, int64, error)
+	StarsRefundStage(ctx context.Context, chargeID string) (string, error)
+	StarsRefundOffer(ctx context.Context, chargeID string) (*model.PayLogEntry, error)
+	PendingStarsRefundOffers(ctx context.Context) ([]model.PayLogEntry, error)
+	// StarsRefundBlockedByPayment — по оплате есть запись платежа, после
+	// которой звёзды не возвращают. Отказ по невыданному пакету не мешает.
+	StarsRefundBlockedByPayment(ctx context.Context, chargeID string) (bool, error)
 	PurgePayLogs(ctx context.Context, before string) error
 
 	AddTorrentReport(ctx context.Context, r *model.TorrentReport) error
@@ -290,8 +337,50 @@ type Storage interface {
 	TorrentStrikeAt(ctx context.Context, telegramID int64) (string, error)
 	PurgeTorrentReports(ctx context.Context, before string) error
 
+	// Грейс после окончания оплаченного срока (см. model.GraceState).
+	GetGrace(ctx context.Context, telegramID int64) (*model.GraceState, error)
+	SaveGrace(ctx context.Context, g *model.GraceState) error
+	EndGrace(ctx context.Context, telegramID int64, at string) error
+	DeleteGrace(ctx context.Context, telegramID int64) error
+	// ListGraces — все строки грейса, идущие и завершённые.
+	ListGraces(ctx context.Context) ([]model.GraceState, error)
+	CountActiveGraces(ctx context.Context) (int, error)
+	PurgeEndedGraces(ctx context.Context, before string) error
+	// GraceCandidates — пользователи с оплаченным (не пробным) сроком в базе
+	// бота, не заблокированные: из них отбираются истёкшие.
+	GraceCandidates(ctx context.Context) ([]model.User, error)
+
 	Kind() string
 	Close() error
+}
+
+func (b *base) AddAdminAudit(ctx context.Context, actor int64, source, action, target string, status int) error {
+	_, err := b.db.ExecContext(ctx, "INSERT INTO admin_audit (id, actor_id, source, action, target, status, created_at) VALUES ("+b.ph(1)+","+b.ph(2)+","+b.ph(3)+","+b.ph(4)+","+b.ph(5)+","+b.ph(6)+","+b.ph(7)+")", nextRecordID(), actor, source, action, target, status, nowStr())
+	return err
+}
+
+func (b *base) ListAdminAudit(ctx context.Context, limit, offset int) ([]model.AdminAuditEntry, int, error) {
+	var total int
+	if err := b.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM admin_audit").Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := b.db.QueryContext(ctx, "SELECT id, actor_id, source, action, target, status, created_at FROM admin_audit ORDER BY id DESC LIMIT "+b.ph(1)+" OFFSET "+b.ph(2), limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	items := []model.AdminAuditEntry{}
+	for rows.Next() {
+		var e model.AdminAuditEntry
+		var id, actor int64
+		if err := rows.Scan(&id, &actor, &e.Source, &e.Action, &e.Target, &e.Status, &e.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		e.ID = strconv.FormatInt(id, 10)
+		e.ActorID = strconv.FormatInt(actor, 10)
+		items = append(items, e)
+	}
+	return items, total, rows.Err()
 }
 
 func Open(kind, dsn string, crypter *crypto.Crypter) (Storage, error) {
@@ -404,7 +493,7 @@ func Transfer(ctx context.Context, src, dst Storage) error {
 		return zr, nil
 	}
 	// Нестрого: переезд идёт и на ненастроенном боте, где конфига ещё нет.
-	if err := dbase.restoreBackup(ctx, open, nil, false); err != nil {
+	if err := dbase.restoreBackup(ctx, open, nil, false, false); err != nil {
 		return fmt.Errorf("загрузка в новую базу: %w", err)
 	}
 	return nil
@@ -448,6 +537,24 @@ func (b *base) UpsertUser(ctx context.Context, telegramID int64) error {
 			"ON CONFLICT (telegram_id) DO NOTHING",
 		telegramID, nowStr())
 	return err
+}
+
+func (b *base) ImportUser(ctx context.Context, telegramID int64, blocked bool, balance, refEarned int64) (bool, error) {
+	// Одна вставка: строка появляется сразу с суммами, и повтор после сбоя
+	// либо заводит её целиком, либо видит, что она уже есть.
+	res, err := b.db.ExecContext(ctx,
+		"INSERT INTO users (telegram_id, p2p_approved, blocked, balance, ref_earned, created_at) VALUES ("+
+			b.ph(1)+", 0, "+b.ph(2)+", "+b.ph(3)+", "+b.ph(4)+", "+b.ph(5)+") "+
+			"ON CONFLICT (telegram_id) DO NOTHING",
+		telegramID, boolToInt(blocked), balance, refEarned, nowStr())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 func (b *base) SetUserInfo(ctx context.Context, telegramID int64, username, firstName string) error {
@@ -505,7 +612,7 @@ func (b *base) GetUser(ctx context.Context, telegramID int64) (*model.User, erro
 func (b *base) SetP2PApproved(ctx context.Context, telegramID int64, approved bool) error {
 	_, err := b.db.ExecContext(ctx,
 		"INSERT INTO users (telegram_id, p2p_approved, created_at) VALUES ("+b.ph(1)+", "+b.ph(2)+", "+b.ph(3)+") "+
-			"ON CONFLICT (telegram_id) DO UPDATE SET p2p_approved = excluded.p2p_approved",
+			"ON CONFLICT (telegram_id) DO UPDATE SET p2p_approved = excluded.p2p_approved, p2p_access_requested_at = ''",
 		telegramID, boolToInt(approved), nowStr())
 	return err
 }
@@ -516,7 +623,7 @@ func (b *base) ListUsers(ctx context.Context, limit, offset int) ([]model.User, 
 		return nil, 0, err
 	}
 	rows, err := b.db.QueryContext(ctx,
-		"SELECT telegram_id, username, first_name, p2p_approved, blocked, created_at, sub_expire_at, notify_kind FROM users "+
+		"SELECT telegram_id, username, first_name, p2p_approved, blocked, created_at, sub_expire_at, notify_kind, whitelisted, web_approved, web_denied FROM users "+
 			"ORDER BY created_at DESC, telegram_id DESC LIMIT "+b.ph(1)+" OFFSET "+b.ph(2),
 		limit, offset)
 	if err != nil {
@@ -525,13 +632,10 @@ func (b *base) ListUsers(ctx context.Context, limit, offset int) ([]model.User, 
 	defer rows.Close()
 	var out []model.User
 	for rows.Next() {
-		var u model.User
-		var approved, blocked int
-		if err := rows.Scan(&u.TelegramID, &u.Username, &u.FirstName, &approved, &blocked, &u.CreatedAt, &u.SubExpireAt, &u.NotifyKind); err != nil {
+		u, err := scanListedUser(rows)
+		if err != nil {
 			return nil, 0, err
 		}
-		u.P2PApproved = approved != 0
-		u.Blocked = blocked != 0
 		out = append(out, u)
 	}
 	return out, total, rows.Err()
@@ -592,7 +696,7 @@ func (b *base) SearchUsers(ctx context.Context, q string, limit, offset int) ([]
 	}
 	// #nosec G202 -- b.ph выдаёт только placeholder драйвера ($1/?), значения передаются биндовыми параметрами
 	rows, err := b.db.QueryContext(ctx,
-		"SELECT u.telegram_id, u.username, u.first_name, u.p2p_approved, u.blocked, u.created_at, u.sub_expire_at, u.notify_kind "+
+		"SELECT u.telegram_id, u.username, u.first_name, u.p2p_approved, u.blocked, u.created_at, u.sub_expire_at, u.notify_kind, u.whitelisted, u.web_approved, u.web_denied "+
 			from+where+" ORDER BY u.created_at DESC, u.telegram_id DESC LIMIT "+b.ph(n+1)+" OFFSET "+b.ph(n+2),
 		append(args, limit, offset)...)
 	if err != nil {
@@ -601,13 +705,10 @@ func (b *base) SearchUsers(ctx context.Context, q string, limit, offset int) ([]
 	defer rows.Close()
 	var out []model.User
 	for rows.Next() {
-		var u model.User
-		var approved, blocked int
-		if err := rows.Scan(&u.TelegramID, &u.Username, &u.FirstName, &approved, &blocked, &u.CreatedAt, &u.SubExpireAt, &u.NotifyKind); err != nil {
+		u, err := scanListedUser(rows)
+		if err != nil {
 			return nil, 0, err
 		}
-		u.P2PApproved = approved != 0
-		u.Blocked = blocked != 0
 		out = append(out, u)
 	}
 	return out, total, rows.Err()
@@ -772,7 +873,7 @@ func (b *base) UsersForNotify(ctx context.Context) ([]model.User, error) {
 
 func (b *base) CreateP2PRequest(ctx context.Context, r *model.P2PRequest) error {
 	if r.ID == 0 {
-		r.ID = time.Now().UnixNano()
+		r.ID = nextRecordID()
 	}
 	if r.CreatedAt == "" {
 		r.CreatedAt = nowStr()
@@ -891,7 +992,7 @@ func (b *base) SetP2PAmount(ctx context.Context, id int64, price string, kopecks
 
 func (b *base) AddPayment(ctx context.Context, p *model.Payment) error {
 	if p.ID == 0 {
-		p.ID = time.Now().UnixNano()
+		p.ID = nextRecordID()
 	}
 	if p.CreatedAt == "" {
 		p.CreatedAt = nowStr()
@@ -945,16 +1046,15 @@ func nextPaymentID(cur int64) int64 {
 // возвратов: у ЮKassa и Telegram Stars платёж остаётся «успешным» навсегда, а
 // признак возврата приходит отдельно.
 //
-// Ключ — ext_id, а не id: возврат опознаётся именно им (у Stars это
-// telegram_payment_charge_id, у ЮKassa — id платежа). Пустой ext_id ничего не
-// меняет: у оплат без ключа отличить одну от другой нечем.
-func (b *base) SetPaymentStatus(ctx context.Context, extID, status string) error {
+// Возврат опознаётся по методу и внешнему ID: у Stars это
+// telegram_payment_charge_id, у ЮKassa — id платежа.
+func (b *base) SetPaymentStatus(ctx context.Context, method, extID, status string) error {
 	if extID == "" {
 		return errors.New("storage: пустой ключ сделки")
 	}
 	_, err := b.db.ExecContext(ctx,
-		"UPDATE payments SET status = "+b.ph(1)+" WHERE ext_id = "+b.ph(2),
-		status, extID)
+		"UPDATE payments SET status = "+b.ph(1)+" WHERE method = "+b.ph(2)+" AND ext_id = "+b.ph(3),
+		status, method, extID)
 	return err
 }
 
@@ -963,7 +1063,7 @@ func (b *base) AddPaymentAndBalance(ctx context.Context, p *model.Payment, kopec
 		return errors.New("payment is nil")
 	}
 	if p.ID == 0 {
-		p.ID = time.Now().UnixNano()
+		p.ID = nextRecordID()
 	}
 	if p.CreatedAt == "" {
 		p.CreatedAt = nowStr()
@@ -1070,6 +1170,30 @@ func (b *base) ListPayments(ctx context.Context, limit, offset int) ([]model.Pay
 	}
 	defer rows.Close()
 	var out []model.Payment
+	for rows.Next() {
+		var p model.Payment
+		var snapRaw string
+		if err := rows.Scan(&p.ID, &p.TelegramID, &p.Method, &p.Months, &p.Amount, &p.Status, &p.Comment, &p.ExtID, &p.CreatedAt, &snapRaw); err != nil {
+			return nil, 0, err
+		}
+		p.Snapshot = model.DecodePlanSnapshot(snapRaw)
+		out = append(out, p)
+	}
+	return out, total, rows.Err()
+}
+
+// ListPaymentsByExternalID returns all providers' payments with this exact ID.
+func (b *base) ListPaymentsByExternalID(ctx context.Context, externalID string, limit, offset int) ([]model.Payment, int, error) {
+	var total int
+	if err := b.db.QueryRowContext(ctx, "SELECT COUNT(1) FROM payments WHERE ext_id = "+b.ph(1), externalID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := b.db.QueryContext(ctx, "SELECT "+paymentCols+" FROM payments WHERE ext_id = "+b.ph(1)+" ORDER BY created_at DESC, id DESC LIMIT "+b.ph(2)+" OFFSET "+b.ph(3), externalID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []model.Payment{}
 	for rows.Next() {
 		var p model.Payment
 		var snapRaw string
@@ -2004,7 +2128,7 @@ func (b *base) importUser(ctx context.Context, u *model.User) error {
 
 func (b *base) AddPayLog(ctx context.Context, e *model.PayLogEntry) error {
 	if e.ID == 0 {
-		e.ID = time.Now().UnixNano()
+		e.ID = nextRecordID()
 	}
 	if e.CreatedAt == "" {
 		e.CreatedAt = nowStr()
@@ -2029,7 +2153,7 @@ func (b *base) scanTorrentReport(rows *sql.Rows) (model.TorrentReport, error) {
 
 func (b *base) AddTorrentReport(ctx context.Context, r *model.TorrentReport) error {
 	if r.ID == 0 {
-		r.ID = time.Now().UnixNano()
+		r.ID = nextRecordID()
 	}
 	if r.CreatedAt == "" {
 		r.CreatedAt = nowStr()
@@ -2319,15 +2443,85 @@ func (b *base) PayLogsFiltered(ctx context.Context, stages []string, since strin
 	return out, total, rows.Err()
 }
 
+func (b *base) StarsRefundStage(ctx context.Context, chargeID string) (string, error) {
+	var stage string
+	err := b.db.QueryRowContext(ctx, "SELECT stage FROM payment_log WHERE ext_id = "+b.ph(1)+
+		" AND method = 'stars' AND stage IN ('refund_started', 'refund_rate_limited', 'refunded') ORDER BY id DESC LIMIT 1", chargeID).Scan(&stage)
+	if errors.Is(err, sql.ErrNoRows) || stage == model.StarsRefundRateLimited {
+		return "", nil
+	}
+	return stage, err
+}
+
+func (b *base) StarsRefundOffer(ctx context.Context, chargeID string) (*model.PayLogEntry, error) {
+	var entry model.PayLogEntry
+	err := b.db.QueryRowContext(ctx, `SELECT id, ext_id, telegram_id, method, stage, detail, created_at
+		FROM payment_log WHERE method = 'stars' AND stage = 'refund_offer' AND ext_id = `+b.ph(1)+` ORDER BY id DESC LIMIT 1`, chargeID).
+		Scan(&entry.ID, &entry.ExtID, &entry.TelegramID, &entry.Method, &entry.Stage, &entry.Detail, &entry.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &entry, err
+}
+
+// starsRefundBlockingPayment — платёж по оплате звёздами, после которого
+// возврат не предлагается (%s — выражение с ext_id оплаты). Отказ по
+// невыданному пакету возврату не мешает.
+const starsRefundBlockingPayment = `SELECT 1 FROM payments p WHERE p.ext_id = %s
+	AND NOT (p.method = 'stars' AND p.status = 'rejected' AND p.comment = '` + model.PaymentCommentPackManual + `')`
+
+func (b *base) StarsRefundBlockedByPayment(ctx context.Context, chargeID string) (bool, error) {
+	var n int
+	// #nosec G202 -- the fragment is a constant; the charge id is a parameter.
+	err := b.db.QueryRowContext(ctx, "SELECT COUNT(1) FROM ("+fmt.Sprintf(starsRefundBlockingPayment, b.ph(1))+") x", chargeID).Scan(&n)
+	return n > 0, err
+}
+
+func (b *base) PendingStarsRefundOffers(ctx context.Context) ([]model.PayLogEntry, error) {
+	rows, err := b.db.QueryContext(ctx, `SELECT o.id, o.ext_id, o.telegram_id, o.method, o.stage, o.detail, o.created_at
+		FROM payment_log o
+		WHERE o.method = 'stars' AND o.stage = 'refund_offer' AND o.ext_id <> ''
+		AND NOT EXISTS (`+fmt.Sprintf(starsRefundBlockingPayment, "o.ext_id")+`)
+		AND NOT EXISTS (SELECT 1 FROM payment_log r WHERE r.method = 'stars' AND r.ext_id = o.ext_id
+			AND (r.stage = 'refunded' OR (r.stage = 'refund_offer' AND r.id > o.id)))
+		ORDER BY o.id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var entries []model.PayLogEntry
+	for rows.Next() {
+		var e model.PayLogEntry
+		if err := rows.Scan(&e.ID, &e.ExtID, &e.TelegramID, &e.Method, &e.Stage, &e.Detail, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+	}
+	return entries, rows.Err()
+}
+
 func (b *base) PurgePayLogs(ctx context.Context, before string) error {
+	// Refund workflow records also guard against late fulfillment or a second
+	// refund. Keep the current guard and the newest actionable offer per charge.
 	_, err := b.db.ExecContext(ctx,
-		"DELETE FROM payment_log WHERE created_at < "+b.ph(1), before)
+		`DELETE FROM payment_log WHERE created_at < `+b.ph(1)+` AND NOT (method = 'stars' AND (
+			(stage IN ('refund_started', 'refunded') AND NOT EXISTS (
+				SELECT 1 FROM payment_log r WHERE r.ext_id = payment_log.ext_id AND r.method = 'stars' AND r.id > payment_log.id
+				AND r.stage IN ('refund_started', 'refund_rate_limited', 'refunded')
+			)) OR (stage = 'refund_offer'
+				AND NOT EXISTS (`+fmt.Sprintf(starsRefundBlockingPayment, "payment_log.ext_id")+`)
+				AND NOT EXISTS (
+					SELECT 1 FROM payment_log r WHERE r.ext_id = payment_log.ext_id AND r.method = 'stars'
+					AND (r.stage = 'refunded' OR (r.stage = 'refund_offer' AND r.id > payment_log.id))
+				)
+			)
+		))`, before)
 	return err
 }
 
 func (b *base) AddPendingInvoice(ctx context.Context, p *model.PendingInvoice) error {
 	if p.ID == 0 {
-		p.ID = time.Now().UnixNano()
+		p.ID = nextRecordID()
 	}
 	if p.CreatedAt == "" {
 		p.CreatedAt = nowStr()
@@ -2412,7 +2606,7 @@ const trafficInvCols = "id, method, ext_id, telegram_id, purpose, kopecks, plan_
 
 func (b *base) AddTrafficInvoice(ctx context.Context, p *model.PendingInvoice) error {
 	if p.ID == 0 {
-		p.ID = time.Now().UnixNano()
+		p.ID = nextRecordID()
 	}
 	if p.CreatedAt == "" {
 		p.CreatedAt = nowStr()
@@ -2540,6 +2734,38 @@ func (b *base) CountReferrals(ctx context.Context, referrerID int64) (int, error
 	return n, err
 }
 
+func (b *base) ReferralTop(ctx context.Context, order string, limit int) ([]model.ReferralTopRow, error) {
+	by := "invited DESC, paid DESC, r.ref_earned DESC"
+	switch order {
+	case model.ReferralTopPaid:
+		by = "paid DESC, invited DESC, r.ref_earned DESC"
+	case model.ReferralTopEarned:
+		by = "r.ref_earned DESC, paid DESC, invited DESC"
+	}
+	rows, err := b.db.QueryContext(ctx,
+		// #nosec G202 -- в запрос подставляются только placeholder драйвера и порядок из списка выше
+		"WITH inv AS (SELECT referred_by AS rid, COUNT(1) AS n FROM users WHERE referred_by <> 0 GROUP BY referred_by), "+
+			"pd AS (SELECT u.referred_by AS rid, COUNT(DISTINCT p.telegram_id) AS n FROM payments p JOIN users u ON u.telegram_id = p.telegram_id "+
+			"WHERE u.referred_by <> 0 AND p.status = "+b.ph(1)+" AND p.method <> "+b.ph(2)+" AND p.method <> "+b.ph(3)+" GROUP BY u.referred_by) "+
+			"SELECT r.telegram_id, r.username, r.first_name, COALESCE(inv.n, 0) AS invited, COALESCE(pd.n, 0) AS paid, r.ref_earned "+
+			"FROM users r LEFT JOIN inv ON inv.rid = r.telegram_id LEFT JOIN pd ON pd.rid = r.telegram_id "+
+			"WHERE inv.n IS NOT NULL OR r.ref_earned > 0 ORDER BY "+by+", r.telegram_id LIMIT "+b.ph(4),
+		model.PaymentPaid, model.PayMethodTrial, model.PayMethodGrant, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.ReferralTopRow
+	for rows.Next() {
+		var row model.ReferralTopRow
+		if err := rows.Scan(&row.TelegramID, &row.Username, &row.FirstName, &row.Invited, &row.Paid, &row.Earned); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
 func (b *base) Ping(ctx context.Context) error { return b.db.PingContext(ctx) }
 
 func (b *base) SetUnreachable(ctx context.Context, telegramID int64, at string) error {
@@ -2642,6 +2868,21 @@ func (b *base) SetWebDenied(ctx context.Context, tgID int64, denied bool) error 
 		"UPDATE users SET web_denied = "+b.ph(1)+" WHERE telegram_id = "+b.ph(2),
 		boolToInt(denied), tgID)
 	return err
+}
+
+func (b *base) SetWebDecision(ctx context.Context, tgID int64, approved bool) error {
+	res, err := b.db.ExecContext(ctx, "UPDATE users SET web_approved = "+b.ph(1)+", web_denied = "+b.ph(2)+", web_access_requested_at = '' WHERE telegram_id = "+b.ph(3), boolToInt(approved), boolToInt(!approved), tgID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errors.New("user not found")
+	}
+	return nil
 }
 
 func (b *base) GetWebUserByEmail(ctx context.Context, email string) (*model.WebUser, error) {
@@ -2950,7 +3191,46 @@ func (b *base) UseInvite(ctx context.Context, code string, telegramID int64, ope
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	ok, err := b.useInviteTx(ctx, tx, code, telegramID, open)
+	if err != nil || !ok {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
 
+// RedeemInvite — активация приглашения в закрытом боте вместе с выдачей
+// доступа: строка пользователя и отметка whitelisted пишутся в той же
+// транзакции, что и списание активации. Сбой выдачи не съедает активацию.
+func (b *base) RedeemInvite(ctx context.Context, code string, telegramID int64) (bool, error) {
+	tx, err := b.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	ok, err := b.useInviteTx(ctx, tx, code, telegramID, false)
+	if err != nil || !ok {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		"INSERT INTO users (telegram_id, p2p_approved, created_at) VALUES ("+b.ph(1)+", 0, "+b.ph(2)+") "+
+			"ON CONFLICT (telegram_id) DO NOTHING",
+		telegramID, nowStr()); err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE users SET whitelisted = 1 WHERE telegram_id = "+b.ph(1), telegramID); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (b *base) useInviteTx(ctx context.Context, tx *sql.Tx, code string, telegramID int64, open bool) (bool, error) {
 	res, err := tx.ExecContext(ctx,
 		// #nosec G202 -- b.ph выдаёт только placeholder драйвера ($1/?), значения передаются биндовыми параметрами
 		"INSERT INTO invite_uses (code, telegram_id, created_at) VALUES ("+b.ph(1)+", "+b.ph(2)+", "+b.ph(3)+") "+
@@ -2980,13 +3260,7 @@ func (b *base) UseInvite(ctx context.Context, code string, telegramID int64, ope
 	if err != nil {
 		return false, err
 	}
-	if n == 0 {
-		return false, nil
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return true, nil
+	return n > 0, nil
 }
 
 // InviteUses — кто пришёл по приглашению, свежие первыми, и сколько всего.

@@ -7,6 +7,7 @@ import (
 
 	"remnabot/internal/assets"
 	"remnabot/internal/i18n"
+	"remnabot/internal/model"
 )
 
 // showDevicesAdmin — экран «Устройства»: владелец решает, что человек видит про
@@ -52,10 +53,7 @@ func fieldMark(lang, key string, on bool) string {
 
 // onDevicesAdmin переключает тумблеры экрана «Устройства».
 func (a *App) onDevicesAdmin(ctx context.Context, chatID int64, val string) {
-	a.mu.Lock()
-	if a.botCfg != nil {
-		a.botCfg.NormalizeDevices()
-		d := &a.botCfg.Devices
+	err := a.editDeviceDisplay(ctx, func(d *model.DevicesConfig) {
 		switch val {
 		case "list":
 			d.List = !d.List
@@ -70,9 +68,7 @@ func (a *App) onDevicesAdmin(ctx context.Context, chatID int64, val string) {
 		case "dates":
 			d.Dates = !d.Dates
 		}
-		d.Init = true
-	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
+	})
+	a.interfaceConfigSaved(ctx, chatID, err)
 	a.showDevicesAdmin(ctx, chatID)
 }

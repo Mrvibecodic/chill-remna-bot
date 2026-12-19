@@ -36,8 +36,18 @@ func (a *App) hlConfig() model.HeleketConfig {
 }
 
 func (a *App) hlClient() *heleket.Client {
+	if !a.hlConfig().Enabled {
+		return nil
+	}
+	return a.hlCheckClient()
+}
+
+// hlCheckClient — клиент для уже выставленных счетов: вебхука, сверки и
+// кнопки «Проверить оплату». Выключение способа закрывает новые счета, но
+// деньги по открытым должны дойти, поэтому флаг здесь не проверяется.
+func (a *App) hlCheckClient() *heleket.Client {
 	cfg := a.hlConfig()
-	if !cfg.Enabled || cfg.MerchantID == "" || cfg.APIKey == "" {
+	if cfg.MerchantID == "" || cfg.APIKey == "" {
 		return nil
 	}
 	c, err := heleket.New(cfg.MerchantID, cfg.APIKey)
@@ -217,12 +227,12 @@ func (a *App) hlCreateInvoiceSnap(ctx context.Context, chatID int64, months int,
 	if snap == nil {
 		snap = hlPurchaseSnapshot(a, purpose, months)
 	}
-	if a.store != nil {
-		_ = a.store.AddPendingInvoice(ctx, &model.PendingInvoice{
-			Method: model.PayMethodHeleket, ExtID: extID, TelegramID: chatID,
-			Months: months, Purpose: purpose, Kopecks: kopecks,
-			Snapshot: snap,
-		})
+	if err := a.savePendingInvoice(ctx, &model.PendingInvoice{
+		Method: model.PayMethodHeleket, ExtID: extID, TelegramID: chatID,
+		Months: months, Purpose: purpose, Kopecks: kopecks,
+		Snapshot: snap,
+	}); err != nil {
+		return "", "", err
 	}
 	return inv.URL, inv.UUID, nil
 }
@@ -268,7 +278,7 @@ func (a *App) startHeleket(ctx context.Context, chatID int64) {
 // onHLCheck — кнопка «Проверить оплату».
 func (a *App) onHLCheck(ctx context.Context, chatID int64, uuid string) {
 	lang := a.lang(chatID)
-	client := a.hlClient()
+	client := a.hlCheckClient()
 	if client == nil || uuid == "" {
 		return
 	}
@@ -512,13 +522,12 @@ func (a *App) onHeleketAdmin(ctx context.Context, chatID int64, val string) {
 	action, _, _ := strings.Cut(val, ":")
 	switch action {
 	case "toggle":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.Heleket.Enabled = !a.botCfg.Heleket.Enabled
+		err := a.editGatewayConfig(ctx, model.PayMethodHeleket, func(cfg *model.BotConfig) {
+			cfg.Heleket.Enabled = !cfg.Heleket.Enabled
+		})
+		if a.telegramGatewaySaved(ctx, chatID, err) {
+			a.showHeleketAdmin(ctx, chatID)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showHeleketAdmin(ctx, chatID)
 	case "probe":
 		a.hlProbe(ctx, chatID)
 	case "merchant":
@@ -568,17 +577,31 @@ func (a *App) hlCryptoCode(ctx context.Context, code string) bool {
 // Неверный merchant, чужой или выплатной ключ отваливаются сразу.
 func (a *App) hlProbe(ctx context.Context, chatID int64) {
 	lang := a.lang(chatID)
-	client := a.hlClient()
-	if client == nil {
+	avail, names, err := a.heleketProbeCore(ctx)
+	if errors.Is(err, errHeleketNotConfigured) {
 		a.sendPayKB(ctx, chatID, i18n.T(lang, "hl.not_configured"),
 			[][]models.InlineKeyboardButton{navBack(lang, "menu:heleket")})
 		return
 	}
-	list, err := client.Services(ctx)
 	if err != nil {
 		a.sendPayKB(ctx, chatID, i18n.T(lang, "hl.probe_fail", err.Error()),
 			[][]models.InlineKeyboardButton{navBack(lang, "menu:heleket")})
 		return
+	}
+	a.sendPayKB(ctx, chatID, i18n.T(lang, "hl.probe_ok", avail, strings.Join(names, ", ")),
+		[][]models.InlineKeyboardButton{navBack(lang, "menu:heleket")})
+}
+
+var errHeleketNotConfigured = errors.New("heleket not configured")
+
+func (a *App) heleketProbeCore(ctx context.Context) (int, []string, error) {
+	client := a.hlClient()
+	if client == nil {
+		return 0, nil, errHeleketNotConfigured
+	}
+	list, err := client.Services(ctx)
+	if err != nil {
+		return 0, nil, err
 	}
 	avail := 0
 	seen := map[string]bool{}
@@ -596,8 +619,7 @@ func (a *App) hlProbe(ctx context.Context, chatID int64) {
 	if len(names) > 12 {
 		names = append(names[:12], "…")
 	}
-	a.sendPayKB(ctx, chatID, i18n.T(lang, "hl.probe_ok", avail, strings.Join(names, ", ")),
-		[][]models.InlineKeyboardButton{navBack(lang, "menu:heleket")})
+	return avail, names, nil
 }
 
 // hlValidReturnURL — требование Heleket к url_return/url_success: строка
@@ -627,52 +649,58 @@ func validGatewayReturnURL(s string) bool {
 
 func (a *App) setHeleketField(ctx context.Context, chatID int64, field, text string) {
 	text = strings.TrimSpace(text)
+	lang := a.lang(chatID)
+	var update model.AdminGatewayUpdate
 	// Валидация — строго ДО a.mu.Lock(): hlCryptoCode ходит в hlClient →
 	// hlConfig, которые сами берут a.mu; повторный Lock здесь навсегда вешал
 	// конфиг всего бота (pricing, реконсилятор, вебхуки) до рестарта.
 	switch field {
+	case "hl_merchant":
+		update.Identifier = &text
+	case "hl_key":
+		update.Secret = &text
 	case "hl_tocur":
 		text = strings.ToUpper(text)
 		if text != "" && !a.hlCryptoCode(ctx, text) {
-			lang := a.lang(chatID)
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendPayKB(ctx, chatID, i18n.T(lang, "hl.tocur_bad", text),
 				[][]models.InlineKeyboardButton{navBack(lang, "menu:heleket")})
 			return
 		}
+		update.Asset = &text
 	case "hl_return":
 		if text != "" && !hlValidReturnURL(text) {
-			lang := a.lang(chatID)
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.sendPayKB(ctx, chatID, i18n.T(lang, "hl.return_bad"),
 				[][]models.InlineKeyboardButton{navBack(lang, "menu:heleket")})
 			return
 		}
-	}
-	a.mu.Lock()
-	if a.botCfg != nil {
-		switch field {
-		case "hl_merchant":
-			a.botCfg.Heleket.MerchantID = text
-		case "hl_key":
-			a.botCfg.Heleket.APIKey = text
-		case "hl_tocur":
-			a.botCfg.Heleket.ToCurrency = text
-		case "hl_subtract":
-			if n, err := strconv.Atoi(text); err == nil && n >= 0 && n <= 100 {
-				a.botCfg.Heleket.Subtract = &n
-			}
-		case "hl_lifetime":
-			// Вводится в минутах — так понятнее, чем секунды.
-			if n, err := strconv.Atoi(text); err == nil {
-				sec := n * 60
-				if sec >= model.HeleketMinLifetime && sec <= model.HeleketMaxLifetime {
-					a.botCfg.Heleket.Lifetime = sec
-				}
-			}
-		case "hl_return":
-			a.botCfg.Heleket.ReturnURL = text
+		update.ReturnURL = &text
+	case "hl_subtract", "hl_lifetime":
+		n, err := strconv.Atoi(text)
+		minimum, maximum, prompt := 0, 100, "hl.ask_subtract"
+		if field == "hl_lifetime" {
+			minimum, maximum, prompt = model.HeleketMinLifetime/60, model.HeleketMaxLifetime/60, "hl.ask_lifetime"
 		}
+		if err != nil || n < minimum || n > maximum {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.getUI(chatID).adminInput = field
+			a.askInput(ctx, chatID, i18n.T(lang, prompt), "menu:heleket")
+			return
+		}
+		if field == "hl_lifetime" {
+			update.Lifetime = &n
+		} else {
+			update.Subtract = &n
+		}
+	default:
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+		return
 	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
-	a.showHeleketAdmin(ctx, chatID)
+	err := a.editGatewayConfig(ctx, model.PayMethodHeleket, func(cfg *model.BotConfig) {
+		applyGatewayUpdate(cfg, model.PayMethodHeleket, update)
+	})
+	if a.telegramGatewaySaved(ctx, chatID, err) {
+		a.showHeleketAdmin(ctx, chatID)
+	}
 }

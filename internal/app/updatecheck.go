@@ -12,6 +12,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"remnabot/internal/i18n"
+	"remnabot/internal/model"
 )
 
 const updateRepoSlug = "Mrvibecodic/chill-remna-bot"
@@ -320,18 +321,22 @@ func (a *App) onUpdateCheck(ctx context.Context, chatID int64, val string, isAdm
 	case "now":
 		// Transitional migration: oblige the admin to pick a channel before updating.
 		if !a.channelChosen() {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.showChannelChooser(ctx, chatID)
 			return
 		}
-		a.handleUpdate(ctx, chatID)
-	case "toggle":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.UpdateCheck.Enabled = !a.botCfg.UpdateCheck.Enabled
-			a.botCfg.UpdateCheck.Init = true
+		if a.handleUpdate(ctx, chatID) {
+			setTelegramAuditStatus(ctx, telegramAuditAccepted)
+		} else {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
+	case "toggle":
+		err := a.editUpdateCheck(ctx, func(c *model.UpdateCheckConfig) { c.Enabled = !c.Enabled; c.Init = true })
+		setTelegramAuditError(ctx, err)
+		if err != nil {
+			a.sendHome(ctx, chatID, "Не удалось сохранить настройки обновлений.")
+			return
+		}
 		a.showUpdates(ctx, chatID)
 	case "check":
 		// Transitional migration: oblige picking a channel before the update check.
@@ -360,14 +365,12 @@ func (a *App) setChannel(ctx context.Context, chatID int64, ch string) {
 	if ch != "dev" {
 		ch = "stable"
 	}
-	a.mu.Lock()
-	if a.botCfg != nil {
-		a.botCfg.UpdateCheck.Channel = ch
-		a.botCfg.UpdateCheck.ChannelChosen = true
-		a.botCfg.UpdateCheck.LastSeenAt = ""
+	err := a.editUpdateCheck(ctx, func(c *model.UpdateCheckConfig) { c.Channel = ch; c.ChannelChosen = true; c.LastSeenAt = "" })
+	setTelegramAuditError(ctx, err)
+	if err != nil {
+		a.sendHome(ctx, chatID, "Не удалось сохранить настройки обновлений.")
+		return
 	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
 	lang := a.lang(chatID)
 	a.sendKB(ctx, chatID, i18n.T(lang, "update.chan_set", a.channelName(lang)), [][]models.InlineKeyboardButton{navBack(lang, "menu:updates")})
 }

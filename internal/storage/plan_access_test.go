@@ -225,3 +225,59 @@ func TestCountUsersOnPlan(t *testing.T) {
 		}
 	})
 }
+
+// PlanUserStats относит пользователя к оплатившим или к получившим тариф от
+// администратора по последней сделке, только если она про тот же тариф.
+func TestPlanUserStats(t *testing.T) {
+	eachStore(t, func(t *testing.T, st Storage) {
+		ctx := context.Background()
+		user := func(id int64, code, expire string) {
+			t.Helper()
+			if err := st.UpsertUser(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetUserSnapshot(ctx, id, &model.PlanSnapshot{Code: code, Months: 1}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetSubExpiry(ctx, id, expire, "sub"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pay := func(id int64, method, code, at string, months int) {
+			t.Helper()
+			if err := st.AddPayment(ctx, &model.Payment{TelegramID: id, Method: method, Months: months, Amount: "100",
+				Status: model.PaymentPaid, CreatedAt: at, Snapshot: &model.PlanSnapshot{Code: code, Months: months}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const now = "2026-08-12T00:00:00Z"
+		const live = "2027-01-01T00:00:00Z"
+		user(1, "vip", live) // оплатил
+		pay(1, "yookassa", "vip", "2026-08-01T00:00:00Z", 1)
+		user(2, "vip", live) // платил раньше, потом выдал админ
+		pay(2, "stars", "vip", "2026-07-01T00:00:00Z", 1)
+		pay(2, model.PayMethodGrant, "vip", "2026-08-01T00:00:00Z", 3)
+		user(3, "vip", live) // выдал админ, потом пополнение баланса (не сделка)
+		pay(3, model.PayMethodGrant, "vip", "2026-07-01T00:00:00Z", 1)
+		pay(3, "yookassa", "", "2026-08-01T00:00:00Z", 0)
+		user(4, "vip", live) // тариф без сделки (импорт)
+		user(5, "vip", live) // последняя сделка про другой тариф
+		pay(5, "yookassa", "base", "2026-08-01T00:00:00Z", 1)
+		user(6, "vip", "2026-01-01T00:00:00Z") // подписка истекла
+		pay(6, "yookassa", "vip", "2025-12-01T00:00:00Z", 1)
+		user(7, "base", live)
+		pay(7, model.PayMethodGrant, "base", "2026-08-01T00:00:00Z", 1)
+
+		got, err := st.PlanUserStats(ctx, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]model.PlanUserStats{
+			"vip":  {Users: 5, Paid: 1, Granted: 2},
+			"base": {Users: 1, Granted: 1},
+		}
+		if len(got) != len(want) || got["vip"] != want["vip"] || got["base"] != want["base"] {
+			t.Fatalf("PlanUserStats = %+v; ожидалось %+v", got, want)
+		}
+	})
+}

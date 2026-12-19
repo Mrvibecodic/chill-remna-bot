@@ -6,6 +6,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"remnabot/internal/i18n"
+	"remnabot/internal/model"
 )
 
 // showWalletAdmin — экран кошелька: единственная настройка здесь это
@@ -53,17 +54,18 @@ func (a *App) walletHeld(ctx context.Context) (int64, int) {
 func (a *App) onWalletAdmin(ctx context.Context, chatID int64, val string) {
 	switch val {
 	case "topup", "forecast":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.NormalizeWallet()
+		err := a.editWalletConfig(ctx, func(wallet *model.WalletConfig) {
 			if val == "topup" {
-				a.botCfg.Wallet.TopUp = !a.botCfg.Wallet.TopUp
+				wallet.TopUp = !wallet.TopUp
 			} else {
-				a.botCfg.Wallet.HideForecast = !a.botCfg.Wallet.HideForecast
+				wallet.HideForecast = !wallet.HideForecast
 			}
+		})
+		setTelegramAuditError(ctx, err)
+		if err != nil {
+			a.sendHome(ctx, chatID, i18n.T(a.lang(chatID), "err.storage"))
+			return
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
 	}
 	a.showWalletAdmin(ctx, chatID)
 }

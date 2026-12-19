@@ -69,6 +69,13 @@ func (a *App) HandlePlategaWebhook(ctx context.Context, merchantID, secret strin
 			if p, _ := a.store.PendingByExtID(ctx, id); p != nil && p.Purpose == purposeTopUp {
 				key = "pl.admin_cb_topup"
 			}
+			// Деньги ушли обратно: платёж не выручка и не «уже платил». Не
+			// записалось — просим Platega повторить доставку.
+			a.resolveExt(ctx, a.store, id)
+			if err := a.store.SetPaymentStatus(ctx, model.PayMethodPlatega, id, model.PaymentRefunded); err != nil {
+				a.payLog(ctx, model.PayMethodPlatega, id, hintTG, "error", "платёж не помечен возвращённым: %v", err)
+				return false, fmt.Errorf("platega webhook: chargeback %s: %w", id, err)
+			}
 		}
 		a.notify(ctx, a.cfg.AdminID, i18n.T(alang, key, id, fmt.Sprintf("%.2f %s", tx.Amount, tx.Currency), a.userLabelByID(ctx, hintTG)))
 		return true, nil

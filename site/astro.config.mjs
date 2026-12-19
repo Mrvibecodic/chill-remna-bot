@@ -102,6 +102,7 @@ export default defineConfig({
             { label: 'Тексты бота', slug: 'admin/texts', attrs: icon('text') },
             { label: 'Пользователи', slug: 'admin/users', attrs: icon('users') },
             { label: 'Система', slug: 'admin/system', attrs: icon('cog') },
+            { label: 'Веб-админка', slug: 'admin/web-admin', attrs: icon('globe') },
             { label: 'Как это выглядит', slug: 'screens', attrs: icon('image') },
           ],
         },

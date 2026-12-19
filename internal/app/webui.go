@@ -64,10 +64,18 @@ func (a *App) WebUI() web.WebUIDTO {
 		Theme:    c.Theme,
 		Name:     c.Name,
 		Accent:   c.Accent,
-		Logo:     brandLogoSrc(c.LogoFile, c.LogoURL, "/brand/logo"),
-		LogoDark: brandLogoSrc(c.LogoDarkFile, c.LogoDarkURL, "/brand/logo-dark"),
+		Logo:     brandLogoDataSrc(c.LogoData, c.LogoFile, c.LogoURL, "/brand/logo"),
+		LogoDark: brandLogoDataSrc(c.LogoDarkData, c.LogoDarkFile, c.LogoDarkURL, "/brand/logo-dark"),
 		Lang:     lang,
 	}
+}
+
+func brandLogoDataSrc(data []byte, file, link, route string) string {
+	if len(data) > 0 {
+		sum := sha256.Sum256(data)
+		return route + "?v=" + hex.EncodeToString(sum[:4])
+	}
+	return brandLogoSrc(file, link, route)
 }
 
 // brandLogoSrc — адрес логотипа для страницы. Загруженный отдаёт сам бот; к
@@ -89,8 +97,13 @@ func brandLogoSrc(file, link, route string) string {
 func (a *App) BrandLogo(_ context.Context, dark bool) ([]byte, bool) {
 	c := a.webUICfg()
 	file := c.LogoFile
+	data := c.LogoData
 	if dark {
 		file = c.LogoDarkFile
+		data = c.LogoDarkData
+	}
+	if len(data) > 0 {
+		return append([]byte(nil), data...), true
 	}
 	if file == "" {
 		return nil, false
@@ -172,8 +185,8 @@ func (a *App) showWebUIAdmin(ctx context.Context, chatID int64) {
 		i18n.T(lang, "webui.theme_"+c.Theme),
 		escapeName(firstNonEmpty(c.Name, "—")),
 		firstNonEmpty(c.Accent, i18n.T(lang, "webui.accent_default")),
-		logoState(c.LogoFile, c.LogoURL),
-		logoState(c.LogoDarkFile, c.LogoDarkURL),
+		logoState(firstNonEmpty(c.LogoFile, stringMarker(c.LogoData)), c.LogoURL),
+		logoState(firstNonEmpty(c.LogoDarkFile, stringMarker(c.LogoDarkData)), c.LogoDarkURL),
 	)
 	if c.Design == model.WebDesignClassic {
 		text += "\n\n" + i18n.T(lang, "webui.classic_note")
@@ -186,7 +199,7 @@ func (a *App) showWebUIAdmin(ctx context.Context, chatID int64) {
 		{btn(i18n.T(lang, "webui.btn_logo"), cbWebUI+":logo"), btn(i18n.T(lang, "webui.btn_logo_url"), cbWebUI+":logourl")},
 		{btn(i18n.T(lang, "webui.btn_logod"), cbWebUI+":logod"), btn(i18n.T(lang, "webui.btn_logod_url"), cbWebUI+":logodurl")},
 	}
-	if c.LogoFile != "" || c.LogoURL != "" || c.LogoDarkFile != "" || c.LogoDarkURL != "" {
+	if c.LogoFile != "" || c.LogoURL != "" || c.LogoDarkFile != "" || c.LogoDarkURL != "" || len(c.LogoData) > 0 || len(c.LogoDarkData) > 0 {
 		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "webui.btn_logo_reset"), cbWebUI+":logoreset")})
 	}
 	rows = append(rows, []models.InlineKeyboardButton{
@@ -204,21 +217,40 @@ func bestBtnKey(hidden bool) string {
 }
 
 // editWebUI меняет настройки оформления под замком и сохраняет конфиг.
-func (a *App) editWebUI(ctx context.Context, fn func(w *model.WebUIConfig)) {
-	a.mu.Lock()
-	if a.botCfg != nil {
-		fn(&a.botCfg.WebUI)
+func (a *App) editWebUI(ctx context.Context, fn func(w *model.WebUIConfig)) error {
+	a.cfgSaveMu.Lock()
+	defer a.cfgSaveMu.Unlock()
+	if a.restoring.Load() {
+		return errRestoring
 	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.botCfg == nil || a.store == nil {
+		return errors.New("configuration unavailable")
+	}
+	raw, err := a.botCfg.SnapshotJSON()
+	if err != nil {
+		return err
+	}
+	cfg, err := model.ConfigFromJSON(raw)
+	if err != nil || cfg == nil {
+		return errors.New("configuration unavailable")
+	}
+	fn(&cfg.WebUI)
+	if err := a.store.SaveConfig(ctx, cfg); err != nil {
+		return err
+	}
+	a.botCfg.WebUI = cfg.WebUI
+	return nil
 }
 
 func (a *App) onWebUIAdmin(ctx context.Context, chatID int64, val string) {
 	lang := a.lang(chatID)
 	ui := a.getUI(chatID)
+	var err error
 	switch val {
 	case "design":
-		a.editWebUI(ctx, func(w *model.WebUIConfig) {
+		err = a.editWebUI(ctx, func(w *model.WebUIConfig) {
 			if w.Normalized().Design == model.WebDesignMinimal {
 				w.Design = model.WebDesignClassic
 			} else {
@@ -226,7 +258,7 @@ func (a *App) onWebUIAdmin(ctx context.Context, chatID int64, val string) {
 			}
 		})
 	case "theme":
-		a.editWebUI(ctx, func(w *model.WebUIConfig) {
+		err = a.editWebUI(ctx, func(w *model.WebUIConfig) {
 			switch w.Normalized().Theme {
 			case model.WebThemeAuto:
 				w.Theme = model.WebThemeLight
@@ -237,7 +269,7 @@ func (a *App) onWebUIAdmin(ctx context.Context, chatID int64, val string) {
 			}
 		})
 	case "best":
-		a.editWebUI(ctx, func(w *model.WebUIConfig) { w.HideBest = !w.HideBest })
+		err = a.editWebUI(ctx, func(w *model.WebUIConfig) { w.HideBest = !w.HideBest })
 	case "name", "accent", "logourl", "logodurl":
 		ui.adminInput = "wui_" + val
 		a.askInput(ctx, chatID, i18n.T(lang, "webui.ask_"+val), "menu:webui")
@@ -246,10 +278,10 @@ func (a *App) onWebUIAdmin(ctx context.Context, chatID int64, val string) {
 		ui.adminInput = ""
 		ui.awaitLogo = "light"
 		c := a.webUICfg()
-		set := c.LogoFile != "" || c.LogoURL != ""
+		set := c.LogoFile != "" || c.LogoURL != "" || len(c.LogoData) > 0
 		if val == "logod" {
 			ui.awaitLogo = "dark"
-			set = c.LogoDarkFile != "" || c.LogoDarkURL != ""
+			set = c.LogoDarkFile != "" || c.LogoDarkURL != "" || len(c.LogoDarkData) > 0
 		}
 		rows := [][]models.InlineKeyboardButton{}
 		if set {
@@ -260,20 +292,24 @@ func (a *App) onWebUIAdmin(ctx context.Context, chatID int64, val string) {
 		return
 	case "logodel", "logoddel":
 		ui.awaitLogo = ""
-		a.editWebUI(ctx, func(w *model.WebUIConfig) {
+		err = a.editWebUI(ctx, func(w *model.WebUIConfig) {
 			if val == "logoddel" {
 				w.LogoDarkFile, w.LogoDarkURL = "", ""
+				w.LogoDarkData = nil
 			} else {
 				w.LogoFile, w.LogoURL = "", ""
+				w.LogoData = nil
 			}
 		})
 	case "cancel":
 		ui.awaitLogo = ""
 	case "logoreset":
-		a.editWebUI(ctx, func(w *model.WebUIConfig) {
+		err = a.editWebUI(ctx, func(w *model.WebUIConfig) {
 			w.LogoFile, w.LogoURL, w.LogoDarkFile, w.LogoDarkURL = "", "", "", ""
+			w.LogoData, w.LogoDarkData = nil, nil
 		})
 	}
+	a.interfaceConfigSaved(ctx, chatID, err)
 	a.showWebUIAdmin(ctx, chatID)
 }
 
@@ -286,36 +322,41 @@ func (a *App) setWebUIText(ctx context.Context, chatID int64, field, text string
 		v = ""
 	}
 	retry := func(key string) {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.getUI(chatID).adminInput = "wui_" + field
 		a.askInput(ctx, chatID, i18n.T(lang, key)+"\n\n"+i18n.T(lang, "webui.ask_"+field), "menu:webui")
 	}
+	var err error
 	switch field {
 	case "name":
 		if utf8.RuneCountInString(v) > webNameMax {
 			retry("webui.bad_name")
 			return
 		}
-		a.editWebUI(ctx, func(w *model.WebUIConfig) { w.Name = v })
+		err = a.editWebUI(ctx, func(w *model.WebUIConfig) { w.Name = v })
 	case "accent":
 		c := model.NormalizeHexColor(v)
 		if !reset && c == "" {
 			retry("webui.bad_accent")
 			return
 		}
-		a.editWebUI(ctx, func(w *model.WebUIConfig) { w.Accent = c })
+		err = a.editWebUI(ctx, func(w *model.WebUIConfig) { w.Accent = c })
 	case "logourl", "logodurl":
 		if !reset && !validLogoURL(v) {
 			retry("webui.bad_url")
 			return
 		}
-		a.editWebUI(ctx, func(w *model.WebUIConfig) {
+		err = a.editWebUI(ctx, func(w *model.WebUIConfig) {
 			if field == "logourl" {
 				w.LogoURL, w.LogoFile = v, ""
+				w.LogoData = nil
 			} else {
 				w.LogoDarkURL, w.LogoDarkFile = v, ""
+				w.LogoDarkData = nil
 			}
 		})
 	}
+	a.interfaceConfigSaved(ctx, chatID, err)
 	a.showWebUIAdmin(ctx, chatID)
 }
 
@@ -341,6 +382,7 @@ func (a *App) setWebUILogoFile(ctx context.Context, chatID int64, fileID string,
 	ui.awaitLogo = ""
 	lang := a.lang(chatID)
 	fail := func(key string) {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		ui.awaitLogo = which
 		a.sendKB(ctx, chatID, i18n.T(lang, key), [][]models.InlineKeyboardButton{
 			{btn(i18n.T(lang, "btn.cancel"), cbWebUI+":cancel")},
@@ -363,18 +405,31 @@ func (a *App) setWebUILogoFile(ctx context.Context, chatID int64, fileID string,
 		fail("webui.logo_fail")
 		return
 	}
+	if err := a.editWebUI(ctx, func(w *model.WebUIConfig) {
+		if which == "dark" {
+			w.LogoDarkFile, w.LogoDarkURL = fileID, ""
+			w.LogoDarkData = nil
+		} else {
+			w.LogoFile, w.LogoURL = fileID, ""
+			w.LogoData = nil
+		}
+	}); err != nil {
+		fail("adminweb.save_failed")
+		return
+	}
 	a.webMu.Lock()
 	if a.brandCache == nil {
 		a.brandCache = map[string]brandLogoEntry{}
 	}
 	a.brandCache[fileID] = brandLogoEntry{data: data}
 	a.webMu.Unlock()
-	a.editWebUI(ctx, func(w *model.WebUIConfig) {
-		if which == "dark" {
-			w.LogoDarkFile, w.LogoDarkURL = fileID, ""
-		} else {
-			w.LogoFile, w.LogoURL = fileID, ""
-		}
-	})
+	setTelegramAuditStatus(ctx, telegramAuditOK)
 	a.showWebUIAdmin(ctx, chatID)
+}
+
+func stringMarker(data []byte) string {
+	if len(data) > 0 {
+		return "uploaded"
+	}
+	return ""
 }

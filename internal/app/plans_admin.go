@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"html"
 	"slices"
@@ -432,7 +435,9 @@ func (a *App) onPlansAdmin(ctx context.Context, chatID int64, val string) {
 	case "dup":
 		src, err := a.planByCode(ctx, arg)
 		if err != nil || src == nil {
-			a.planEditFailed(ctx, chatID, arg, planGoneOr(err))
+			err = planGoneOr(err)
+			setTelegramAuditError(ctx, err)
+			a.planEditFailed(ctx, chatID, arg, err)
 			return
 		}
 		a.createPlan(ctx, chatID, src, src.Kind)
@@ -487,7 +492,9 @@ func (a *App) onPlansAdmin(ctx context.Context, chatID int64, val string) {
 		a.showPlanStrategy(ctx, chatID, arg)
 	case "sts":
 		strat, code, _ := strings.Cut(arg, ":")
-		if err := a.setPlanStrategy(ctx, code, strat); err != nil {
+		err := a.setPlanStrategy(ctx, code, strat)
+		setTelegramAuditError(ctx, err)
+		if err != nil {
 			a.planInputFailed(ctx, chatID, err)
 			return
 		}
@@ -509,7 +516,14 @@ func (a *App) onPlansAdmin(ctx context.Context, chatID int64, val string) {
 	case "sqc":
 		moStr, code, _ := strings.Cut(arg, ":")
 		mo, _ := strconv.Atoi(moStr)
-		if err := a.clearPlanSquadOverride(ctx, code, mo); err != nil {
+		if mo <= 0 {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.showPlanSquadEditor(ctx, chatID, code, mo)
+			return
+		}
+		err := a.clearPlanSquadOverride(ctx, code, mo)
+		setTelegramAuditError(ctx, err)
+		if err != nil {
 			a.planInputFailed(ctx, chatID, err)
 			return
 		}
@@ -544,7 +558,9 @@ func (a *App) onPlansAdmin(ctx context.Context, chatID int64, val string) {
 	case "asq":
 		a.showPlanAddSubSquads(ctx, chatID, arg)
 	case "asqc":
-		if err := a.clearPlanAddSubSquads(ctx, arg); err != nil {
+		err := a.clearPlanAddSubSquads(ctx, arg)
+		setTelegramAuditError(ctx, err)
+		if err != nil {
 			a.planEditFailed(ctx, chatID, arg, err)
 			return
 		}
@@ -584,7 +600,7 @@ func (a *App) onPlansAdmin(ctx context.Context, chatID int64, val string) {
 	case "imp":
 		a.askPlanImport(ctx, chatID)
 	case "impok":
-		a.applyPlanImport(ctx, chatID)
+		a.applyPlanImport(ctx, chatID, arg)
 	default:
 		// Неизвестное действие домена — это кнопка, добавленная без маршрута.
 		// Показать список честнее, чем не ответить ничем.
@@ -633,7 +649,6 @@ func (a *App) forgetPlanInput(chatID int64) {
 	// присланный через час по другому поводу, молча становился бы тарифом.
 	ui.awaitPlanImport = false
 	ui.planImport = nil
-	ui.planImportAccess = nil
 }
 
 // askPlanText спрашивает текстовое поле тарифа. Код тарифа запоминается в
@@ -711,45 +726,7 @@ func (a *App) applyPlanText(ctx context.Context, chatID int64, field, text strin
 	}
 
 	_, err := a.editPlan(ctx, code, func(p *model.Plan) error {
-		// Прочерк — общий для этой админки способ «стереть значение», и стирает
-		// ровно он: пустой ввод (в том числе из одних пробелов) значения не
-		// трогает, иначе случайно отправленный пробел стирал бы описание.
-		switch field {
-		case "plan_name":
-			p.Name = v
-		case "plan_desc":
-			switch v {
-			case "-":
-				p.Description = ""
-			case "":
-			default:
-				p.Description = v
-			}
-		case "plan_icon":
-			switch v {
-			case "-":
-				p.Icon = ""
-			case "":
-			default:
-				p.Icon = v
-			}
-		case "plan_addsub_name":
-			switch v {
-			case "-":
-				p.AddSubName = ""
-			case "":
-			default:
-				p.AddSubName = v
-			}
-		case "plan_addsub_desc":
-			switch v {
-			case "-":
-				p.AddSubDesc = ""
-			case "":
-			default:
-				p.AddSubDesc = v
-			}
-		}
+		applyPlanTextValue(p, field, v)
 		return nil
 	})
 	if err != nil {
@@ -763,25 +740,58 @@ func (a *App) applyPlanText(ctx context.Context, chatID int64, field, text strin
 	a.showPlanCard(ctx, chatID, code)
 }
 
-func (a *App) togglePlan(ctx context.Context, chatID int64, code string) {
-	lang := a.lang(chatID)
+func applyPlanTextValue(p *model.Plan, field, value string) {
+	if field == "plan_name" {
+		p.Name = value
+		return
+	}
+	if value == "" {
+		return
+	}
+	if value == "-" {
+		value = ""
+	}
+	switch field {
+	case "plan_desc":
+		p.Description = value
+	case "plan_icon":
+		p.Icon = value
+	case "plan_addsub_name":
+		p.AddSubName = value
+	case "plan_addsub_desc":
+		p.AddSubDesc = value
+	}
+}
+
+func (a *App) editPlanEnabled(ctx context.Context, code string, desired *bool) error {
 	// Тариф без продаваемого срока включать нельзя: витрина его не покажет, а
 	// в списке он стоял бы с ✅, как продающийся. Срок без базовой цены не в
 	// счёт — он снят с продажи. Ровно поэтому новый тариф и создаётся
 	// выключенным — здесь тот же запрет с другой стороны.
 	_, err := a.editPlan(ctx, code, func(p *model.Plan) error {
-		if !p.Enabled && p.IsTraffic() && !trafficPlanSells(p) {
+		next := !p.Enabled
+		if desired != nil {
+			next = *desired
+		}
+		if next && p.IsTraffic() && !trafficPlanSells(p) {
 			return errPlanNoTraffic
 		}
-		if !p.Enabled && !p.IsTraffic() && planDurationsOnSale(p) == 0 {
+		if next && !p.IsTraffic() && planDurationsOnSale(p) == 0 {
 			// Отказ возвращается ошибкой, а не флагом: тогда строка тарифа не
 			// перезаписывается вообще — незачем трогать базу, чтобы ничего не
 			// изменить.
 			return errPlanNoDurations
 		}
-		p.Enabled = !p.Enabled
+		p.Enabled = next
 		return nil
 	})
+	return err
+}
+
+func (a *App) togglePlan(ctx context.Context, chatID int64, code string) {
+	lang := a.lang(chatID)
+	err := a.editPlanEnabled(ctx, code, nil)
+	setTelegramAuditError(ctx, err)
 	if errors.Is(err, errPlanNoTraffic) {
 		a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.enable_empty_traffic"),
 			[][]models.InlineKeyboardButton{navBack(lang, "pln:open:"+code)})
@@ -808,12 +818,36 @@ func (a *App) togglePlan(ctx context.Context, chatID int64, code string) {
 // либо перебрасывает тариф через несколько позиций сразу. Подряд идущие номера
 // заодно чинят список, в котором номера уже разъехались.
 func (a *App) movePlan(ctx context.Context, chatID int64, code string, delta int) {
-	a.plansMu.Lock()
-	plans, err := a.planList(ctx)
+	err := a.movePlanCore(ctx, code, delta)
+	if errors.Is(err, errPlanMovePartial) {
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
+	} else {
+		setTelegramAuditError(ctx, err)
+	}
+	if errors.Is(err, errPlanMoveEdge) {
+		lang := a.lang(chatID)
+		a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.move_edge"), [][]models.InlineKeyboardButton{navBack(lang, "pln:open:"+code)})
+		return
+	}
 	if err != nil {
-		a.plansMu.Unlock()
 		a.planEditFailed(ctx, chatID, code, err)
 		return
+	}
+	a.showPlansAdmin(ctx, chatID, a.plansPage(chatID))
+}
+
+var errPlanMoveEdge = errors.New("plan at edge")
+var errPlanMovePartial = errors.New("plan order partially saved")
+
+func (a *App) movePlanCore(ctx context.Context, code string, delta int) error {
+	if delta != -1 && delta != 1 {
+		return errors.New("invalid direction")
+	}
+	a.plansMu.Lock()
+	defer a.plansMu.Unlock()
+	plans, err := a.planList(ctx)
+	if err != nil {
+		return err
 	}
 	idx := -1
 	for i := range plans {
@@ -824,37 +858,30 @@ func (a *App) movePlan(ctx context.Context, chatID int64, code string, delta int
 	}
 	other := idx + delta
 	if idx < 0 || other < 0 || other >= len(plans) {
-		a.plansMu.Unlock()
 		if idx < 0 {
-			a.planEditFailed(ctx, chatID, code, errPlanGone)
-			return
+			return errPlanGone
 		}
 		// Крайний тариф: в базу не пишем ничего, но и молчать нельзя — экран
 		// остался бы прежним, и кнопка выглядела бы сломанной.
-		lang := a.lang(chatID)
-		a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.move_edge"),
-			[][]models.InlineKeyboardButton{navBack(lang, "pln:open:"+code)})
-		return
+		return errPlanMoveEdge
 	}
 	plans[idx], plans[other] = plans[other], plans[idx]
 
-	var failed error
+	saved := false
 	for i := range plans {
 		if plans[i].Order == i {
 			continue
 		}
 		plans[i].Order = i
 		if err := a.savePlan(ctx, &plans[i]); err != nil {
-			failed = err
-			break
+			if saved {
+				return errors.Join(errPlanMovePartial, err)
+			}
+			return err
 		}
+		saved = true
 	}
-	a.plansMu.Unlock()
-	if failed != nil {
-		a.planEditFailed(ctx, chatID, code, failed)
-		return
-	}
-	a.showPlansAdmin(ctx, chatID, a.plansPage(chatID))
+	return nil
 }
 
 // createPlan заводит новый тариф. src != nil — это дублирование: копия
@@ -864,11 +891,24 @@ func (a *App) movePlan(ctx context.Context, chatID int64, code string, delta int
 // либо пустая витрина, либо продажа по пустой цене.
 func (a *App) createPlan(ctx context.Context, chatID int64, src *model.Plan, kind string) {
 	lang := a.lang(chatID)
-	code, err := newPlanCode()
-	if err != nil {
-		a.log.Warn("код тарифа не сгенерирован", "err", err)
+	code, err := a.createPlanCore(ctx, lang, src, kind)
+	setTelegramAuditError(ctx, err)
+	if errors.Is(err, errPlanCodeTaken) {
 		a.sendHome(ctx, chatID, i18n.T(lang, "plans.code_failed"))
 		return
+	}
+	if err != nil {
+		a.log.Warn("тариф не создан", "err", err)
+		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
+		return
+	}
+	a.showPlanCard(ctx, chatID, code)
+}
+
+func (a *App) createPlanCore(ctx context.Context, lang string, src *model.Plan, kind string) (string, error) {
+	code, err := newPlanCode()
+	if err != nil {
+		return "", err
 	}
 	p := &model.Plan{Code: code, Availability: model.PlanAvailAll}
 	if src != nil {
@@ -930,16 +970,10 @@ func (a *App) createPlan(ctx context.Context, chatID int64, src *model.Plan, kin
 		p.Order = order
 		return a.savePlan(ctx, p)
 	}()
-	switch {
-	case errors.Is(err, errPlanCodeTaken):
-		a.sendHome(ctx, chatID, i18n.T(lang, "plans.code_failed"))
-		return
-	case err != nil:
-		a.log.Warn("тариф не создан", "err", err)
-		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
-		return
+	if err != nil {
+		return "", err
 	}
-	a.showPlanCard(ctx, chatID, code)
+	return code, nil
 }
 
 // errPlanCodeTaken — сгенерированный код уже занят.
@@ -1009,18 +1043,60 @@ func (a *App) deletePlan(ctx context.Context, chatID int64, code string) {
 	// «Базовый» не удаляется ни кнопкой, ни прямым callback'ом из старого
 	// сообщения: без него бот теряет мост к сетке цен в конфиге.
 	if code == model.PlanCodeBase {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.showPlanCard(ctx, chatID, code)
 		return
 	}
-	st := a.storeRef()
-	if st == nil {
-		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
-		return
-	}
-	if err := st.DeletePlan(ctx, code); err != nil {
+	err := a.deletePlanCore(ctx, code, "")
+	setTelegramAuditError(ctx, err)
+	if err != nil {
 		a.log.Warn("тариф не удалён", "err", err, "plan", code)
 		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
 		return
 	}
 	a.showPlansAdmin(ctx, chatID, a.plansPage(chatID))
+}
+
+// errPlanChanged — тариф изменился после того, как администратор подтвердил
+// удаление (например, импорт заменил его тарифом с тем же кодом).
+var errPlanChanged = errors.New("plan changed")
+
+// planVersion — отпечаток тарифа целиком: им удаление в вебе сверяет, что
+// удаляется тот самый тариф, который админ видел в предпросмотре.
+func planVersion(p *model.Plan) string {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return ""
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:16])
+}
+
+// deletePlanCore удаляет тариф под замком тарифов — тем же, что у правок:
+// иначе правка, прочитавшая тариф до удаления, записала бы его обратно.
+// expect — версия из предпросмотра ("" — не сверять: кнопка в Telegram
+// ведёт на тариф по коду).
+func (a *App) deletePlanCore(ctx context.Context, code, expect string) error {
+	if code == "" || code == model.PlanCodeBase {
+		return errors.New("invalid plan")
+	}
+	a.plansMu.Lock()
+	defer a.plansMu.Unlock()
+	st := a.storeRef()
+	if st == nil {
+		return errStorageUnavailable
+	}
+	if expect != "" {
+		p, err := st.GetPlan(ctx, code)
+		if err != nil {
+			return err
+		}
+		if p == nil {
+			return errPlanGone
+		}
+		if planVersion(p) != expect {
+			return errPlanChanged
+		}
+	}
+	return st.DeletePlan(ctx, code)
 }

@@ -67,16 +67,10 @@ func (a *App) onContacts(ctx context.Context, chatID int64, val string) {
 		ui.adminInput = "ctc_support"
 		a.sendKB(ctx, chatID, i18n.T(lang, "contacts.ask_support"), cancel)
 	case "clear":
-
-		a.mu.Lock()
-		if a.botCfg != nil {
-			// Документы живут на своём экране и своей кнопкой не чистятся; в
-			// легаси-поле остаётся зеркало соглашения (см. NormalizeLegal) —
-			// обнулить его здесь значит стереть сам документ.
-			a.botCfg.Contact = model.ContactConfig{TermsText: a.botCfg.Legal.Terms.Text}
-		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
+		err := a.editContacts(ctx, func(cfg *model.BotConfig) {
+			cfg.Contact = model.ContactConfig{TermsText: cfg.Legal.Terms.Text}
+		})
+		a.interfaceConfigSaved(ctx, chatID, err)
 		a.showContacts(ctx, chatID)
 	case "cancel":
 		ui.adminInput = ""
@@ -95,22 +89,21 @@ func (a *App) setContact(ctx context.Context, chatID int64, field, raw string) {
 	}
 	val, ok := normalizeContactURL(raw)
 	if !ok {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		// Не сохраняем и оставляем ожидание ввода: битый адрес в этом поле
 		// оставляет без экрана всех пользователей сразу.
 		a.send(ctx, chatID, i18n.T(a.lang(chatID), "contacts.bad_url"))
 		return
 	}
-	a.mu.Lock()
-	if a.botCfg != nil {
+	err := a.editContacts(ctx, func(cfg *model.BotConfig) {
 		switch field {
 		case "group":
-			a.botCfg.Contact.GroupURL = val
+			cfg.Contact.GroupURL = val
 		case "support":
-			a.botCfg.Contact.SupportURL = val
+			cfg.Contact.SupportURL = val
 		}
-	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
+	})
+	a.interfaceConfigSaved(ctx, chatID, err)
 	a.getUI(chatID).adminInput = ""
 	a.showContacts(ctx, chatID)
 }

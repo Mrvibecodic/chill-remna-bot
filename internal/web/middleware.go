@@ -39,7 +39,7 @@ func rlBucket(r *http.Request) string {
 		// Вебхуки лимитировать нельзя категорически: на 429 провайдеры уходят
 		// в суточные повторы, а healthz дёргает оркестратор.
 		return ""
-	case strings.HasPrefix(p, "/api/cabinet/auth/"), p == "/api/miniapp/auth",
+	case strings.HasPrefix(p, "/api/admin/auth/"), strings.HasPrefix(p, "/api/cabinet/auth/"), p == "/api/miniapp/auth",
 		strings.HasPrefix(p, "/api/cabinet/password/"),
 		strings.HasPrefix(p, "/api/cabinet/email/"),
 		strings.HasPrefix(p, "/api/cabinet/tg/"):
@@ -92,7 +92,7 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 		// Платёжки повторяют доставку сами, а принятое сейчас легло бы в базу,
 		// которую через минуту заменят целиком. Начатые запросы восстановление
 		// дожидается — для этого каждый из них отмечается.
-		if strings.HasPrefix(path, "/webhook/") || strings.HasPrefix(path, "/api/") {
+		if !adminDatabaseStatusRead(r) && (strings.HasPrefix(path, "/webhook/") || strings.HasPrefix(path, "/api/")) {
 			if wt, ok := s.handlers.(WorkTracker); ok {
 				if !wt.EnterWork() {
 					w.Header().Set("Retry-After", "120")
@@ -110,14 +110,19 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 			}
 		}
 
-		if b := rlBucket(r); b != "" {
+		b := rlBucket(r)
+		if b == "read" && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+			strings.HasPrefix(path, "/api/admin/") && s.getAdminSession(r) {
+			b = "admin_read"
+		}
+		if b != "" {
 			if lim := s.limiterFor(b); lim != nil && !lim.allow(b+"|"+clientIP(r)) {
 				w.Header().Set("Retry-After", "60")
 				writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "слишком часто, попробуйте позже"})
 				return
 			}
 		}
-		next.ServeHTTP(w, r)
+		s.auditAdmin(next, w, r)
 	})
 }
 
@@ -208,6 +213,8 @@ func (s *Server) limiterFor(bucket string) *rateLimiter {
 		return s.moneyLimiter
 	case "read":
 		return s.readLimiter
+	case "admin_read":
+		return s.adminReadLimiter
 	}
 	return nil
 }
@@ -226,4 +233,10 @@ const (
 
 	readLimitHits   = 120
 	readLimitWindow = time.Minute
+	// The admin page loads its authenticated sections in parallel. Several
+	// reloads or language changes must not exhaust the public read bucket.
+	adminReadLimitHits = 600
+
+	adminLoginFailHits   = 20
+	adminLoginFailWindow = 15 * time.Minute
 )

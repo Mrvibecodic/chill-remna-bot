@@ -112,21 +112,27 @@ func (a *App) onLegalAdmin(ctx context.Context, chatID int64, val string) {
 
 // toggleLegalPlace включает/выключает место показа документов.
 func (a *App) toggleLegalPlace(ctx context.Context, chatID int64, place string) {
-	a.mu.Lock()
-	if a.botCfg != nil {
+	a.saveLegalSetting(ctx, chatID, func(l *model.LegalConfig) {
 		switch place {
 		case "menu":
-			a.botCfg.Legal.InMenu = !a.botCfg.Legal.InMenu
+			l.InMenu = !l.InMenu
 		case "buy":
-			a.botCfg.Legal.GateBuy = !a.botCfg.Legal.GateBuy
+			l.GateBuy = !l.GateBuy
 		case "start":
-			a.botCfg.Legal.GateStart = !a.botCfg.Legal.GateStart
+			l.GateStart = !l.GateStart
 		case "pay":
-			a.botCfg.Legal.OnPay = !a.botCfg.Legal.OnPay
+			l.OnPay = !l.OnPay
 		}
+	})
+}
+
+func (a *App) saveLegalSetting(ctx context.Context, chatID int64, edit func(*model.LegalConfig)) {
+	err := a.editLegalSettings(ctx, edit)
+	setTelegramAuditError(ctx, err)
+	if err != nil {
+		a.sendHome(ctx, chatID, saveFailNote(a.lang(chatID), err))
+		return
 	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
 	a.showLegalAdmin(ctx, chatID)
 }
 
@@ -143,6 +149,7 @@ func (a *App) setLegalDoc(ctx context.Context, chatID int64, kind, field, raw st
 	if field == "url" && raw != "" {
 		norm, ok := normalizeDocURL(raw)
 		if !ok {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.getUI(chatID).adminInput = ""
 			a.sendKB(ctx, chatID, i18n.T(lang, "legal.bad_url"), [][]models.InlineKeyboardButton{
 				{btn(i18n.T(lang, "btn.back"), "leg:cancel")},
@@ -151,43 +158,27 @@ func (a *App) setLegalDoc(ctx context.Context, chatID int64, kind, field, raw st
 		}
 		raw = norm
 	}
-	a.mu.Lock()
-	if a.botCfg != nil {
-		first := !a.botCfg.Legal.Any()
-		doc := &a.botCfg.Legal.Terms
+	a.getUI(chatID).adminInput = ""
+	a.saveLegalSetting(ctx, chatID, func(l *model.LegalConfig) {
+		doc := &l.Terms
 		if kind == model.LegalPrivacy {
-			doc = &a.botCfg.Legal.Privacy
+			doc = &l.Privacy
 		}
 		if field == "url" {
 			doc.URL = raw
 		} else {
 			doc.Text = raw
 		}
-		// Показ включает ТОЛЬКО первый заданный документ: иначе оператор задаёт
-		// текст и не понимает, почему его никто не видит. Правка текста, когда
-		// показ осознанно выключен, тумблеры уже не трогает.
-		if raw != "" && first {
-			a.botCfg.Legal.InMenu = true
-			a.botCfg.Legal.GateBuy = true
-		}
-		// Легаси-зеркало для отката на старый образ (см. NormalizeLegal).
-		a.botCfg.NormalizeLegal()
-	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
-	a.getUI(chatID).adminInput = ""
-	a.showLegalAdmin(ctx, chatID)
+	})
 }
 
 // resetLegalConsent снимает согласие со ВСЕХ пользователей: документы
 // изменились — согласие на прошлую редакцию больше не считается.
 func (a *App) resetLegalConsent(ctx context.Context, chatID int64) {
 	lang := a.lang(chatID)
-	if a.store == nil {
-		a.notify(ctx, chatID, i18n.T(lang, "err.storage"))
-		return
-	}
-	if err := a.store.ResetTermsAccepted(ctx); err != nil {
+	err := a.AdminWebResetLegalConsent(ctx)
+	setTelegramAuditError(ctx, err)
+	if err != nil {
 		a.log.Warn("сброс согласий не выполнен", "err", err)
 		a.notify(ctx, chatID, i18n.T(lang, "err.storage"))
 		return

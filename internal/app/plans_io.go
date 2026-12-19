@@ -1,10 +1,14 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/go-telegram/bot/models"
@@ -73,18 +77,34 @@ type planFileAccess struct {
 	Email      string `json:"email,omitempty"`
 }
 
+type telegramPlanImport struct {
+	plan     *model.Plan
+	access   []model.PlanAccess
+	expected []byte
+	nonce    string
+}
+
+var errPlanImportChanged = errors.New("target changed since preview")
+
 // exportPlan отправляет тариф файлом: pln:exp:<код>.
 func (a *App) exportPlan(ctx context.Context, chatID int64, code string) {
 	lang := a.lang(chatID)
+	data, p, err := a.planExportData(ctx, code)
+	if err != nil {
+		a.planEditFailed(ctx, chatID, code, err)
+		return
+	}
+	a.msg.SendDocument(ctx, chatID, "plan_"+p.Code+".json", data, i18n.T(lang, "plans.export_caption", planTitle(lang, p)))
+}
+
+func (a *App) planExportData(ctx context.Context, code string) ([]byte, *model.Plan, error) {
 	p, err := a.planByCode(ctx, code)
 	if err != nil || p == nil {
-		a.planEditFailed(ctx, chatID, code, planGoneOr(err))
-		return
+		return nil, nil, planGoneOr(err)
 	}
 	access, aerr := a.planAccessList(ctx, code)
 	if aerr != nil {
-		a.planEditFailed(ctx, chatID, code, aerr)
-		return
+		return nil, nil, aerr
 	}
 	f := planFile{
 		Format:  planFileFormat,
@@ -111,10 +131,9 @@ func (a *App) exportPlan(ctx context.Context, chatID int64, code string) {
 	}
 	data, jerr := json.MarshalIndent(&f, "", "  ")
 	if jerr != nil {
-		a.planEditFailed(ctx, chatID, code, jerr)
-		return
+		return nil, nil, jerr
 	}
-	a.msg.SendDocument(ctx, chatID, "plan_"+p.Code+".json", data, i18n.T(lang, "plans.export_caption", planTitle(lang, p)))
+	return data, p, nil
 }
 
 // askPlanImport — экран «пришлите файл»: pln:imp.
@@ -151,6 +170,10 @@ func parsePlanFile(data []byte) (*model.Plan, []model.PlanAccess, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&f); err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", errPlanFile, err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, nil, fmt.Errorf("%w: лишние данные", errPlanFile)
 	}
 	if f.Format != planFileFormat {
 		return nil, nil, fmt.Errorf("%w: это не файл тарифа", errPlanFile)
@@ -332,15 +355,24 @@ func (a *App) handlePlanImportDoc(ctx context.Context, m *models.Message) {
 			[][]models.InlineKeyboardButton{navBack(lang, "pln:list")})
 		return
 	}
-	existing, eerr := a.planByCode(ctx, p.Code)
-	if eerr != nil {
+	existing, expected, err := a.planImportTarget(ctx, p)
+	if errors.Is(err, errPlanImportKind) {
+		a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.import_kind"),
+			[][]models.InlineKeyboardButton{navBack(lang, "pln:list")})
+		return
+	}
+	if err != nil {
 		a.sendPayKB(ctx, chatID, i18n.T(lang, "err.storage"),
 			[][]models.InlineKeyboardButton{navBack(lang, "pln:list")})
 		return
 	}
-	ui := a.getUI(chatID)
-	ui.planImport = p
-	ui.planImportAccess = access
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
+		return
+	}
+	nonce := hex.EncodeToString(random[:])
+	a.getUI(chatID).planImport = &telegramPlanImport{p, access, expected, nonce}
 
 	kind := i18n.T(lang, "plans.import_new")
 	if existing != nil {
@@ -351,12 +383,6 @@ func (a *App) handlePlanImportDoc(ctx context.Context, m *models.Message) {
 		// истиной, зеркало перепишет сетку цен в конфиге.
 		kind += "\n\n" + i18n.T(lang, "plans.import_base_warn")
 	}
-	if existing != nil && existing.Kind != p.Kind {
-		a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.import_kind"),
-			[][]models.InlineKeyboardButton{navBack(lang, "pln:list")})
-		ui.planImport, ui.planImportAccess = nil, nil
-		return
-	}
 	terms := i18n.T(lang, "plans.durations_short", planDurationsOnSale(p))
 	if p.IsTraffic() {
 		terms = i18n.T(lang, "plans.traffic_short", len(trafficTerms(p).Packs))
@@ -365,39 +391,81 @@ func (a *App) handlePlanImportDoc(ctx context.Context, m *models.Message) {
 		planTitleHTML(lang, p), p.Code, availModeName(lang, p.Availability),
 		terms, len(access), kind),
 		[][]models.InlineKeyboardButton{
-			{btn(i18n.T(lang, "plans.btn_import_yes"), "pln:impok")},
+			{btn(i18n.T(lang, "plans.btn_import_yes"), "pln:impok:"+nonce)},
 			navBack(lang, "pln:list"),
 		})
 }
 
-// applyPlanImport — подтверждение импорта: pln:impok.
+// applyPlanImport — подтверждение импорта: pln:impok:<nonce>.
 //
 // Новый тариф создаётся ВЫКЛЮЧЕННЫМ и встаёт в конец списка (как createPlan) —
 // безопасный дефолт. При перезаписи существующего сохраняются его включённость,
 // порядок и время создания: файл описывает условия, а не место в витрине.
 // Список допущенных заменяется списком из файла целиком.
-func (a *App) applyPlanImport(ctx context.Context, chatID int64) {
+func (a *App) applyPlanImport(ctx context.Context, chatID int64, nonce string) {
 	lang := a.lang(chatID)
 	ui := a.getUI(chatID)
-	p, access := ui.planImport, ui.planImportAccess
-	ui.planImport = nil
-	ui.planImportAccess = nil
-	if p == nil {
-		a.showPlansAdmin(ctx, chatID, a.plansPage(chatID))
+	draft := ui.planImport
+	if draft == nil || draft.nonce != nonce {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+		a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.import_changed"),
+			[][]models.InlineKeyboardButton{navBack(lang, "pln:list")})
 		return
 	}
+	ui.planImport = nil
+	p := draft.plan
+	err := a.applyPlanImportChecked(ctx, p, draft.access, draft.expected)
+	if errors.Is(err, model.ErrPlanChangePartial) {
+		setTelegramAuditStatus(ctx, telegramAuditPartial)
+		a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.import_partial"),
+			[][]models.InlineKeyboardButton{
+				{btn(i18n.T(lang, "plans.btn_open_imported"), "pln:open:"+p.Code)},
+				navBack(lang, "pln:list"),
+			})
+		return
+	}
+	setTelegramAuditError(ctx, err)
+	if errors.Is(err, errPlanImportChanged) {
+		a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.import_changed"),
+			[][]models.InlineKeyboardButton{navBack(lang, "pln:list")})
+		return
+	}
+	if errors.Is(err, errPlanImportKind) {
+		a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.import_kind"),
+			[][]models.InlineKeyboardButton{navBack(lang, "pln:list")})
+		return
+	}
+	if err != nil {
+		a.planEditFailed(ctx, chatID, p.Code, err)
+		return
+	}
+	a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.import_done", planTitleHTML(lang, p)),
+		[][]models.InlineKeyboardButton{
+			{btn(i18n.T(lang, "plans.btn_open_imported"), "pln:open:"+p.Code)},
+			navBack(lang, "pln:list"),
+		})
+}
+
+func (a *App) applyPlanImportChecked(ctx context.Context, p *model.Plan, access []model.PlanAccess, expected []byte) error {
 	st := a.storeRef()
 	if st == nil {
-		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
-		return
+		return errStorageUnavailable
 	}
-
 	err := func() error {
 		a.plansMu.Lock()
 		defer a.plansMu.Unlock()
 		existing, err := a.planByCode(ctx, p.Code)
 		if err != nil {
 			return err
+		}
+		if expected != nil {
+			actual, err := a.planImportState(ctx, p.Code, existing)
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(actual, expected) {
+				return errPlanImportChanged
+			}
 		}
 		if existing != nil && existing.Kind != p.Kind {
 			return errPlanImportKind
@@ -425,34 +493,25 @@ func (a *App) applyPlanImport(ctx context.Context, chatID int64) {
 			return err
 		}
 		if err := st.ClearPlanAccess(ctx, p.Code); err != nil {
-			return err
+			return errors.Join(model.ErrPlanChangePartial, err)
 		}
 		for i := range access {
 			if err := st.GrantPlanAccess(ctx, p.Code, access[i].TelegramID, access[i].Email); err != nil {
-				return err
+				return errors.Join(model.ErrPlanChangePartial, err)
 			}
 		}
 		return nil
 	}()
-	if errors.Is(err, errPlanImportKind) {
-		a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.import_kind"),
-			[][]models.InlineKeyboardButton{navBack(lang, "pln:list")})
-		return
-	}
-	if err != nil {
-		a.planEditFailed(ctx, chatID, p.Code, err)
-		return
+	if err != nil && !errors.Is(err, model.ErrPlanChangePartial) {
+		return err
 	}
 	if p.Code == model.PlanCodeBase {
 		// Сетка в конфиге — зеркало «Базового»: после импорта её надо догнать,
 		// иначе продажи до ближайшего сохранения конфига идут по старым ценам.
 		if _, serr := a.syncPlansConfig(ctx); serr != nil {
 			a.log.Warn("зеркало сетки после импорта не записано", "err", serr)
+			return errors.Join(model.ErrPlanChangePartial, err, serr)
 		}
 	}
-	a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.import_done", planTitleHTML(lang, p)),
-		[][]models.InlineKeyboardButton{
-			{btn(i18n.T(lang, "plans.btn_open_imported"), "pln:open:"+p.Code)},
-			navBack(lang, "pln:list"),
-		})
+	return err
 }

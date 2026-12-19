@@ -264,7 +264,7 @@ func TestTrafficAdmin_ExportImport(t *testing.T) {
 		Chat: models.Chat{ID: planAdmin}, From: &models.User{ID: planAdmin},
 		Document: &models.Document{FileID: "file-1", FileSize: int64(len(data))},
 	})
-	planTap(t, a, "pln:impok")
+	confirmPlanImport(t, a)
 	p, _ := fs.GetPlan(ctx, code)
 	if p == nil || !p.IsTraffic() || p.TrafficGB != 150 || p.Traffic.Price != "450" || len(p.Traffic.Packs) != 1 || p.Traffic.RefGB != 7 || p.Traffic.RefTo != model.RefToInvitee {
 		t.Fatalf("импорт трафик-тарифа: %+v", p)

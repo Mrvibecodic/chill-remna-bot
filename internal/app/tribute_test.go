@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strconv"
 	"testing"
 	"time"
 
@@ -63,6 +64,16 @@ func TestTributeWebhook_BadSignatureUnauthorized(t *testing.T) {
 	}
 	if !errors.Is(err, web.ErrUnauthorized) {
 		t.Errorf("ожидалась web.ErrUnauthorized, получено %v", err)
+	}
+}
+
+func TestTributeWebhook_InvalidSignedPayload(t *testing.T) {
+	body := []byte(`{"name":"new_subscription","payload": []}`)
+	mac := hmac.New(sha256.New, []byte("key"))
+	mac.Write(body)
+	handled, err := tributeApp().HandleTributeWebhook(context.Background(), hex.EncodeToString(mac.Sum(nil)), body)
+	if handled || !errors.Is(err, web.ErrBadWebhookPayload) {
+		t.Fatalf("invalid signed payload: handled=%v, err=%v", handled, err)
 	}
 }
 
@@ -233,5 +244,47 @@ func TestTributeRefund_MarksPayment(t *testing.T) {
 	}
 	if paid, _ := fs.HasPaidPayment(ctx, uid); paid {
 		t.Fatal("после возврата платёж всё ещё считается оплаченным")
+	}
+}
+
+func TestTributeRefund_MatchesIntegerPurchaseIDWithinProvider(t *testing.T) {
+	a, _, st := bkTestApp(t)
+	a.botCfg.Tribute = model.TributeConfig{Enabled: true, APIKey: "key"}
+	ctx := context.Background()
+	const uid, purchaseID int64 = 555, 9007199254740993
+	externalID := strconv.FormatInt(purchaseID, 10)
+	for _, method := range []string{model.PayMethodTribute, model.PayMethodPlatega} {
+		if err := st.AddPayment(ctx, &model.Payment{
+			TelegramID: uid, Method: method, Months: 1, Amount: "150 ₽",
+			Status: model.PaymentPaid, ExtID: externalID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handled, err := tributeSigned(t, a, map[string]any{
+		"name": "digital_product_refunded",
+		"payload": map[string]any{
+			"purchase_id": purchaseID, "amount": 15000, "currency": "rub",
+			"telegram_user_id": uid, "refund_reason": "telegram_refund",
+		},
+	})
+	if err != nil || !handled {
+		t.Fatalf("refund was rejected: handled=%v, err=%v", handled, err)
+	}
+	payments, total, err := st.ListPayments(ctx, 10, 0)
+	if err != nil || total != 2 || len(payments) != 2 {
+		t.Fatalf("lookup by exact purchase ID: total=%d, err=%v", total, err)
+	}
+	want := map[string]string{
+		model.PayMethodTribute: model.PaymentRefunded,
+		model.PayMethodPlatega: model.PaymentPaid,
+	}
+	for _, p := range payments {
+		if p.ExtID != externalID {
+			t.Errorf("payment ID: %q, want %q", p.ExtID, externalID)
+		}
+		if p.Status != want[p.Method] {
+			t.Errorf("status for %s: %q, want %q", p.Method, p.Status, want[p.Method])
+		}
 	}
 }

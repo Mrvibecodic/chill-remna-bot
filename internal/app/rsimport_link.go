@@ -328,14 +328,14 @@ func rsBtnLabel(prefix, name string) string {
 
 // rsApplyLinks записывает тарифы по выбору админа. Пробные подписки и
 // подписки без плана не связываются; купившим в боте тариф не меняется.
-func (a *App) rsApplyLinks(ctx context.Context, d *rsimport.Data, rep *rsReport) {
+func (a *App) rsApplyLinks(ctx context.Context, d *rsimport.Data, unavailable map[int64]bool, rep *rsReport) {
 	if len(d.Links) == 0 {
 		return
 	}
 	plans, err := a.rsPlanMap(ctx)
 	for i := range d.Users {
 		u := &d.Users[i]
-		if u.Sub == nil || u.Sub.Trial || u.Sub.PlanID == rsimport.NoPlan {
+		if unavailable[u.TelegramID] || u.Sub == nil || u.Sub.Trial || u.Sub.PlanID == rsimport.NoPlan {
 			continue
 		}
 		code := d.Links[u.Sub.PlanID]

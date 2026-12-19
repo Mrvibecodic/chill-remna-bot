@@ -974,6 +974,37 @@ func TestAutoPayHeldAfterRestore(t *testing.T) {
 	}
 }
 
+func TestAdminWebRestoreAutoPayChecksRestore(t *testing.T) {
+	a, _, _ := bkTestApp(t)
+	ctx := context.Background()
+	a.bkState.Guard = &model.RestoreGuard{At: time.Now().UTC().Format(time.RFC3339), AutoPayHeld: true}
+	state := a.AdminWebBackup()
+	if !state.AutoPayHeld || state.RestoreToken == "" || state.RestoreSynced {
+		t.Fatalf("state: %+v", state)
+	}
+	if _, err := a.AdminWebRestoreAutoPay(ctx, "bk:apon:1"); err == nil || !a.autoPayHeld() {
+		t.Fatal("stale restore accepted")
+	}
+	synced, err := a.AdminWebRestoreAutoPay(ctx, state.RestoreToken)
+	if err != nil || synced || a.autoPayHeld() {
+		t.Fatalf("enable: synced=%v err=%v", synced, err)
+	}
+	if _, err := a.AdminWebRestoreAutoPay(ctx, state.RestoreToken); err == nil {
+		t.Fatal("repeated confirmation accepted")
+	}
+}
+
+func TestAdminWebRestoreAutoPayRejectsInvalidRestoreTime(t *testing.T) {
+	a, _, _ := bkTestApp(t)
+	a.bkState.Guard = &model.RestoreGuard{At: "invalid", AutoPayHeld: true}
+	if state := a.AdminWebBackup(); !state.AutoPayHeld || state.RestoreToken != "" {
+		t.Fatalf("invalid guard: %+v", state)
+	}
+	if _, err := a.AdminWebRestoreAutoPay(context.Background(), apOnData(a.restoreGuard())); err == nil || !a.autoPayHeld() {
+		t.Fatal("invalid guard accepted")
+	}
+}
+
 // Звёзды через настоящую сверку: у постоянного клиента длинная история
 // журнала, оплата из окна приходит админу один раз.
 func TestStarsReviewOnceWithLongHistory(t *testing.T) {

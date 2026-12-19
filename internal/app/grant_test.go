@@ -14,9 +14,26 @@ import (
 	"time"
 
 	"remnabot/internal/config"
+	"remnabot/internal/i18n"
 	"remnabot/internal/model"
 	"remnabot/internal/remnawave"
 )
+
+func TestAdminGrantRefusalFollowsPageLanguage(t *testing.T) {
+	a, _, st := newTestApp(t)
+	a.store = st
+	a.botCfg = &model.BotConfig{Installed: true, Language: "ru"}
+	ctx := context.Background()
+	if err := st.UpsertUser(ctx, 42); err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"ru", "en"} {
+		options, err := a.AdminWebGrantOptions(i18n.WithLanguage(ctx, lang), 42)
+		if err != nil || options.Refusal != stripHTMLTags(i18n.T(lang, "grant.no_panel")) {
+			t.Fatalf("%s refusal: %q, %v", lang, options.Refusal, err)
+		}
+	}
+}
 
 // grantPanel — панель для выдачи: учётка бота с заданным статусом и концом
 // срока, запоминает тела PATCH/POST по пользователю.

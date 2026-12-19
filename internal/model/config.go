@@ -186,6 +186,9 @@ type BotConfig struct {
 
 	Trial TrialConfig `json:"trial"`
 
+	// Grace — грейс после окончания оплаченного срока.
+	Grace GraceConfig `json:"grace"`
+
 	UpdateCheck UpdateCheckConfig `json:"update_check"`
 
 	AddSub AddSubConfig `json:"addsub"`
@@ -196,6 +199,9 @@ type BotConfig struct {
 	Devices DevicesConfig `json:"devices"`
 
 	Cabinet CabinetConfig `json:"cabinet"`
+
+	// AdminCabinet is independent of the end-user cabinet and disabled by default.
+	AdminCabinet AdminCabinetConfig `json:"admin_cabinet,omitempty"`
 
 	// WebUI — дизайн мини-аппа и веб-кабинета и брендирование страниц.
 	WebUI WebUIConfig `json:"webui"`
@@ -213,6 +219,339 @@ type BotConfig struct {
 	// Backup — только для переезда: раньше настройки бэкапа жили в конфиге,
 	// теперь — в своей таблице (backup_state). Новые версии сюда не пишут.
 	Backup *BackupConfig `json:"backup,omitempty"`
+}
+
+// AdminCabinetConfig is stored inside the encrypted bot configuration.
+// PasswordHash is a one-way bcrypt hash; the plaintext is never persisted.
+type AdminCabinetConfig struct {
+	Enabled        bool   `json:"enabled"`
+	Telegram       bool   `json:"telegram"`
+	Login          string `json:"login,omitempty"`
+	PasswordHash   string `json:"password_hash,omitempty"`
+	SessionVersion uint64 `json:"session_version,omitempty"`
+	// Path — путь страницы кабинета; пусто — DefaultAdminCabinetPath.
+	Path string `json:"path,omitempty"`
+}
+
+// DefaultAdminCabinetPath — путь кабинета администратора по умолчанию.
+const DefaultAdminCabinetPath = "/admin/"
+
+// PagePath — путь, по которому отдаётся страница кабинета.
+func (c AdminCabinetConfig) PagePath() string {
+	if c.Path == "" {
+		return DefaultAdminCabinetPath
+	}
+	return c.Path
+}
+
+// adminPathReserved — первые части путей, которые бот занимает сам.
+var adminPathReserved = map[string]bool{"api": true, "webhook": true, "miniapp": true, "brand": true, "flags": true}
+
+// AdminPathShadows — путь веб-кабинета совпадает с путём админ-кабинета или
+// лежит внутри него. Запрос сначала проверяется на админ-кабинет, и веб-кабинет
+// по такому пути не открылся бы. Обратное (админ-кабинет внутри веб-кабинета,
+// например веб-кабинет на «/») не мешает: встроенные файлы веб-кабинета лежат
+// без папок, а админ-кабинет занимает только путь с косой чертой в конце.
+func AdminPathShadows(adminPath, cabinetPath string) bool {
+	return strings.HasPrefix(cabinetPath, adminPath)
+}
+
+// NormalizeAdminCabinetPath приводит путь кабинета администратора к виду
+// «/часть/…/» и проверяет его: латиница, цифры и . _ ~ -, не занятый ботом
+// и такой, чтобы веб-кабинет не оказался по нему или внутри него. Путь по
+// умолчанию — пустая строка.
+func NormalizeAdminCabinetPath(raw, cabinetPath string) (string, bool) {
+	p := strings.Trim(strings.TrimSpace(raw), "/")
+	if p == "" || len(p) > 100 {
+		return "", false
+	}
+	parts := strings.Split(p, "/")
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return "", false
+		}
+		for _, r := range part {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._~-", r)) {
+				return "", false
+			}
+		}
+	}
+	if adminPathReserved[strings.ToLower(parts[0])] {
+		return "", false
+	}
+	p = "/" + p + "/"
+	if cabinetPath != "" && AdminPathShadows(p, cabinetPath) {
+		return "", false
+	}
+	if p == DefaultAdminCabinetPath {
+		return "", true
+	}
+	return p, true
+}
+
+type AdminWebUser struct {
+	ID                  string `json:"id"`
+	Username            string `json:"username"`
+	Name                string `json:"name"`
+	Email               string `json:"email,omitempty"`
+	Blocked             bool   `json:"blocked"`
+	SubscriptionExpires string `json:"subscription_expires"`
+	// Trial — подписка пробная; GraceUntil — до какого времени идёт грейс.
+	Trial      bool   `json:"trial,omitempty"`
+	GraceUntil string `json:"grace_until,omitempty"`
+}
+
+type AdminAccessResult struct {
+	BotApplied          bool `json:"bot_applied"`
+	SubscriptionApplied bool `json:"subscription_applied"`
+	SubscriptionError   bool `json:"subscription_error"`
+	// AddonError — статус доп-подписки не изменён: блокировка или
+	// разблокировка подписки применена не полностью, её можно повторить.
+	AddonError bool `json:"addon_error"`
+}
+
+type AdminDeleteUserResult struct {
+	SubscriptionRequested bool `json:"subscription_requested"`
+	SubscriptionDeleted   bool `json:"subscription_deleted"`
+	// AddonDeleted — доп-подписки в панели больше нет (удалена или не было).
+	AddonDeleted    bool `json:"addon_deleted"`
+	PaymentsDeleted bool `json:"payments_deleted"`
+	RequestsDeleted bool `json:"requests_deleted"`
+	UserDeleted     bool `json:"user_deleted"`
+}
+
+type AdminPlanDeletePreview struct {
+	Name         string `json:"name"`
+	ActiveUsers  int    `json:"active_users"`
+	AllowedUsers int    `json:"allowed_users"`
+	Traffic      bool   `json:"traffic"`
+	// Version — отпечаток тарифа: удаление принимается только для него.
+	Version string `json:"version"`
+}
+
+type AdminGatewaySettings struct {
+	Enabled     bool   `json:"enabled"`
+	Identifier  string `json:"identifier"`
+	SecretSet   bool   `json:"secret_set"`
+	SecretHint  string `json:"secret_hint"`
+	ReturnURL   string `json:"return_url"`
+	Currency    string `json:"currency"`
+	Asset       string `json:"asset"`
+	AutoPay     bool   `json:"autopay"`
+	AutoPayDays int    `json:"autopay_days"`
+	Method      int    `json:"method"`
+	Subtract    int    `json:"subtract"`
+	Lifetime    int    `json:"lifetime"`
+}
+
+type AdminGatewayUpdate struct {
+	Enabled     *bool   `json:"enabled"`
+	Identifier  *string `json:"identifier"`
+	Secret      *string `json:"secret"`
+	ReturnURL   *string `json:"return_url"`
+	Currency    *string `json:"currency"`
+	Asset       *string `json:"asset"`
+	AutoPay     *bool   `json:"autopay"`
+	AutoPayDays *int    `json:"autopay_days"`
+	Method      *int    `json:"method"`
+	Subtract    *int    `json:"subtract"`
+	Lifetime    *int    `json:"lifetime"`
+}
+
+type AdminYooMoneySettings struct {
+	Enabled          bool   `json:"enabled"`
+	Receiver         string `json:"receiver"`
+	NotifySecretSet  bool   `json:"notify_secret_set"`
+	NotifySecretHint string `json:"notify_secret_hint"`
+	TokenSet         bool   `json:"token_set"`
+	TokenHint        string `json:"token_hint"`
+	ClientID         string `json:"client_id"`
+	ClientSecretSet  bool   `json:"client_secret_set"`
+	ClientSecretHint string `json:"client_secret_hint"`
+	PayType          string `json:"pay_type"`
+	ReturnURL        string `json:"return_url"`
+}
+
+type AdminYooMoneyUpdate struct {
+	Enabled      *bool   `json:"enabled"`
+	Receiver     *string `json:"receiver"`
+	NotifySecret *string `json:"notify_secret"`
+	Token        *string `json:"token"`
+	ClientID     *string `json:"client_id"`
+	ClientSecret *string `json:"client_secret"`
+	PayType      *string `json:"pay_type"`
+	ReturnURL    *string `json:"return_url"`
+}
+
+type AdminWebPayment struct {
+	ID        string       `json:"id"`
+	User      AdminUserRef `json:"user"`
+	Method    string       `json:"method"`
+	Amount    string       `json:"amount"`
+	Status    string       `json:"status"`
+	CreatedAt string       `json:"created_at"`
+}
+
+type AdminWebAnalytics struct {
+	Today         float64        `json:"today_rub"`
+	Days7         float64        `json:"days_7_rub"`
+	Days30        float64        `json:"days_30_rub"`
+	Total         float64        `json:"total_rub"`
+	Payments      int            `json:"payments"`
+	PaymentsToday int            `json:"payments_today"`
+	Payments7     int            `json:"payments_7"`
+	Payments30    int            `json:"payments_30"`
+	Payers        int            `json:"payers"`
+	Users         int            `json:"users"`
+	Conversion    float64        `json:"conversion"`
+	PopularMonths int            `json:"popular_months"`
+	PopularCount  int            `json:"popular_count"`
+	Methods       map[string]int `json:"methods"`
+}
+
+type AdminWebDashboard struct {
+	Users        int `json:"users"`
+	ActiveCached int `json:"active_cached"`
+	TrialCached  int `json:"trial_cached"`
+	// Разбивка пользователей бота: группы не пересекаются. Заблокированный
+	// считается только заблокированным, ждущий одобрения — только ждущим;
+	// NoSub — остальные, у кого нет действующей подписки по данным бота.
+	NoSub   int `json:"no_sub"`
+	Blocked int `json:"blocked"`
+	Pending int `json:"pending"`
+	// Expiring — подписка кончается в ближайшие дни (часть действующих).
+	Expiring int `json:"expiring"`
+	// Grace — в грейсе: оплаченный срок кончился, доступ продлён грейсом.
+	Grace        int  `json:"grace"`
+	GraceEnabled bool `json:"grace_enabled"`
+	// AccessClosed — бот закрыт (приглашения или белый список): только тогда
+	// у «ожидают одобрения» есть смысл.
+	AccessClosed bool   `json:"access_closed"`
+	Panel        string `json:"panel"`
+}
+
+type AdminWebPlanAccess struct {
+	Mode  string   `json:"mode"`
+	Link  string   `json:"link"`
+	Items []string `json:"items"`
+}
+
+type AdminUserPlanAccess struct {
+	Code    string `json:"code"`
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+}
+
+type AdminWebPlanImportPreview struct {
+	Nonce       string `json:"nonce"`
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	AccessCount int    `json:"access_count"`
+	Overwrite   bool   `json:"overwrite"`
+	Base        bool   `json:"base"`
+}
+
+type AdminWebPaymentDetail struct {
+	AdminWebPayment
+	Kind                  string        `json:"kind"`
+	Term                  string        `json:"term"`
+	Terms                 []string      `json:"terms,omitempty"`
+	PlanName              string        `json:"plan_name"`
+	Comment               string        `json:"comment"`
+	ExternalID            string        `json:"external_id"`
+	Snapshot              *PlanSnapshot `json:"snapshot"`
+	CanResendSubscription bool          `json:"can_resend_subscription"`
+	CanResendReceipt      bool          `json:"can_resend_receipt"`
+}
+
+type AdminWebUserPayments struct {
+	Items           []AdminWebPayment `json:"items"`
+	Total           int               `json:"total"`
+	Page            int               `json:"page"`
+	Paid            string            `json:"paid"`
+	Refunded        string            `json:"refunded"`
+	HasBalance      bool              `json:"has_balance"`
+	TotalsTruncated bool              `json:"totals_truncated"`
+}
+
+type AdminWebP2PRequest struct {
+	ID        string       `json:"id"`
+	User      AdminUserRef `json:"user"`
+	Price     string       `json:"price"`
+	Months    int          `json:"months"`
+	Purpose   string       `json:"purpose"`
+	Status    string       `json:"status"`
+	CreatedAt string       `json:"created_at"`
+	Receipt   string       `json:"receipt"`
+	IsTopUp   bool         `json:"is_topup"`
+}
+
+type AdminWebUserDetail struct {
+	User                AdminWebUser `json:"user"`
+	CreatedAt           string       `json:"created_at"`
+	Whitelisted         bool         `json:"whitelisted"`
+	P2PApproved         bool         `json:"p2p_approved"`
+	WebApproved         bool         `json:"web_approved"`
+	WebDenied           bool         `json:"web_denied"`
+	SubscriptionState   string       `json:"subscription_state"`
+	SubscriptionStatus  string       `json:"subscription_status,omitempty"`
+	SubscriptionExpires string       `json:"subscription_expires,omitempty"`
+	SubscriptionURL     string       `json:"subscription_url,omitempty"`
+	TrafficUsedBytes    string       `json:"traffic_used_bytes,omitempty"`
+	TrafficLimitBytes   string       `json:"traffic_limit_bytes,omitempty"`
+	TrafficNextReset    string       `json:"traffic_next_reset,omitempty"`
+	// Balance — баланс в рублях, BalanceKopecks — он же для правки;
+	// RefEarned — реферальные начисления за всё время, если были.
+	Balance        string `json:"balance"`
+	BalanceKopecks string `json:"balance_kopecks"`
+	RefEarned      string `json:"ref_earned,omitempty"`
+	// Plan — тариф действующей сделки; пусто — сделок не было.
+	Plan string `json:"plan,omitempty"`
+	// Traffic — трафик-тариф: срока у подписки нет.
+	Traffic bool `json:"traffic_plan,omitempty"`
+	// TrafficBonus — сейчас накинут разовый подарочный трафик.
+	TrafficBonus bool              `json:"traffic_bonus,omitempty"`
+	Referrer     *AdminUserRef     `json:"referrer,omitempty"`
+	Referrals    int               `json:"referrals"`
+	AutoPay      *AdminUserAutoPay `json:"autopay,omitempty"`
+	// PaidUntil — когда кончился оплаченный срок у того, кто в грейсе.
+	PaidUntil string `json:"paid_until,omitempty"`
+}
+
+type AdminGrantPreview struct {
+	Nonce           string        `json:"nonce"`
+	Snapshot        *PlanSnapshot `json:"snapshot"`
+	CurrentExpiry   string        `json:"current_expiry"`
+	EstimatedExpiry string        `json:"estimated_expiry"`
+	Warnings        []string      `json:"warnings"`
+}
+
+type AdminGrantResult struct {
+	Partial      bool     `json:"partial,omitempty"`
+	ExpireAt     string   `json:"expire_at"`
+	AutopayMoved bool     `json:"autopay_moved"`
+	ListState    int      `json:"list_state"`
+	ClientState  int      `json:"client_state"`
+	Warnings     []string `json:"warnings,omitempty"`
+}
+
+type AdminBroadcastPreview struct {
+	Nonce    string `json:"nonce"`
+	Count    int    `json:"count"`
+	Audience string `json:"audience"`
+}
+type AdminBroadcastStatus struct {
+	Running   bool   `json:"running"`
+	Total     int    `json:"total"`
+	Processed int    `json:"processed"`
+	Sent      int    `json:"sent"`
+	Failed    int    `json:"failed"`
+	Gone      int    `json:"gone"`
+	Started   string `json:"started,omitempty"`
+	Finished  bool   `json:"finished,omitempty"`
+	Stage     string `json:"stage,omitempty"`
+	Message   string `json:"message,omitempty"`
 }
 
 // BackupConfig — бэкап базы по расписанию.
@@ -1145,12 +1484,31 @@ type WalletConfig struct {
 	HideForecast bool `json:"hide_forecast,omitempty"`
 }
 
+type AdminWebWallet struct {
+	TopUp        bool   `json:"topup"`
+	HideForecast bool   `json:"hide_forecast"`
+	HeldKopecks  string `json:"held_kopecks"`
+	Holders      int    `json:"holders"`
+}
+
 // PayAccessConfig — способы оплаты, снятые с одного из мест: Telegram (чат и
 // мини-апп) или сайт (веб-кабинет). Хранятся именно снятые: у конфигов без
 // настройки списки пустые, и всё показывается везде, как раньше.
 type PayAccessConfig struct {
 	TelegramOff []string `json:"telegram_off,omitempty"`
 	WebOff      []string `json:"web_off,omitempty"`
+}
+
+type AdminWebPayAccessItem struct {
+	Method  string `json:"method"`
+	Enabled bool   `json:"enabled"`
+}
+
+type AdminWebSquads struct {
+	Internal      map[string]string `json:"internal"`
+	External      map[string]string `json:"external"`
+	InternalKnown bool              `json:"internal_known"`
+	ExternalKnown bool              `json:"external_known"`
 }
 
 // NormalizeWallet включает пополнение для всех, кто обновился с версии без
@@ -1280,6 +1638,8 @@ type WebUIConfig struct {
 	LogoFile     string `json:"logo_file,omitempty"`
 	LogoDarkURL  string `json:"logo_dark_url,omitempty"`
 	LogoDarkFile string `json:"logo_dark_file,omitempty"`
+	LogoData     []byte `json:"logo_data,omitempty"`
+	LogoDarkData []byte `json:"logo_dark_data,omitempty"`
 	// HideBest — не отмечать в мини-аппе и кабинете срок с лучшей ценой за
 	// месяц (плашка «Выгодно»). Нулевое значение — плашка есть, как раньше.
 	HideBest bool `json:"hide_best,omitempty"`

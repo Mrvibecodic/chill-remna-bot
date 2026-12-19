@@ -90,8 +90,17 @@ func cbAmount(asset, amount, paidAsset, paidAmount, fiat string) string {
 }
 
 func (a *App) cbClient() *cryptobot.Client {
+	if !a.cbConfig().Enabled {
+		return nil
+	}
+	return a.cbCheckClient()
+}
+
+// cbCheckClient — клиент для уже выставленных счетов (сверка и «Проверить
+// оплату»): выключение способа не должно терять оплату открытых счетов.
+func (a *App) cbCheckClient() *cryptobot.Client {
 	cfg := a.cbConfig()
-	if !cfg.Enabled || cfg.Token == "" {
+	if cfg.Token == "" {
 		return nil
 	}
 	return cryptobot.New(cfg.Token)
@@ -139,7 +148,7 @@ func (a *App) startCryptoBot(ctx context.Context, chatID int64) {
 
 func (a *App) onCBCheck(ctx context.Context, chatID int64, val string) {
 	lang := a.lang(chatID)
-	client := a.cbClient()
+	client := a.cbCheckClient()
 	if client == nil {
 		return
 	}
@@ -322,13 +331,12 @@ func (a *App) onCBAdmin(ctx context.Context, chatID int64, val string) {
 	lang := a.lang(chatID)
 	switch action {
 	case "toggle":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.CryptoBot.Enabled = !a.botCfg.CryptoBot.Enabled
+		err := a.editGatewayConfig(ctx, model.PayMethodCryptoBot, func(cfg *model.BotConfig) {
+			cfg.CryptoBot.Enabled = !cfg.CryptoBot.Enabled
+		})
+		if a.telegramGatewaySaved(ctx, chatID, err) {
+			a.showCryptoBotAdmin(ctx, chatID)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showCryptoBotAdmin(ctx, chatID)
 	case "token":
 		a.getUI(chatID).adminInput = "cb_token"
 		a.askInput(ctx, chatID, i18n.T(lang, "admin.cb_ask_token"), "menu:cryptobot")
@@ -388,7 +396,9 @@ func (a *App) cbCreateInvoiceSnap(ctx context.Context, chatID int64, months int,
 		if snap == nil {
 			snap = a.planSnapshot(months)
 		}
-		_ = a.store.AddPendingInvoice(ctx, &model.PendingInvoice{Method: model.PayMethodCryptoBot, ExtID: extID, TelegramID: chatID, Months: months, Snapshot: snap})
+		if err := a.savePendingInvoice(ctx, &model.PendingInvoice{Method: model.PayMethodCryptoBot, ExtID: extID, TelegramID: chatID, Months: months, Snapshot: snap}); err != nil {
+			return "", 0, err
+		}
 	}
 	payURL := inv.MiniAppInvoiceURL
 	if web && inv.WebAppInvoiceURL != "" {

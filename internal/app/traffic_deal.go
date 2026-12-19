@@ -228,14 +228,24 @@ func (a *App) finalizeTrafficCore(ctx context.Context, telegramID int64, method,
 		a.payLog(ctx, method, extID, telegramID, "error", "панель не подключена")
 		return "", "", nil, fmt.Errorf("панель не подключена")
 	}
-	r, err := panel.GrantTraffic(ctx, telegramID, remnawave.UserLimits{
+	limits := remnawave.UserLimits{
 		InternalSquads: snap.IntSquads,
 		ExternalSquad:  snap.ExtSquad,
 		TrafficBytes:   snap.TrafficBytes(),
 		TrafficSet:     true,
 		DeviceLimit:    snap.DeviceLimit,
 		Strategy:       "NO_RESET",
-	})
+	}
+	// Трафик-тариф бессрочный: грейс он завершает, возвращая параметры,
+	// которых тариф не задаёт.
+	glk := a.graceLock(telegramID)
+	glk.Lock()
+	grace := a.graceForGrant(ctx, telegramID)
+	r, err := panel.GrantTraffic(ctx, telegramID, limits)
+	if err == nil && grace != nil {
+		a.graceAfterGrant(ctx, panel, grace, limits, true)
+	}
+	glk.Unlock()
 	if err != nil {
 		a.payLog(ctx, method, extID, telegramID, "panel_error", "%v", err)
 		return "", "", nil, err
@@ -281,7 +291,7 @@ func snapTitle(s *model.PlanSnapshot) string {
 
 const (
 	packRefundComment = "pack_refund"
-	packManualComment = "pack_manual"
+	packManualComment = model.PaymentCommentPackManual
 )
 
 const (

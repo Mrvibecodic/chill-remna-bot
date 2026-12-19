@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -36,6 +37,62 @@ COPY public.transactions (id, payment_id, user_id, status, is_test, purchase_typ
 1	9f1c1b6e-0000-4000-8000-000000000001	1	COMPLETED	f	NEW	YOOKASSA	{"final_amount": "199.00"}	RUB	{"duration": 30}	2026-01-05 12:00:00+00
 \.
 `
+
+func TestAdminWebRSPreviewBoundAndApplyOnce(t *testing.T) {
+	a, _, store := rsTestApp(t)
+	preview, err := a.AdminWebRSPreview([]byte(rsTestDump), "owner")
+	if err != nil || preview.Users != 2 {
+		t.Fatalf("preview: %+v %v", preview, err)
+	}
+	if preview.Referrals != 1 || preview.NoPlanSubs != 1 || preview.TrialSubs != 0 {
+		t.Fatalf("preview counts: %+v", preview)
+	}
+	if err := a.AdminWebRSApply(context.Background(), preview.Nonce, "other", nil); err == nil {
+		t.Fatal("other session accepted")
+	}
+	if err := a.AdminWebRSApply(context.Background(), preview.Nonce, "owner", map[string]string{"999": "-"}); err == nil {
+		t.Fatal("unknown source plan accepted")
+	}
+	a.rsImportActive.Store(true)
+	if err := a.AdminWebRSApply(context.Background(), preview.Nonce, "owner", nil); err == nil {
+		t.Fatal("concurrent import accepted")
+	}
+	a.rsImportActive.Store(false)
+	if u, _ := store.GetUser(context.Background(), 111); u != nil {
+		t.Fatal("preview changed database")
+	}
+	if err := a.AdminWebRSApply(context.Background(), preview.Nonce, "owner", nil); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := store.GetUser(context.Background(), 111); u == nil {
+		t.Fatal("user not imported")
+	}
+	if err := a.AdminWebRSApply(context.Background(), preview.Nonce, "owner", nil); err == nil {
+		t.Fatal("preview reused")
+	}
+}
+
+func TestAdminWebRSPreviewShowsPlanTerms(t *testing.T) {
+	a, _, _ := rsTestApp(t)
+	dump := `COPY public.users (id, telegram_id, name, created_at) FROM stdin;
+1	111	Alice	2026-01-01 10:00:00+00
+\.
+COPY public.subscriptions (id, user_id, status, is_trial, expire_at, plan_snapshot) FROM stdin;
+1	1	ACTIVE	f	2027-01-01 00:00:00+00	{"id": 5, "name": "Starter"}
+\.
+COPY public.plans (id, name, traffic_limit, device_limit, internal_squads, external_squad, traffic_limit_strategy) FROM stdin;
+5	Starter	100	3	{11111111-1111-4111-8111-111111111111}	\N	NO_RESET
+\.
+`
+	p, err := a.AdminWebRSPreview([]byte(dump), "owner")
+	if err != nil || len(p.Plans) != 1 {
+		t.Fatalf("preview: %+v %v", p, err)
+	}
+	plan := p.Plans[0]
+	if plan.ID != "5" || plan.Subscriptions != 1 || plan.TrafficGB != 100 || plan.Devices != 3 || plan.Strategy != "NO_RESET" || len(plan.InternalSquads) != 1 {
+		t.Fatalf("plan terms: %+v", plan)
+	}
+}
 
 func rsTestApp(t *testing.T) (*App, *fakeMsg, *fakeStore) {
 	t.Helper()
@@ -129,6 +186,74 @@ func TestRSImport_SecondRunChangesNothing(t *testing.T) {
 	}
 	if p, _ := fs.GetPromo(ctx, "WELCOME"); p.Used != 1 {
 		t.Fatalf("активация промокода задвоилась: used=%d", p.Used)
+	}
+}
+
+// rsFlakyStore роняет запись после заведения строки (или само заведение) на
+// первом прогоне — как обрыв посреди импорта.
+type rsFlakyStore struct {
+	*fakeStore
+	failInfo, failImport bool
+}
+
+func (s *rsFlakyStore) SetUserInfo(ctx context.Context, id int64, username, firstName string) error {
+	if s.failInfo {
+		return errors.New("db down")
+	}
+	return s.fakeStore.SetUserInfo(ctx, id, username, firstName)
+}
+
+func (s *rsFlakyStore) AddBalance(ctx context.Context, id int64, kopecks int64) error {
+	if s.failInfo {
+		return errors.New("db down")
+	}
+	return s.fakeStore.AddBalance(ctx, id, kopecks)
+}
+
+func (s *rsFlakyStore) AddRefEarned(ctx context.Context, id int64, kopecks int64) error {
+	if s.failInfo {
+		return errors.New("db down")
+	}
+	return s.fakeStore.AddRefEarned(ctx, id, kopecks)
+}
+
+func (s *rsFlakyStore) ImportUser(ctx context.Context, id int64, blocked bool, balance, refEarned int64) (bool, error) {
+	if s.failImport {
+		return false, errors.New("db down")
+	}
+	return s.fakeStore.ImportUser(ctx, id, blocked, balance, refEarned)
+}
+
+// Сбой посреди импорта не съедает начальные суммы: повтор их доводит и не
+// удваивает.
+func TestRSImport_RetryAfterFailureKeepsMoney(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fl   rsFlakyStore
+	}{
+		{"after_create", rsFlakyStore{failInfo: true}},
+		{"on_create", rsFlakyStore{failImport: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, fm, fs := rsTestApp(t)
+			ctx := context.Background()
+			fl := tc.fl
+			fl.fakeStore = fs
+			a.store = &fl
+			run := func() {
+				a.onRSImport(ctx, 100, "up")
+				fm.downloads["dump-1"] = []byte(rsTestDump)
+				a.handleDocument(ctx, docMsg(100, "dump-1", int64(len(rsTestDump))))
+				a.onRSImport(ctx, 100, "apply")
+			}
+			run()
+			fl.failInfo, fl.failImport = false, false
+			run()
+			alice, _ := fs.GetUser(ctx, 111)
+			if alice == nil || alice.Balance != 5000 || alice.RefEarned != 5000 {
+				t.Fatalf("после повтора: %+v", alice)
+			}
+		})
 	}
 }
 

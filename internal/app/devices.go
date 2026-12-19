@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 
@@ -29,34 +30,14 @@ func (a *App) onDevices(ctx context.Context, chatID int64, val string) {
 			navBack(lang, "menu:mysubs"),
 		})
 	case "confirm":
-		panel := a.panelClient()
 		// Отказ — тем же экраном, что и успех: отдельным уведомлением он
 		// оставался в чате с двумя кнопками «Главная».
-		fail := func() {
+		if found, err := a.resetUserDevices(ctx, chatID); err != nil || !found {
 			a.sendKBSection(ctx, chatID, assets.SectionMySubscription, i18n.T(lang, "dev.fail"), [][]models.InlineKeyboardButton{
 				navBack(lang, "menu:mysubs"),
 			})
-		}
-		if panel == nil {
-			fail()
 			return
 		}
-		res, found, err := panel.ResetDevicesByTelegramID(ctx, chatID)
-		if err != nil || !found {
-			if err != nil {
-				a.log.Warn("reset devices", "tg", chatID, "err", err)
-			}
-			fail()
-			return
-		}
-		if res.HwidErr != nil {
-			a.log.Warn("reset devices: HWID delete-all failed; keys rotated, retrying in background", "tg", chatID, "err", res.HwidErr)
-			a.clearHwidInBackground(chatID, res.Ref)
-		}
-		// The add-on subscription holds registrations for the same devices, so
-		// the reset must cover it too: otherwise the freed slots and the
-		// rotated keys only apply to half of what the client actually uses.
-		a.resetAddSubDevices(ctx, chatID)
 		a.sendKBSection(ctx, chatID, assets.SectionMySubscription, i18n.T(lang, "dev.done"), [][]models.InlineKeyboardButton{
 			navBack(lang, "menu:mysubs"),
 		})
@@ -132,30 +113,50 @@ func devicePages(head string, lines []string, note string) []string {
 }
 
 // MiniResetDevices resets the caller's own devices from the Mini App or the web
-// cabinet: rotates credentials + clears all HWID registrations (same panel core
-// as the chat flow). The caller is always the authenticated user, so there is no
-// cross-user access. A delete-all failure is logged but still reported as success
-// because the credential rotation already applied.
+// cabinet. The caller is always the authenticated user, so there is no
+// cross-user access.
 func (a *App) MiniResetDevices(ctx context.Context, tgID int64) web.MiniActionDTO {
-	panel := a.panelClient()
-	if panel == nil {
+	if a.panelClient() == nil {
 		return web.MiniActionDTO{Error: stripHTMLTags(i18n.T(a.lang(tgID), "mini.panel_down"))}
 	}
-	res, found, err := panel.ResetDevicesByTelegramID(ctx, tgID)
+	found, err := a.resetUserDevices(ctx, tgID)
 	if err != nil {
-		a.log.Warn("miniapp reset devices failed", "tg", tgID, "err", err)
 		return web.MiniActionDTO{Error: stripHTMLTags(i18n.T(a.lang(tgID), "mini.dev_reset_fail"))}
 	}
 	if !found {
 		return web.MiniActionDTO{Error: stripHTMLTags(i18n.T(a.lang(tgID), "mini.no_sub"))}
 	}
+	return web.MiniActionDTO{OK: true}
+}
+
+// resetUserDevices отключает все устройства пользователя: меняет ключи и
+// снимает регистрации HWID у основной и доп-подписки — общая операция
+// мини-аппа, кабинета и веб-админки. Несработавшая очистка HWID повторяется в
+// фоне и отказом не считается: ключи уже сменились. found=false — учётки в
+// панели нет.
+func (a *App) resetUserDevices(ctx context.Context, tgID int64) (found bool, err error) {
+	panel := a.panelClient()
+	if panel == nil {
+		return false, errors.New("panel unavailable")
+	}
+	res, found, err := panel.ResetDevicesByTelegramID(ctx, tgID)
+	if err != nil {
+		a.log.Warn("reset devices failed", "tg", tgID, "err", err)
+		return found, err
+	}
+	if !found {
+		return false, nil
+	}
 	if res.HwidErr != nil {
-		a.log.Warn("miniapp reset devices: HWID delete-all failed; keys rotated, retrying in background", "tg", tgID, "err", res.HwidErr)
+		a.log.Warn("reset devices: HWID delete-all failed; keys rotated, retrying in background", "tg", tgID, "err", res.HwidErr)
 		a.clearHwidInBackground(tgID, res.Ref)
 	}
+	// The add-on subscription holds registrations for the same devices, so the
+	// reset must cover it too: otherwise the freed slots and the rotated keys
+	// only apply to half of what the client actually uses.
 	a.resetAddSubDevices(ctx, tgID)
 	a.invalidateSubCache(tgID)
-	return web.MiniActionDTO{OK: true}
+	return true, nil
 }
 
 // hwidBackgroundBudget bounds a background HWID-cleanup retry so a permanently

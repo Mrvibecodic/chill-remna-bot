@@ -69,7 +69,6 @@ func (a *App) onRSImport(ctx context.Context, chatID int64, val string) {
 		// другого экрана перехватывало бы дамп и отвечало про «не тот файл».
 		ui.awaitPlanImport = false
 		ui.planImport = nil
-		ui.planImportAccess = nil
 		ui.awaitBackup = false
 		a.sendSysKB(ctx, chatID, i18n.T(lang, "rsimp.await"), [][]models.InlineKeyboardButton{
 			{btn(i18n.T(lang, "btn.back"), "menu:rsimp")},
@@ -79,22 +78,32 @@ func (a *App) onRSImport(ctx context.Context, chatID int64, val string) {
 		a.rsDumpTake(chatID)
 		a.showRSImport(ctx, chatID)
 	case "apply":
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
+		if !a.rsImportActive.CompareAndSwap(false, true) {
+			a.sendSysKB(ctx, chatID, i18n.T(lang, "rsimp.running"), nil)
+			return
+		}
+		if !a.enterWork() {
+			a.rsImportActive.Store(false)
+			a.sendSysKB(ctx, chatID, i18n.T(lang, "bk.maintenance"), nil)
+			return
+		}
 		d := a.rsDumpTake(chatID)
 		if d == nil {
+			a.leaveWork()
+			a.rsImportActive.Store(false)
 			a.showRSImport(ctx, chatID)
 			return
 		}
 		ui.awaitRSDump = false
+		setTelegramAuditStatus(ctx, telegramAuditAccepted)
 		a.sendSysKB(ctx, chatID, i18n.T(lang, "rsimp.running"), nil)
 		bg := a.bgContext()
 		a.spawn(func() {
-			// Пока идёт перенос, восстановление базы ждёт его конца.
-			if !a.enterWork() {
-				a.sendSysKB(bg, chatID, i18n.T(lang, "bk.maintenance"), nil)
-				return
-			}
+			defer a.rsImportActive.Store(false)
 			defer a.leaveWork()
 			rep := a.applyRSImport(bg, d)
+			a.recordBackgroundAdminAudit(bg, chatID, "telegram", "rsimp:result", rep.auditStatus())
 			a.sendSysKB(bg, chatID, a.rsReportText(lang, d, rep), [][]models.InlineKeyboardButton{
 				{btn(i18n.T(lang, "btn.back"), "menu:system"), btn(i18n.T(lang, "btn.home"), "menu:home")},
 			})
@@ -125,6 +134,8 @@ func (a *App) handleDocument(ctx context.Context, m *models.Message) {
 	ui := a.getUI(chatID)
 	// Логотип лучше присылать файлом: так сохраняется прозрачный фон и SVG.
 	if ui.awaitLogo != "" && m.Document != nil {
+		ctx, finish := a.beginInterfaceMediaAudit(ctx, m, "input:logo")
+		defer finish()
 		a.setWebUILogoFile(ctx, chatID, m.Document.FileID, m.Document.FileSize)
 		return
 	}
@@ -133,6 +144,13 @@ func (a *App) handleDocument(ctx context.Context, m *models.Message) {
 	// заведомо негодную ссылку.
 	if m.Document != nil && strings.HasPrefix(m.Document.MimeType, "image/") &&
 		(ui.awaitSectionBanner != "" || ui.welcomeAwait == "img") {
+		action := "input:welcome"
+		if ui.awaitSectionBanner != "" {
+			action = "input:banner"
+		}
+		ctx, finish := a.beginInterfaceMediaAudit(ctx, m, action)
+		defer finish()
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		lang := a.lang(chatID)
 		a.sendKB(ctx, chatID, i18n.T(lang, "banners.need_photo"), nil)
 		return
@@ -234,46 +252,91 @@ type rsReport struct {
 	errs       int
 	linked     int
 	listed     int
+	changed    bool
+}
+
+func (r *rsReport) recordWrite(err error) bool {
+	if err != nil {
+		r.errs++
+		return false
+	}
+	r.changed = true
+	return true
+}
+
+func (r rsReport) auditStatus() int {
+	if r.errs == 0 {
+		return telegramAuditOK
+	}
+	if r.changed || r.linked > 0 || r.listed > 0 {
+		return telegramAuditPartial
+	}
+	return telegramAuditFailed
 }
 
 // applyRSImport переносит данные в нашу базу.
 //
 // Повторный импорт того же дампа безопасен: пользователей мы только дополняем
 // (никогда не перетираем то, что уже накопилось у нас), деньги начисляем ровно
-// один раз — при первом появлении пользователя, а платежи защищены уникальным
+// один раз — в той же вставке, что заводит пользователя, а платежи защищены уникальным
 // ext_id вида rs:<payment_id>.
 func (a *App) applyRSImport(ctx context.Context, d *rsimport.Data) rsReport {
 	var rep rsReport
-	if a.store == nil {
+	st := a.storeRef()
+	if st == nil {
+		rep.errs++
 		return rep
 	}
 
+	unavailable := make(map[int64]bool)
 	for i := range d.Users {
 		u := d.Users[i]
 		if u.TelegramID == 0 {
 			continue
 		}
-		existing, _ := a.store.GetUser(ctx, u.TelegramID)
-		fresh := existing == nil
-		if err := a.store.UpsertUser(ctx, u.TelegramID); err != nil {
+		existing, err := st.GetUser(ctx, u.TelegramID)
+		if err != nil {
 			rep.errs++
+			unavailable[u.TelegramID] = true
 			continue
+		}
+		// Строка заводится сразу с деньгами и блокировкой: иначе сбой после
+		// создания оставлял пользователя без начальных сумм, а повтор видел
+		// «уже есть» и не начислял их. Блокировку и деньги переносим только
+		// заведённым импортом: у того, кто уже пользуется нашим ботом, старая
+		// запись ничего не отбирает и не добавляет.
+		fresh := false
+		if existing == nil {
+			created, err := st.ImportUser(ctx, u.TelegramID, u.Blocked, max(u.BalanceKopecks, 0), max(u.RefEarnedKopecks, 0))
+			if err != nil {
+				rep.errs++
+				unavailable[u.TelegramID] = true
+				continue
+			}
+			if created {
+				fresh = true
+			} else if existing, err = st.GetUser(ctx, u.TelegramID); err != nil || existing == nil {
+				// Строку только что завёл кто-то другой.
+				rep.errs++
+				unavailable[u.TelegramID] = true
+				continue
+			}
 		}
 		if fresh {
 			rep.usersNew++
+			rep.changed = true
+			if u.Blocked {
+				rep.blocked++
+			}
+			if u.BalanceKopecks > 0 {
+				rep.balance++
+			}
 		} else {
 			rep.usersFound++
 		}
 
 		if (u.Username != "" || u.FirstName != "") && (fresh || existing.Username == "") {
-			_ = a.store.SetUserInfo(ctx, u.TelegramID, u.Username, u.FirstName)
-		}
-		// Блокировку переносим только на заведённых импортом: у того, кто уже
-		// пользуется нашим ботом, отбирать доступ из-за старой записи нельзя.
-		if fresh && u.Blocked {
-			if err := a.store.SetBlocked(ctx, u.TelegramID, true); err == nil {
-				rep.blocked++
-			}
+			rep.recordWrite(st.SetUserInfo(ctx, u.TelegramID, u.Username, u.FirstName))
 		}
 		// existing.TrialUsedAt == "" бывает и у того, кому бот САМ вернул
 		// неиспользованный пробный период: импорт отбирал бы возврат обратно.
@@ -282,7 +345,7 @@ func (a *App) applyRSImport(ctx context.Context, d *rsimport.Data) rsReport {
 			if ts == "" {
 				ts = time.Now().UTC().Format(time.RFC3339)
 			}
-			if err := a.store.SetTrialUsed(ctx, u.TelegramID, ts); err == nil {
+			if rep.recordWrite(st.SetTrialUsed(ctx, u.TelegramID, ts)) {
 				rep.trials++
 			}
 		}
@@ -293,43 +356,44 @@ func (a *App) applyRSImport(ctx context.Context, d *rsimport.Data) rsReport {
 			if u.SubTrial {
 				kind = "trial"
 			}
-			if err := a.store.SetSubExpiry(ctx, u.TelegramID, u.SubExpireAt, kind); err == nil {
+			if rep.recordWrite(st.SetSubExpiry(ctx, u.TelegramID, u.SubExpireAt, kind)) {
 				rep.subs++
 			}
 			a.invalidateSubCache(u.TelegramID)
 		}
-		if fresh && u.BalanceKopecks > 0 {
-			if err := a.store.AddBalance(ctx, u.TelegramID, u.BalanceKopecks); err == nil {
-				rep.balance++
-			}
-		}
-		if fresh && u.RefEarnedKopecks > 0 {
-			_ = a.store.AddRefEarned(ctx, u.TelegramID, u.RefEarnedKopecks)
-		}
 		if u.ReferredBy != 0 && (fresh || existing.ReferredBy == 0) {
-			if err := a.store.SetReferredBy(ctx, u.TelegramID, u.ReferredBy); err == nil {
+			// Бонус за этого реферала уже выплачен в remnashop — второй раз
+			// платить не за что. Отметка идёт раньше пригласившего: после сбоя
+			// между ними повтор запишет пригласившего, а бонус не останется
+			// неотмеченным.
+			if !rep.recordWrite(st.SetRefBonusPaid(ctx, u.TelegramID)) {
+				continue
+			}
+			if rep.recordWrite(st.SetReferredBy(ctx, u.TelegramID, u.ReferredBy)) {
 				rep.refs++
 			}
-			// Бонус за этого реферала уже выплачен в remnashop — второй раз
-			// платить не за что.
-			_ = a.store.SetRefBonusPaid(ctx, u.TelegramID)
 		}
 	}
 
-	a.rsApplyLinks(ctx, d, &rep)
+	a.rsApplyLinks(ctx, d, unavailable, &rep)
 
 	// Выключенные в remnashop коды сразу заводятся отключёнными: перенос
 	// истории (RedeemPromoAt) отключённость не проверяет. Коды, которые уже
 	// были в боте, не трогаются.
 	for _, p := range d.Promos {
-		if existing, _ := a.store.GetPromo(ctx, p.Code); existing != nil {
+		existing, err := st.GetPromo(ctx, p.Code)
+		if err != nil {
+			rep.errs++
+			continue
+		}
+		if existing != nil {
 			continue
 		}
 		kind := model.PromoKindBalance
 		if p.Kind == "days" {
 			kind = model.PromoKindDays
 		}
-		if err := a.store.CreatePromo(ctx, &model.PromoCode{
+		if rep.recordWrite(st.CreatePromo(ctx, &model.PromoCode{
 			Code:      p.Code,
 			Kind:      kind,
 			Value:     p.Value,
@@ -337,28 +401,45 @@ func (a *App) applyRSImport(ctx context.Context, d *rsimport.Data) rsReport {
 			ExpiresAt: p.ExpiresAt,
 			CreatedAt: p.CreatedAt,
 			Disabled:  p.Disabled,
-		}); err == nil {
+		})) {
 			rep.promos++
-		} else {
-			rep.errs++
 		}
 	}
 
 	for _, use := range d.PromoUses {
-		if done, _ := a.store.PromoRedeemedBy(ctx, use.Code, use.TelegramID); done {
+		done, err := st.PromoRedeemedBy(ctx, use.Code, use.TelegramID)
+		if err != nil {
+			rep.errs++
 			continue
 		}
-		if p, _ := a.store.GetPromo(ctx, use.Code); p == nil {
+		if done {
+			continue
+		}
+		p, err := st.GetPromo(ctx, use.Code)
+		if err != nil {
+			rep.errs++
+			continue
+		}
+		if p == nil {
 			continue
 		}
 		// Время активации — настоящее, из remnashop; место неизвестно.
-		if ok, err := a.store.RedeemPromoAt(ctx, use.Code, use.TelegramID, "", use.CreatedAt); err == nil && ok {
+		ok, err := st.RedeemPromoAt(ctx, use.Code, use.TelegramID, "", use.CreatedAt)
+		if err != nil {
+			rep.errs++
+		} else if ok {
+			rep.changed = true
 			rep.promoUses++
 		}
 	}
 
 	for _, p := range d.Payments {
-		if seen, _ := a.store.PaymentByExtID(ctx, p.ExtID); seen {
+		seen, err := st.PaymentByExtID(ctx, p.ExtID)
+		if err != nil {
+			rep.errs++
+			continue
+		}
+		if seen {
 			continue
 		}
 		// Исходная длительность в днях едет в снимок сделки: месяцы — это
@@ -367,7 +448,7 @@ func (a *App) applyRSImport(ctx context.Context, d *rsimport.Data) rsReport {
 		if p.Days > 0 {
 			snap = &model.PlanSnapshot{Months: p.Months, Days: p.Days}
 		}
-		if err := a.store.AddPayment(ctx, &model.Payment{
+		if rep.recordWrite(st.AddPayment(ctx, &model.Payment{
 			TelegramID: p.TelegramID,
 			Method:     p.Method,
 			Months:     p.Months,
@@ -377,7 +458,7 @@ func (a *App) applyRSImport(ctx context.Context, d *rsimport.Data) rsReport {
 			ExtID:      p.ExtID,
 			CreatedAt:  p.CreatedAt,
 			Snapshot:   snap,
-		}); err == nil {
+		})) {
 			rep.payments++
 		}
 	}

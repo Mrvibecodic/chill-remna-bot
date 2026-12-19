@@ -412,26 +412,26 @@ func (a *App) showMenuButtonCard(ctx context.Context, chatID int64, id string, c
 	a.sendIfaceKB(ctx, chatID, body, rows)
 }
 
-// editMenuButton меняет кнопку под замком и сохраняет конфиг. fn вернёт
-// ключ отказа, если правка невозможна; found=false — кнопки уже нет.
+// editMenuButton меняет кнопку общей операцией. fn вернёт ключ отказа, если
+// правка невозможна; found=false — кнопки уже нет. Сбой записи — ключ
+// err.storage: молчаливый возврат в карточку читался бы как «сохранено».
 func (a *App) editMenuButton(ctx context.Context, id string, fn func(c *model.MenuButtonsConfig, i int) string) (found bool, errKey string) {
-	a.mu.Lock()
-	if a.botCfg == nil {
-		a.mu.Unlock()
+	err := a.editMenuButtonCore(ctx, id, func(c *model.MenuButtonsConfig, i int) error {
+		if key := fn(c, i); key != "" {
+			return menuButtonRefusal{key}
+		}
+		return nil
+	})
+	setTelegramAuditError(ctx, err)
+	switch {
+	case errors.Is(err, errMenuButtonGone):
 		return false, ""
+	case err == nil:
+		return true, ""
+	case menuRefusalKey(err) != "":
+		return true, menuRefusalKey(err)
 	}
-	c := &a.botCfg.MenuButtons
-	i := c.Index(id)
-	if i < 0 {
-		a.mu.Unlock()
-		return false, ""
-	}
-	errKey = fn(c, i)
-	a.mu.Unlock()
-	if errKey == "" {
-		_ = a.saveBotConfig(ctx)
-	}
-	return true, errKey
+	return true, "err.storage"
 }
 
 func (a *App) onMenuButtons(ctx context.Context, chatID int64, val string) {
@@ -444,12 +444,15 @@ func (a *App) onMenuButtons(ctx context.Context, chatID int64, val string) {
 		ui.adminInput, ui.mbtID, ui.mbtDraft = "", "", nil
 		a.showMenuButtons(ctx, chatID)
 	case "top":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.MenuButtons.Top = !a.botCfg.MenuButtons.Top
+		err := a.editMenuButtonsCfg(ctx, func(c *model.MenuButtonsConfig) error {
+			c.Top = !c.Top
+			return nil
+		})
+		setTelegramAuditError(ctx, err)
+		if err != nil {
+			a.showMenuButtonsNote(ctx, chatID, i18n.T(lang, "err.storage"))
+			return
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
 		a.showMenuButtons(ctx, chatID)
 	case "add":
 		if len(a.menuButtonsCfg().Items) >= model.MenuButtonsMax {
@@ -475,27 +478,18 @@ func (a *App) onMenuButtons(ctx context.Context, chatID int64, val string) {
 	case "del":
 		a.showMenuButtonCard(ctx, chatID, id, true)
 	case "delok":
-		removed := false
-		a.mu.Lock()
-		if a.botCfg != nil {
-			c := &a.botCfg.MenuButtons
-			if i := c.Index(id); i >= 0 {
-				c.Items = append(c.Items[:i], c.Items[i+1:]...)
-				// Первая кнопка ни к чему не цепляется: флаг остался бы
-				// невидимым и сработал бы после следующей перестановки.
-				if i == 0 && len(c.Items) > 0 {
-					c.Items[0].SameRow = false
-				}
-				removed = true
-			}
-		}
-		a.mu.Unlock()
-		if !removed {
+		// Первая кнопка ни к чему не цепляется: флаг «в ряд» с неё снимает
+		// общая операция, иначе он сработал бы после следующей перестановки.
+		err := a.deleteMenuButtonCore(ctx, id)
+		setTelegramAuditError(ctx, err)
+		switch {
+		case errors.Is(err, errMenuButtonGone):
 			a.showMenuButtonsNote(ctx, chatID, i18n.T(lang, "mbt.gone"))
-			return
+		case err != nil:
+			a.showMenuButtonsNote(ctx, chatID, i18n.T(lang, "err.storage"))
+		default:
+			a.showMenuButtonsNote(ctx, chatID, i18n.T(lang, "mbt.deleted"))
 		}
-		_ = a.saveBotConfig(ctx)
-		a.showMenuButtonsNote(ctx, chatID, i18n.T(lang, "mbt.deleted"))
 	case "i":
 		if a.menuButtonsCfg().Index(id) < 0 {
 			a.showMenuButtonsNote(ctx, chatID, i18n.T(lang, "mbt.gone"))
@@ -524,16 +518,13 @@ func (a *App) onMenuButtons(ctx context.Context, chatID int64, val string) {
 			b := &c.Items[i]
 			switch op {
 			case "k":
+				next := model.MenuButtonWebApp
 				if b.IsWebApp() {
-					b.Kind = model.MenuButtonURL
-					return ""
+					next = model.MenuButtonURL
 				}
-				// Мини-апп открывается только по https: обычная ссылка вида
-				// @канал или t.me такой кнопкой стать не может.
-				if !validWebAppURL(b.URL) {
-					return "mbt.kind_need_https"
+				if err := setMenuButtonKind(b, next); err != nil {
+					return menuRefusalKey(err)
 				}
-				b.Kind = model.MenuButtonWebApp
 			case "a":
 				b.Audience = nextAudience(b.Audience)
 			case "s":
@@ -553,7 +544,6 @@ func (a *App) onMenuButtons(ctx context.Context, chatID int64, val string) {
 					return ""
 				}
 				c.Items[i], c.Items[j] = c.Items[j], c.Items[i]
-				c.Items[0].SameRow = false
 			}
 			return ""
 		})
@@ -621,25 +611,18 @@ func (a *App) applyMenuButtonInput(ctx context.Context, chatID int64, field, raw
 			return
 		}
 		d.URL = u
-		full := false
-		a.mu.Lock()
-		if a.botCfg != nil {
-			c := &a.botCfg.MenuButtons
-			if len(c.Items) >= model.MenuButtonsMax {
-				full = true
-			} else {
-				d.ID = model.NewMenuButtonID(func(id string) bool { return c.Index(id) >= 0 })
-				c.Items = append(c.Items, *d)
-			}
-		}
-		a.mu.Unlock()
+		newID, err := a.addMenuButtonCore(ctx, *d)
+		setTelegramAuditError(ctx, err)
 		ui.adminInput, ui.mbtDraft = "", nil
-		if full {
+		switch {
+		case errors.Is(err, errMenuButtonsFull):
 			a.showMenuButtonsNote(ctx, chatID, i18n.T(lang, "mbt.full", model.MenuButtonsMax))
 			return
+		case err != nil:
+			a.showMenuButtonsNote(ctx, chatID, i18n.T(lang, "err.storage"))
+			return
 		}
-		_ = a.saveBotConfig(ctx)
-		a.showMenuButtonCard(ctx, chatID, d.ID, false)
+		a.showMenuButtonCard(ctx, chatID, newID, false)
 	case "mbt_text", "mbt_url":
 		id := ui.mbtID
 		var t string
@@ -656,7 +639,7 @@ func (a *App) applyMenuButtonInput(ctx context.Context, chatID int64, field, raw
 				return
 			}
 		}
-		found, _ := a.editMenuButton(ctx, id, func(c *model.MenuButtonsConfig, i int) string {
+		found, errKey := a.editMenuButton(ctx, id, func(c *model.MenuButtonsConfig, i int) string {
 			if field == "mbt_text" {
 				c.Items[i].Text = t
 			} else {
@@ -667,6 +650,10 @@ func (a *App) applyMenuButtonInput(ctx context.Context, chatID int64, field, raw
 		ui.adminInput, ui.mbtID = "", ""
 		if !found {
 			a.showMenuButtonsNote(ctx, chatID, i18n.T(lang, "mbt.gone"))
+			return
+		}
+		if errKey != "" {
+			a.noticeThen(ctx, chatID, i18n.T(lang, errKey), func() { a.showMenuButtonCard(ctx, chatID, id, false) })
 			return
 		}
 		a.showMenuButtonCard(ctx, chatID, id, false)
@@ -716,29 +703,22 @@ func (a *App) setMenuButtonIcon(ctx context.Context, chatID int64, m *models.Mes
 			a.askInput(ctx, chatID, i18n.T(lang, "mbt.bad_icon")+"\n\n"+i18n.T(lang, "mbt.ask_icon"), back)
 			return
 		}
-		probe := cfg.Items[i]
-		probe.Icon = icon
-		ib, ok := menuButtonInline(probe, true)
-		if !ok {
-			// Адрес кнопки битый — проверять иконку на ней нечем.
-			ib = models.InlineKeyboardButton{Text: probe.Text, IconCustomEmojiID: icon, URL: "https://t.me"}
-		}
-		msgID := a.msg.SendKB(ctx, chatID, i18n.T(lang, "mbt.icon_probe"), [][]models.InlineKeyboardButton{{ib}})
-		if msgID == 0 {
+		if !a.probeMenuButtonIcon(ctx, chatID, cfg.Items[i], icon) {
 			a.askInput(ctx, chatID, i18n.T(lang, "mbt.icon_rejected")+"\n\n"+i18n.T(lang, "mbt.ask_icon"), back)
 			return
 		}
-		a.msg.Delete(ctx, chatID, msgID)
-		// Иконки снова принимаются — Premium, видимо, продлён.
-		a.iconsOff.Store(false)
 	}
-	found, _ := a.editMenuButton(ctx, id, func(c *model.MenuButtonsConfig, i int) string {
+	found, errKey := a.editMenuButton(ctx, id, func(c *model.MenuButtonsConfig, i int) string {
 		c.Items[i].Icon = icon
 		return ""
 	})
 	ui.adminInput, ui.mbtID = "", ""
 	if !found {
 		a.showMenuButtonsNote(ctx, chatID, i18n.T(lang, "mbt.gone"))
+		return
+	}
+	if errKey != "" {
+		a.noticeThen(ctx, chatID, i18n.T(lang, errKey), func() { a.showMenuButtonCard(ctx, chatID, id, false) })
 		return
 	}
 	a.showMenuButtonCard(ctx, chatID, id, false)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html"
 	"strconv"
@@ -107,6 +108,20 @@ func (a *App) redeemPromo(ctx context.Context, chatID int64, raw, source string)
 			return i18n.T(lang, "promo.disabled"), false
 		}
 		return i18n.T(lang, "promo.exhausted"), false
+	}
+	// Условия прочитаны до закрепления, а админ мог переписать код между
+	// чтением и закреплением. Начисляется только то, что действует на момент
+	// закрепления: условия сменились — закрепление снимается, и активация
+	// проходит заново по новым (срок, лимит и вид проверяются ещё раз).
+	if cur, err := a.store.GetPromo(ctx, code); err != nil || cur == nil || !samePromoTerms(p, cur) {
+		a.releasePromo(code, chatID)
+		if err == nil && cur != nil && promoRetries(ctx) < promoMaxRetries {
+			return a.redeemPromo(withPromoRetry(ctx), chatID, raw, source)
+		}
+		if err == nil && cur == nil {
+			return i18n.T(lang, "promo.not_found"), false
+		}
+		return i18n.T(lang, "promo.grant_fail"), false
 	}
 	switch p.Kind {
 	case model.PromoKindTraffic, model.PromoKindTrafficPeriod:
@@ -362,11 +377,12 @@ func (a *App) onPromoAdmin(ctx context.Context, chatID int64, val string) {
 		p, err := a.promoByRef(ctx, arg)
 		if err == nil && p != nil {
 			if action == "del" {
-				err = a.store.DeletePromo(ctx, p.Code)
+				err = a.AdminWebDeletePromo(ctx, p.Code)
 			} else {
-				err = a.store.SetPromoDisabled(ctx, p.Code, action == "off")
+				err = a.AdminWebSetPromoDisabled(ctx, p.Code, action == "off")
 			}
 		}
+		setTelegramAuditError(ctx, err)
 		if err != nil {
 			a.sendHome(ctx, chatID, "❌ "+err.Error())
 			return
@@ -381,63 +397,74 @@ func (a *App) onPromoAdmin(ctx context.Context, chatID int64, val string) {
 
 func (a *App) createPromoFromText(ctx context.Context, chatID int64, text string) {
 	lang := a.lang(chatID)
-	f := strings.Fields(text)
-	if len(f) < 3 {
+	err := a.AdminWebCreatePromo(ctx, text)
+	setTelegramAuditError(ctx, err)
+	switch {
+	case errors.Is(err, errPromoCodeTooLong):
+		a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.code_too_long", maxPromoCodeBytes))
+		return
+	case errors.Is(err, errInvalidPromo):
 		a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
 		return
+	case err != nil:
+		a.sendHome(ctx, chatID, i18n.T(lang, "err.storage"))
+		return
+	}
+	a.showPromoAdmin(ctx, chatID)
+}
+
+// errPromoCodeTooLong — код длиннее maxPromoCodeBytes.
+var errPromoCodeTooLong = errors.New("promo code too long")
+
+// promoFromText разбирает «КОД ВИД ЗНАЧЕНИЕ [ЛИМИТ] [ДНЕЙ]» — общий разбор
+// бота и веба.
+func promoFromText(text string) (model.PromoCode, error) {
+	f := strings.Fields(text)
+	if len(f) < 3 || len(f) > 5 {
+		return model.PromoCode{}, errInvalidPromo
 	}
 	kind := strings.ToLower(f[1])
 	if kind != model.PromoKindBalance && kind != model.PromoKindDays &&
 		kind != model.PromoKindTraffic && kind != model.PromoKindTrafficPeriod {
-		a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
-		return
+		return model.PromoCode{}, errInvalidPromo
 	}
 	// Длина — у кода в том виде, в каком он ляжет в базу: у части букв
 	// заглавная длиннее строчной в байтах. Предел держит коды короткими
 	// для данных кнопок (64 байта у Telegram) и ссылок t.me.
 	code := strings.ToUpper(f[0])
 	if len(code) > maxPromoCodeBytes {
-		a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.code_too_long", maxPromoCodeBytes))
-		return
+		return model.PromoCode{}, errPromoCodeTooLong
 	}
-	value, _ := strconv.Atoi(f[2])
-	if value <= 0 {
-		a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
-		return
+	value, err := strconv.Atoi(f[2])
+	if err != nil || value <= 0 {
+		return model.PromoCode{}, errInvalidPromo
 	}
 	// Гигабайты уезжают в панель байтами: без верхней границы опечатка в
 	// значении переполняет int64 и превращает подарок в отрицательный потолок.
 	if isTrafficKind(kind) && value > maxPromoTrafficGB {
-		a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
-		return
+		return model.PromoCode{}, errInvalidPromo
 	}
 	// ЛИМИТ и ДНЕЙ — только неотрицательные числа. Раньше опечатка молча
 	// превращалась в «без лимита»/«бессрочно», а отрицательный лимит — в
 	// код, который в списке «∞», но не активирует никто.
 	maxUses := 0
 	if len(f) >= 4 {
-		n, err := strconv.Atoi(f[3])
-		if err != nil || n < 0 {
-			a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
-			return
+		maxUses, err = strconv.Atoi(f[3])
+		if err != nil || maxUses < 0 {
+			return model.PromoCode{}, errInvalidPromo
 		}
-		maxUses = n
 	}
 	expires := ""
 	if len(f) >= 5 {
 		d, err := strconv.Atoi(f[4])
 		if err != nil || d < 0 || d > maxPromoDays {
-			a.sendHome(ctx, chatID, i18n.T(lang, "promoadm.bad_format"))
-			return
+			return model.PromoCode{}, errInvalidPromo
 		}
 		if d > 0 {
 			expires = time.Now().UTC().Add(time.Duration(d) * 24 * time.Hour).Format(time.RFC3339)
 		}
 	}
-	if a.store != nil {
-		_ = a.store.CreatePromo(ctx, &model.PromoCode{Code: code, Kind: kind, Value: value, MaxUses: maxUses, ExpiresAt: expires})
-	}
-	a.showPromoAdmin(ctx, chatID)
+	return model.PromoCode{Code: code, Kind: kind, Value: value, MaxUses: maxUses, ExpiresAt: expires}, nil
 }
 
 // releasePromo снимает закрепление кода за человеком, когда начислить бонус
@@ -447,6 +474,27 @@ func (a *App) createPromoFromText(ctx context.Context, chatID int64, text string
 // запроса кончился дедлайн (мини-апп даёт 12 секунд, внутри — два похода в
 // панель). На мёртвом контексте компенсация падала молча, и код списывался
 // навсегда: человек получал «вы уже активировали этот промокод» без бонуса.
+// samePromoTerms — те же ли условия у кода: вид, размер, лимит и срок.
+// Счётчик активаций не в счёт — он меняется сам.
+func samePromoTerms(a, b *model.PromoCode) bool {
+	return a.Kind == b.Kind && a.Value == b.Value && a.MaxUses == b.MaxUses && a.ExpiresAt == b.ExpiresAt
+}
+
+// promoMaxRetries — сколько раз активация начинается заново, если условия
+// кода меняются прямо во время неё.
+const promoMaxRetries = 2
+
+type promoRetryKey struct{}
+
+func promoRetries(ctx context.Context) int {
+	n, _ := ctx.Value(promoRetryKey{}).(int)
+	return n
+}
+
+func withPromoRetry(ctx context.Context) context.Context {
+	return context.WithValue(ctx, promoRetryKey{}, promoRetries(ctx)+1)
+}
+
 func (a *App) releasePromo(code string, chatID int64) {
 	if a.store == nil {
 		return

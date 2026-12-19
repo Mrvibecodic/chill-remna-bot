@@ -174,7 +174,7 @@ func (a *App) reconcileYooKassa(ctx context.Context, st storage.Storage, pi *mod
 }
 
 func (a *App) reconcileCryptoBot(ctx context.Context, st storage.Storage, pi *model.PendingInvoice) {
-	client := a.cbClient()
+	client := a.cbCheckClient()
 	if client == nil {
 		a.reconLog(ctx, pi, "reconcile_error", "no-client", "клиент CryptoBot не настроен — счёт нельзя перепроверить")
 		return
@@ -220,7 +220,7 @@ func (a *App) reconcilePlatega(ctx context.Context, st storage.Storage, pi *mode
 }
 
 func (a *App) reconcileHeleket(ctx context.Context, st storage.Storage, pi *model.PendingInvoice) {
-	client := a.hlClient()
+	client := a.hlCheckClient()
 	if client == nil {
 		a.reconLog(ctx, pi, "reconcile_error", "no-client", "клиент Heleket не настроен — счёт нельзя перепроверить")
 		return

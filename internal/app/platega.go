@@ -288,25 +288,23 @@ func (a *App) onPlategaAdmin(ctx context.Context, chatID int64, val string) {
 	lang := a.lang(chatID)
 	switch val {
 	case "toggle":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.Platega.Enabled = !a.botCfg.Platega.Enabled
+		err := a.editGatewayConfig(ctx, model.PayMethodPlatega, func(cfg *model.BotConfig) {
+			cfg.Platega.Enabled = !cfg.Platega.Enabled
+		})
+		if a.telegramGatewaySaved(ctx, chatID, err) {
+			a.showPlategaAdmin(ctx, chatID)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showPlategaAdmin(ctx, chatID)
 	case "method":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			if a.botCfg.Platega.Method == platega.MethodCards || a.botCfg.Platega.Method == platega.MethodCardsLegacy {
-				a.botCfg.Platega.Method = platega.MethodSBP
+		err := a.editGatewayConfig(ctx, model.PayMethodPlatega, func(cfg *model.BotConfig) {
+			if cfg.Platega.Method == platega.MethodCards || cfg.Platega.Method == platega.MethodCardsLegacy {
+				cfg.Platega.Method = platega.MethodSBP
 			} else {
-				a.botCfg.Platega.Method = platega.MethodCards
+				cfg.Platega.Method = platega.MethodCards
 			}
+		})
+		if a.telegramGatewaySaved(ctx, chatID, err) {
+			a.showPlategaAdmin(ctx, chatID)
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
-		a.showPlategaAdmin(ctx, chatID)
 	case "merchant":
 		a.getUI(chatID).adminInput = "pl_merchant"
 		a.askInput(ctx, chatID, i18n.T(lang, "pl.ask_merchant"), "menu:platega")
@@ -321,24 +319,26 @@ func (a *App) onPlategaAdmin(ctx context.Context, chatID int64, val string) {
 
 func (a *App) setPlategaField(ctx context.Context, chatID int64, field, text string) {
 	text = strings.TrimSpace(text)
-	if field == "pl_return" && text != "" && !validGatewayReturnURL(text) {
-		a.sendHome(ctx, chatID, i18n.T(a.lang(chatID), "pay.return_url_bad"))
+	var update model.AdminGatewayUpdate
+	switch field {
+	case "pl_merchant":
+		update.Identifier = &text
+	case "pl_secret":
+		update.Secret = &text
+	case "pl_return":
+		if text != "" && !validGatewayReturnURL(text) {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
+			a.sendHome(ctx, chatID, i18n.T(a.lang(chatID), "pay.return_url_bad"))
+			return
+		}
+		update.ReturnURL = &text
+	default:
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		return
 	}
-	a.mu.Lock()
-	if a.botCfg != nil {
-		switch field {
-		case "pl_merchant":
-			a.botCfg.Platega.MerchantID = text
-		case "pl_secret":
-			a.botCfg.Platega.Secret = text
-		case "pl_return":
-			a.botCfg.Platega.ReturnURL = text
-		}
+	if a.telegramGatewaySaved(ctx, chatID, a.AdminWebSetGateway(ctx, model.PayMethodPlatega, update)) {
+		a.showPlategaAdmin(ctx, chatID)
 	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
-	a.showPlategaAdmin(ctx, chatID)
 }
 
 // plBuyer — покупатель для Platega. Аккаунт, заведённый по почте, передаёт
@@ -400,8 +400,8 @@ func (a *App) plCreateTransactionSnap(ctx context.Context, chatID int64, months 
 	if snap == nil {
 		snap = a.planSnapshot(months)
 	}
-	if a.store != nil {
-		_ = a.store.AddPendingInvoice(ctx, &model.PendingInvoice{Method: model.PayMethodPlatega, ExtID: tx.ID, TelegramID: chatID, Months: months, Snapshot: snap})
+	if err := a.savePendingInvoice(ctx, &model.PendingInvoice{Method: model.PayMethodPlatega, ExtID: tx.ID, TelegramID: chatID, Months: months, Snapshot: snap}); err != nil {
+		return "", "", err
 	}
 	return tx.Redirect, tx.ID, nil
 }
@@ -423,8 +423,8 @@ func (a *App) plCreateTopUp(ctx context.Context, chatID, kopecks int64, desc, re
 		return "", "", err
 	}
 	a.payLog(ctx, model.PayMethodPlatega, tx.ID, chatID, "invoice_created", "topup kopecks=%d amount=%.2f RUB method=%d", kopecks, amount, a.plMethod())
-	if a.store != nil {
-		_ = a.store.AddPendingInvoice(ctx, &model.PendingInvoice{Method: model.PayMethodPlatega, ExtID: tx.ID, TelegramID: chatID, Purpose: purposeTopUp, Kopecks: kopecks})
+	if err := a.savePendingInvoice(ctx, &model.PendingInvoice{Method: model.PayMethodPlatega, ExtID: tx.ID, TelegramID: chatID, Purpose: purposeTopUp, Kopecks: kopecks}); err != nil {
+		return "", "", err
 	}
 	return tx.Redirect, tx.ID, nil
 }

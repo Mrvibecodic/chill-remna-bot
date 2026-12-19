@@ -71,6 +71,105 @@ func newTextsApp(t *testing.T) (*App, *fakeMsg, *fakeStore) {
 	return a, fm, fs
 }
 
+func TestAdminWebTextChangeValidation(t *testing.T) {
+	a, _, _ := newTextsApp(t)
+	ctx := context.Background()
+	items, total, language, err := a.AdminWebTexts("buy.traffic", 0)
+	if err != nil || total == 0 || len(items) == 0 || language != "ru" {
+		t.Fatalf("search: %d %v", total, err)
+	}
+	if _, err := a.AdminWebTextChange(ctx, "buy.traffic", "save", "bad {unknown_variable}", "ru", true); err == nil {
+		t.Fatal("unknown variable accepted")
+	}
+	warnings, err := a.AdminWebTextChange(ctx, "buy.traffic", "save", "Traffic limit", "ru", false)
+	if err == nil || len(warnings) == 0 {
+		t.Fatal("missing variable did not require confirmation")
+	}
+	if _, err := a.AdminWebTextChange(ctx, "buy.traffic", "save", "Traffic limit", "ru", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.textOverride("ru", "buy.traffic"); !ok {
+		t.Fatal("text not saved")
+	}
+	if _, err := a.AdminWebTextChange(ctx, "buy.traffic", "reset", "", "ru", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.textOverride("ru", "buy.traffic"); ok {
+		t.Fatal("text not reset")
+	}
+}
+
+type textTestMessenger struct {
+	*fakeMsg
+	recipient int64
+}
+
+func (m *textTestMessenger) SendKB(ctx context.Context, chatID int64, text string, rows [][]models.InlineKeyboardButton) int {
+	m.recipient = chatID
+	return m.fakeMsg.SendKB(ctx, chatID, text, rows)
+}
+
+func TestAdminWebTextPreviewTestAndResetLanguage(t *testing.T) {
+	a, messenger, fs := newTextsApp(t)
+	sender := &textTestMessenger{fakeMsg: messenger}
+	a.msg = sender
+	ctx := context.Background()
+	const key = "buy.traffic"
+	const own = "Настроенный лимит"
+	if err := a.setTextOverride(ctx, "ru", key, own); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.setTextOverride(ctx, "en", key, "Custom traffic limit"); err != nil {
+		t.Fatal(err)
+	}
+	items, _, _, err := a.AdminWebTexts(key, 0)
+	defaultText := i18n.Display("ru", key, i18n.DefaultCanonical("ru", key))
+	if err != nil || len(items) == 0 || items[0].Key != key || items[0].Default != defaultText || items[0].Text != own {
+		t.Fatalf("preview: %+v, %v", items, err)
+	}
+	if _, err := a.AdminWebTextChange(ctx, key, "test", "unsaved text", "ru", false); err != nil {
+		t.Fatal(err)
+	}
+	if sender.recipient != a.cfg.AdminID || !strings.Contains(messenger.last(), own) {
+		t.Fatal("test did not deliver the saved text to the administrator")
+	}
+	messenger.kbFail = true
+	if _, err := a.AdminWebTextChange(ctx, key, "test", "", "ru", false); err == nil {
+		t.Fatal("failed delivery was reported as success")
+	}
+	for _, action := range []string{"save", "reset", "keep", "test"} {
+		if _, err := a.AdminWebTextChange(ctx, key, action, "English editor text", "en", true); !errors.Is(err, model.ErrTextsLanguageChanged) {
+			t.Fatalf("%s from an editor of another language: %v", action, err)
+		}
+	}
+	if got, exists := a.textOverride("en", key); !exists || got.Text == "English editor text" {
+		t.Fatal("stale editor changed the other language")
+	}
+	if got, exists := a.textOverride("ru", key); !exists || got.Text != own {
+		t.Fatal("stale editor changed the current language")
+	}
+	if err := a.AdminWebResetTexts(ctx, "en"); err == nil {
+		t.Fatal("reset accepted a stale bot language")
+	}
+	a.store = failSaveStore{fs}
+	if err := a.AdminWebResetTexts(ctx, "ru"); err == nil {
+		t.Fatal("reset did not report the write failure")
+	}
+	if got, exists := a.textOverride("ru", key); !exists || got.Text != own {
+		t.Fatal("failed reset changed the stored override")
+	}
+	a.store = fs
+	if err := a.AdminWebResetTexts(ctx, "ru"); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := a.textOverride("ru", key); exists {
+		t.Fatal("reset did not clear the current language")
+	}
+	if _, exists := a.textOverride("en", key); !exists {
+		t.Fatal("reset cleared another language")
+	}
+}
+
 func adminMsg(text string, ents ...models.MessageEntity) *models.Message {
 	m := msgText(100, text)
 	m.Chat.Type = models.ChatTypePrivate
@@ -393,6 +492,39 @@ func TestTextEditAcceptsSlash(t *testing.T) {
 	a.handleMessage(ctx, adminMsg("/support пока не работает"))
 	if got := a.getUI(100).txtDraft; got != "/support пока не работает" {
 		t.Fatalf("текст со «/» не принят: %q", got)
+	}
+}
+
+func TestTelegramTextEditorAuditRecordsDraftSaveAndDelivery(t *testing.T) {
+	t.Cleanup(i18n.ResetOverrides)
+	a, msg, st := bkTestApp(t)
+	ctx := context.Background()
+	id := a.cfg.AdminID
+	a.handleCallback(ctx, cb(id, "tx:e:cmd.support_none"))
+	a.handleMessage(ctx, privText(id, "/help temporarily unavailable"))
+	a.handleCallback(ctx, cb(id, "tx:ok"))
+	a.handleCallback(ctx, cb(id, "tx:ok"))
+	msg.kbFail = true
+	a.handleCallback(ctx, cb(id, "tx:t:cmd.support_none"))
+	msg.kbFail = false
+	a.handleCallback(ctx, cb(id, "tx:t:cmd.support_none"))
+	items, total, err := st.ListAdminAudit(ctx, 20, 0)
+	if err != nil || total != 5 {
+		t.Fatalf("audit items=%+v total=%d err=%v", items, total, err)
+	}
+	for _, expected := range []struct {
+		action string
+		status int
+	}{
+		{"input:text", telegramAuditAccepted},
+		{"tx:ok", telegramAuditOK},
+		{"tx:ok", telegramAuditFailed},
+		{"tx:t", telegramAuditFailed},
+		{"tx:t", telegramAuditOK},
+	} {
+		if !hasTelegramAudit(items, expected.action, expected.status) {
+			t.Fatalf("missing %s status %d in %+v", expected.action, expected.status, items)
+		}
 	}
 }
 

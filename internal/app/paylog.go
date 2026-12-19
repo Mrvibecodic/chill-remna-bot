@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -69,12 +70,8 @@ func (a *App) adminSendPayLog(ctx context.Context, chatID int64, query string) {
 		a.sendHome(ctx, chatID, i18n.T(lang, "paylog.empty", query))
 		return
 	}
-	var tg int64
-	if n, err := strconv.ParseInt(query, 10, 64); err == nil {
-		tg = n
-	}
 	const payLogQueryLimit = 2000
-	entries, err := a.store.PayLogs(ctx, query, tg, payLogQueryLimit)
+	entries, err := a.findPaymentLog(ctx, query)
 	if err != nil {
 		a.sendHome(ctx, chatID, "❌ "+err.Error())
 		return
@@ -94,6 +91,26 @@ func (a *App) adminSendPayLog(ctx context.Context, chatID int64, query string) {
 		caption += "\n" + i18n.T(lang, "paylog.limit_hit", payLogQueryLimit)
 	}
 	a.msg.SendDocument(ctx, chatID, name, []byte(sb.String()), caption)
+}
+
+func (a *App) findPaymentLog(ctx context.Context, query string) ([]model.PayLogEntry, error) {
+	var tg int64
+	if n, err := strconv.ParseInt(query, 10, 64); err == nil {
+		tg = n
+	}
+	st := a.storeRef()
+	if st == nil {
+		return nil, errors.New("storage unavailable")
+	}
+	return st.PayLogs(ctx, query, tg, 2000)
+}
+
+func (a *App) AdminWebPaymentLog(ctx context.Context, query string) ([]model.PayLogEntry, error) {
+	query = strings.TrimSpace(query)
+	if query == "" || len(query) > 256 || a.storeRef() == nil {
+		return nil, errors.New("invalid query or unavailable storage")
+	}
+	return a.findPaymentLog(ctx, query)
 }
 
 func sanitizeFileName(s string) string {
@@ -165,10 +182,7 @@ func payWindowSince(days int) string {
 // обычно виден по разбивке способ+этап. Файл — отдельными кнопками с окном.
 func (a *App) showPayErrors(ctx context.Context, chatID int64, days int) {
 	lang := a.lang(chatID)
-	if a.store == nil {
-		return
-	}
-	entries, total, err := a.store.PayLogsFiltered(ctx, payErrorStageList(), payWindowSince(days), payErrSummaryLimit)
+	summary, err := a.paymentErrorSummary(ctx, days)
 	if err != nil {
 		a.sendHome(ctx, chatID, "❌ "+err.Error())
 		return
@@ -178,45 +192,65 @@ func (a *App) showPayErrors(ctx context.Context, chatID int64, days int) {
 		{btn(i18n.T(lang, "paylog.btn_win_all"), "pay:errf:0")},
 		navBack(lang, "menu:payments"),
 	}
-	if total == 0 {
+	if summary.Total == 0 {
 		a.sendPayKB(ctx, chatID, i18n.T(lang, "paylog.no_errors"), [][]models.InlineKeyboardButton{navBack(lang, "menu:payments")})
 		return
 	}
-	a.sendPayKB(ctx, chatID, i18n.T(lang, "paylog.errors_summary", days, total, payErrSummaryText(entries, total)), rows)
+	a.sendPayKB(ctx, chatID, i18n.T(lang, "paylog.errors_summary", days, summary.Total, payErrSummaryText(summary)), rows)
 }
 
-// payErrSummaryText — разбивка «способ · этап · сколько», по убыванию.
-func payErrSummaryText(entries []model.PayLogEntry, total int64) string {
+func (a *App) AdminWebPaymentErrorSummary(ctx context.Context) (model.PaymentErrorSummary, error) {
+	return a.paymentErrorSummary(ctx, 7)
+}
+
+func (a *App) paymentErrorSummary(ctx context.Context, days int) (model.PaymentErrorSummary, error) {
+	entries, total, err := a.paymentErrorRows(ctx, days, payErrSummaryLimit)
+	if err != nil {
+		return model.PaymentErrorSummary{}, err
+	}
 	type key struct{ method, stage string }
 	cnt := map[key]int{}
 	for _, e := range entries {
 		cnt[key{e.Method, e.Stage}]++
 	}
-	keys := make([]key, 0, len(cnt))
-	for k := range cnt {
-		keys = append(keys, k)
+	items := make([]model.PaymentErrorCount, 0, len(cnt))
+	for k, count := range cnt {
+		items = append(items, model.PaymentErrorCount{Method: k.method, Stage: k.stage, Count: count})
 	}
-	sort.Slice(keys, func(i, j int) bool {
-		if cnt[keys[i]] != cnt[keys[j]] {
-			return cnt[keys[i]] > cnt[keys[j]]
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Count != items[j].Count {
+			return items[i].Count > items[j].Count
 		}
-		if keys[i].method != keys[j].method {
-			return keys[i].method < keys[j].method
+		if items[i].Method != items[j].Method {
+			return items[i].Method < items[j].Method
 		}
-		return keys[i].stage < keys[j].stage
+		return items[i].Stage < items[j].Stage
 	})
+	return model.PaymentErrorSummary{Days: days, Rows: len(entries), Total: total, Items: items}, nil
+}
+
+func (a *App) paymentErrorRows(ctx context.Context, days, limit int) ([]model.PayLogEntry, int64, error) {
+	st := a.storeRef()
+	if st == nil {
+		return nil, 0, errors.New("storage unavailable")
+	}
+	return st.PayLogsFiltered(ctx, payErrorStageList(), payWindowSince(days), limit)
+}
+
+// payErrSummaryText — разбивка «способ · этап · сколько», по убыванию.
+func payErrSummaryText(summary model.PaymentErrorSummary) string {
 	var sb strings.Builder
 	sb.WriteString("<pre>")
-	for i, k := range keys {
+	for i, item := range summary.Items {
 		if i >= 15 {
-			fmt.Fprintf(&sb, "…ещё %d сочетаний\n", len(keys)-i)
+			fmt.Fprintf(&sb, "…ещё %d сочетаний\n", len(summary.Items)-i)
 			break
 		}
-		fmt.Fprintf(&sb, "%-10s %-20s %d\n", escapeName(methodLabel(k.method)), k.stage, cnt[k])
+		fmt.Fprintf(&sb, "%-10s %-20s %d\n", escapeName(methodLabel(item.Method)), item.Stage, item.Count)
 	}
 	sb.WriteString("</pre>")
-	if int64(len(entries)) < total {
-		fmt.Fprintf(&sb, "\n⚠️ Сводка построена по последним %d записям из %d.", len(entries), total)
+	if int64(summary.Rows) < summary.Total {
+		fmt.Fprintf(&sb, "\n⚠️ Сводка построена по последним %d записям из %d.", summary.Rows, summary.Total)
 	}
 	return sb.String()
 }
@@ -224,10 +258,7 @@ func payErrSummaryText(entries []model.PayLogEntry, total int64) string {
 // exportPayErrors отдаёт файлом сбои за выбранное окно.
 func (a *App) exportPayErrors(ctx context.Context, chatID int64, days int) {
 	lang := a.lang(chatID)
-	if a.store == nil {
-		return
-	}
-	entries, total, err := a.store.PayLogsFiltered(ctx, payErrorStageList(), payWindowSince(days), payErrFileLimit)
+	report, rows, total, err := a.paymentErrorReport(ctx, days)
 	if err != nil {
 		a.sendHome(ctx, chatID, "❌ "+err.Error())
 		return
@@ -237,8 +268,23 @@ func (a *App) exportPayErrors(ctx context.Context, chatID int64, days int) {
 			[][]models.InlineKeyboardButton{navBack(lang, "menu:payments")})
 		return
 	}
-	report, n := buildPayErrorReport(entries, total, days, time.Now().UTC().Format(time.RFC3339))
-	a.msg.SendDocument(ctx, chatID, "payment_errors.log", []byte(report), i18n.T(lang, "paylog.errors_caption", n, total))
+	a.msg.SendDocument(ctx, chatID, "payment_errors.log", report, i18n.T(lang, "paylog.errors_caption", rows, total))
+}
+
+func (a *App) AdminWebPaymentErrorReport(ctx context.Context, days int) ([]byte, int, int64, error) {
+	if days != 0 && days != 1 && days != 7 {
+		return nil, 0, 0, errors.New("invalid period")
+	}
+	return a.paymentErrorReport(ctx, days)
+}
+
+func (a *App) paymentErrorReport(ctx context.Context, days int) ([]byte, int, int64, error) {
+	entries, total, err := a.paymentErrorRows(ctx, days, payErrFileLimit)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	report, rows := buildPayErrorReport(entries, total, days, time.Now().UTC().Format(time.RFC3339))
+	return []byte(report), rows, total, nil
 }
 
 // buildPayErrorReport собирает отчёт по сбоям: сами записи плюс сводка по
@@ -248,14 +294,7 @@ func buildPayErrorReport(entries []model.PayLogEntry, total int64, days int, gen
 	if days > 0 {
 		window = fmt.Sprintf("последние %d сут", days)
 	}
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "payment errors · окно=%s · всего подходит=%d · в файле=%d · generated=%s\n",
-		window, total, len(entries), generated)
-	if int64(len(entries)) < total {
-		fmt.Fprintf(&sb, "ВНИМАНИЕ: показаны последние %d из %d записей — сузьте окно, чтобы увидеть остальные.\n", len(entries), total)
-	}
-	sb.WriteString("\n")
-	n := 0
+	var body strings.Builder
 	written := 0
 	truncated := false
 	byMethod := map[string]int{}
@@ -263,44 +302,60 @@ func buildPayErrorReport(entries []model.PayLogEntry, total int64, days int, gen
 		if !payErrorStages[e.Stage] {
 			continue
 		}
-		n++
 		byMethod[e.Method]++
-		if sb.Len() < payErrFileMaxBytes {
+		if body.Len() < payErrFileMaxBytes {
 			written++
-			fmt.Fprintf(&sb, "%s [%s] ext=%s tg=%d %s: %s\n", e.CreatedAt, e.Method, e.ExtID, e.TelegramID, e.Stage, e.Detail)
+			fmt.Fprintf(&body, "%s [%s] ext=%s tg=%d %s: %s\n", e.CreatedAt, e.Method, e.ExtID, e.TelegramID, e.Stage, e.Detail)
 		} else if !truncated {
 			truncated = true
-			sb.WriteString("… файл обрезан по размеру, сводка ниже посчитана по всем отобранным записям\n")
+			body.WriteString("… файл обрезан по размеру, сводка ниже посчитана по всем отобранным записям\n")
 		}
 	}
-	if n == 0 {
-		return "", 0
+	var header strings.Builder
+	fmt.Fprintf(&header, "payment errors · окно=%s · всего подходит=%d · в файле=%d · generated=%s\n",
+		window, total, written, generated)
+	if int64(written) < total {
+		fmt.Fprintf(&header, "ВНИМАНИЕ: показаны последние %d из %d записей — сузьте окно, чтобы увидеть остальные.\n", written, total)
 	}
-	// В подпись идёт число строк, реально попавших в файл, а не отобранных.
-	n = written
-	sb.WriteString("\nпо способам оплаты:\n")
+	if written == 0 {
+		return header.String(), 0
+	}
+	body.WriteString("\nпо способам оплаты:\n")
 	methods := make([]string, 0, len(byMethod))
 	for m := range byMethod {
 		methods = append(methods, m)
 	}
 	sort.Strings(methods)
 	for _, m := range methods {
-		fmt.Fprintf(&sb, "  %s: %d\n", m, byMethod[m])
+		fmt.Fprintf(&body, "  %s: %d\n", m, byMethod[m])
 	}
-	return sb.String(), n
+	return header.String() + "\n" + body.String(), written
 }
 
 // exportPayLogCSV sends the full payment log (all sources, all stages, including
 // incomplete) as a CSV document for offline analysis.
 func (a *App) exportPayLogCSV(ctx context.Context, chatID int64) {
 	lang := a.lang(chatID)
-	if a.store == nil {
-		return
-	}
-	entries, total, err := a.store.PayLogsFiltered(ctx, nil, "", 50000)
+	data, rows, total, err := a.AdminWebPaymentLogCSV(ctx)
 	if err != nil {
 		a.sendHome(ctx, chatID, "❌ "+err.Error())
 		return
+	}
+	caption := i18n.T(lang, "paylog.csv_caption", rows)
+	if int64(rows) < total {
+		caption += "\n" + i18n.T(lang, "paylog.truncated", rows, total)
+	}
+	a.msg.SendDocument(ctx, chatID, "payments_log.csv", data, caption)
+}
+
+func (a *App) AdminWebPaymentLogCSV(ctx context.Context) ([]byte, int, int64, error) {
+	st := a.storeRef()
+	if st == nil {
+		return nil, 0, 0, errors.New("storage unavailable")
+	}
+	entries, total, err := st.PayLogsFiltered(ctx, nil, "", 50000)
+	if err != nil {
+		return nil, 0, 0, err
 	}
 	var buf bytes.Buffer
 	buf.Write([]byte{0xEF, 0xBB, 0xBF}) // UTF-8 BOM for Excel
@@ -308,14 +363,20 @@ func (a *App) exportPayLogCSV(ctx context.Context, chatID int64) {
 	_ = w.Write([]string{"id", "created_at", "method", "stage", "ext_id", "telegram_id", "detail"})
 	for _, e := range entries {
 		_ = w.Write([]string{
-			strconv.FormatInt(e.ID, 10), e.CreatedAt, e.Method, e.Stage, e.ExtID,
-			strconv.FormatInt(e.TelegramID, 10), e.Detail,
+			strconv.FormatInt(e.ID, 10), e.CreatedAt, csvLogText(e.Method), csvLogText(e.Stage), csvLogText(e.ExtID),
+			strconv.FormatInt(e.TelegramID, 10), csvLogText(e.Detail),
 		})
 	}
 	w.Flush()
-	caption := i18n.T(lang, "paylog.csv_caption", len(entries))
-	if int64(len(entries)) < total {
-		caption += "\n" + i18n.T(lang, "paylog.truncated", len(entries), total)
+	return buf.Bytes(), len(entries), total, w.Error()
+}
+
+// Provider values can begin with spreadsheet formula characters.
+func csvLogText(value string) string {
+	start := strings.TrimLeft(value, " \t\n\r")
+	if strings.HasPrefix(value, "\t") || strings.HasPrefix(value, "\r") ||
+		strings.HasPrefix(value, "\n") || start != "" && strings.ContainsRune("=+-@", rune(start[0])) {
+		return "'" + value
 	}
-	a.msg.SendDocument(ctx, chatID, "payments_log.csv", buf.Bytes(), caption)
+	return value
 }

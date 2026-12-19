@@ -79,7 +79,7 @@ func (a *App) onTexts(ctx context.Context, chatID int64, val string) {
 		}
 		a.showTextCard(ctx, chatID, key, "")
 	case "t":
-		a.sendTextTest(ctx, chatID, arg)
+		setTelegramAuditError(ctx, a.sendTextTest(ctx, chatID, arg))
 	case "d":
 		a.sendTextDefault(ctx, chatID, arg)
 	case "r":
@@ -98,6 +98,7 @@ func (a *App) onTexts(ctx context.Context, chatID int64, val string) {
 	case "ry":
 		e, ok := i18n.EditableByKey(arg)
 		if !ok {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.showTextsHome(ctx, chatID)
 			return
 		}
@@ -105,7 +106,9 @@ func (a *App) onTexts(ctx context.Context, chatID int64, val string) {
 		if e.Optional {
 			note = i18n.T(lang, "tx.cleared")
 		}
-		if err := a.setTextOverride(ctx, a.botLang(), arg, ""); err != nil {
+		err := a.setTextOverride(ctx, a.botLang(), arg, "")
+		setTelegramAuditError(ctx, err)
+		if err != nil {
 			note = i18n.T(lang, "tx.save_failed")
 		}
 		a.showTextCard(ctx, chatID, arg, note)
@@ -119,17 +122,22 @@ func (a *App) onTexts(ctx context.Context, chatID int64, val string) {
 		})
 	case "hdy":
 		if e, ok := i18n.EditableByKey(arg); !ok || !e.Hideable {
+			setTelegramAuditStatus(ctx, telegramAuditFailed)
 			a.showTextsHome(ctx, chatID)
 			return
 		}
 		note := i18n.T(lang, "tx.cleared")
-		if err := a.hideTextOverride(ctx, a.botLang(), arg); err != nil {
+		err := a.hideTextOverride(ctx, a.botLang(), arg)
+		setTelegramAuditError(ctx, err)
+		if err != nil {
 			note = i18n.T(lang, "tx.save_failed")
 		}
 		a.showTextCard(ctx, chatID, arg, note)
 	case "kp":
 		note := i18n.T(lang, "tx.kept")
-		if err := a.keepTextOverride(ctx, a.botLang(), arg); err != nil {
+		err := a.keepTextOverride(ctx, a.botLang(), arg)
+		setTelegramAuditError(ctx, err)
+		if err != nil {
 			note = i18n.T(lang, "tx.save_failed")
 		}
 		a.showTextCard(ctx, chatID, arg, note)
@@ -140,7 +148,9 @@ func (a *App) onTexts(ctx context.Context, chatID int64, val string) {
 		})
 	case "ray":
 		note := i18n.T(lang, "tx.reset_all_done")
-		if err := a.resetAllTexts(ctx, a.botLang()); err != nil {
+		err := a.resetAllTexts(ctx, a.botLang())
+		setTelegramAuditError(ctx, err)
+		if err != nil {
 			note = i18n.T(lang, "tx.save_failed")
 		}
 		a.showTextsHomeNote(ctx, chatID, note)
@@ -781,10 +791,12 @@ func (a *App) onTextInput(ctx context.Context, chatID int64, m *models.Message) 
 	canon, errs, warns := a.textDraftFromMessage(lang, key, m)
 	cancel := []models.InlineKeyboardButton{btn(i18n.T(lang, "btn.cancel"), "tx:x")}
 	if len(errs) > 0 {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		ui.txtDraft = ""
 		a.sendIfaceKB(ctx, chatID, i18n.T(lang, "tx.err_head", strings.Join(errs, "\n")), [][]models.InlineKeyboardButton{cancel})
 		return
 	}
+	setTelegramAuditStatus(ctx, telegramAuditAccepted)
 	ui.txtDraft = canon
 	e, _ := i18n.EditableByKey(key)
 	var b strings.Builder
@@ -809,10 +821,12 @@ func (a *App) saveTextDraft(ctx context.Context, chatID int64) {
 	ui := a.getUI(chatID)
 	key, draft := ui.txtKey, ui.txtDraft
 	if key == "" || draft == "" {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.showTextsHome(ctx, chatID)
 		return
 	}
 	if err := i18n.Compile(a.botLang(), key, draft); err != nil {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.showTextCard(ctx, chatID, key, "")
 		return
 	}
@@ -824,7 +838,9 @@ func (a *App) saveTextDraft(ctx context.Context, chatID int64) {
 		draft = ""
 	}
 	note := i18n.T(lang, "tx.saved")
-	if err := a.setTextOverride(ctx, bl, key, draft); err != nil {
+	err := a.setTextOverride(ctx, bl, key, draft)
+	setTelegramAuditError(ctx, err)
+	if err != nil {
 		// Черновик и шаблон остаются: админ повторит «Сохранить».
 		a.log.Warn("тексты: не сохранено", "key", key, "err", err)
 		a.sendIfaceKB(ctx, chatID, i18n.T(lang, "tx.save_failed"), [][]models.InlineKeyboardButton{
@@ -836,28 +852,30 @@ func (a *App) saveTextDraft(ctx context.Context, chatID int64) {
 	a.showTextCard(ctx, chatID, key, note)
 }
 
-func (a *App) sendTextTest(ctx context.Context, chatID int64, key string) {
+func (a *App) sendTextTest(ctx context.Context, chatID int64, key string) error {
 	lang := a.lang(chatID)
 	e, ok := i18n.EditableByKey(key)
-	if !ok {
-		return
+	if !ok || a.msg == nil {
+		return errors.New("text test unavailable")
 	}
 	bl := a.botLang()
 	canon, _ := i18n.Effective(bl, key)
 	closeRow := []models.InlineKeyboardButton{btn(i18n.T(lang, "tx.btn_close"), "x:close")}
-	if strings.TrimSpace(canon) == "" {
-		a.msg.SendKB(ctx, chatID, i18n.T(lang, "tx.test_head")+"\n\n"+i18n.T(lang, "tx.preview_empty"),
-			[][]models.InlineKeyboardButton{closeRow})
-		return
+	rows := [][]models.InlineKeyboardButton{closeRow}
+	var message string
+	switch {
+	case strings.TrimSpace(canon) == "":
+		message = i18n.T(lang, "tx.test_head") + "\n\n" + i18n.T(lang, "tx.preview_empty")
+	case e.Kind == i18n.KindButton:
+		message = i18n.T(lang, "tx.test_button")
+		rows = [][]models.InlineKeyboardButton{{btn(i18n.RenderExample(bl, key, canon), "tx:noop")}, closeRow}
+	default:
+		message = a.applyPremium(i18n.T(lang, "tx.test_head") + "\n\n" + txtPreviewHTML(bl, key, canon))
 	}
-	if e.Kind == i18n.KindButton {
-		a.msg.SendKB(ctx, chatID, i18n.T(lang, "tx.test_button"), [][]models.InlineKeyboardButton{
-			{btn(i18n.RenderExample(bl, key, canon), "tx:noop")}, closeRow,
-		})
-		return
+	if a.msg.SendKB(ctx, chatID, message, rows) == 0 {
+		return errors.New("text test not delivered")
 	}
-	a.msg.SendKB(ctx, chatID, a.applyPremium(i18n.T(lang, "tx.test_head")+"\n\n"+txtPreviewHTML(bl, key, canon)),
-		[][]models.InlineKeyboardButton{closeRow})
+	return nil
 }
 
 func (a *App) sendTextDefault(ctx context.Context, chatID int64, key string) {

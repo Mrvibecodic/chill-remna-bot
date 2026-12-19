@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -17,6 +18,9 @@ import (
 const PostgresDSN = "postgres://remnabot:remnabot@db:5432/remnabot?sslmode=disable"
 
 type Controller struct {
+	// composeMu — правки compose-файла идут по одной: обновление, порты и
+	// PostgreSQL читают и переписывают один и тот же файл.
+	composeMu      sync.Mutex
 	composeFile    string
 	project        string
 	hostDir        string
@@ -119,7 +123,7 @@ func (c *Controller) EnablePostgres(ctx context.Context) (string, error) {
 	if err := c.addPostgresToCompose(); err != nil {
 		return "", fmt.Errorf("правка compose: %w", err)
 	}
-	if err := c.runCompose(ctx, false, fmt.Sprintf("docker compose -p %s up -d db", c.project)); err != nil {
+	if err := c.runCompose(ctx, false, c.composeCmd("up -d db")); err != nil {
 		return "", err
 	}
 	if err := waitTCP(ctx, "db:5432", 60*time.Second); err != nil {
@@ -129,6 +133,8 @@ func (c *Controller) EnablePostgres(ctx context.Context) (string, error) {
 }
 
 func (c *Controller) addPostgresToCompose() error {
+	c.composeMu.Lock()
+	defer c.composeMu.Unlock()
 	data, err := os.ReadFile(c.composeFile)
 	if err != nil {
 		return err
@@ -143,23 +149,7 @@ func (c *Controller) addPostgresToCompose() error {
 		services = map[string]any{}
 		root["services"] = services
 	}
-	services["db"] = map[string]any{
-		"image":          "postgres:17-alpine",
-		"container_name": "remnabot-db",
-		"restart":        "unless-stopped",
-		"environment": map[string]any{
-			"POSTGRES_USER":     "remnabot",
-			"POSTGRES_PASSWORD": "remnabot",
-			"POSTGRES_DB":       "remnabot",
-		},
-		"volumes": []any{"pg-data:/var/lib/postgresql/data"},
-		"healthcheck": map[string]any{
-			"test":     []any{"CMD-SHELL", "pg_isready -U remnabot"},
-			"interval": "5s",
-			"timeout":  "5s",
-			"retries":  10,
-		},
-	}
+	services["db"] = managedPostgresService()
 
 	if bot, ok := services["bot"].(map[string]any); ok {
 		botEnv, _ := bot["environment"].(map[string]any)
@@ -183,6 +173,18 @@ func (c *Controller) addPostgresToCompose() error {
 		return err
 	}
 	return os.WriteFile(c.composeFile, out, 0o600)
+}
+
+// composeCmd — команда docker compose для файла из COMPOSE_FILE_PATH. Файл
+// лежит в корне COMPOSE_HOST_DIR (он смонтирован в /p) под тем же именем;
+// без -f compose искал бы только стандартные имена и работал бы не с тем
+// файлом, который правят настройки.
+func (c *Controller) composeCmd(sub string) string {
+	return "docker compose -p " + shellQuote(c.project) + " -f " + shellQuote("./"+filepath.Base(c.composeFile)) + " " + sub
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }
 
 func (c *Controller) runCompose(ctx context.Context, detached bool, script string) error {
@@ -223,14 +225,20 @@ func (c *Controller) SelfUpdate(ctx context.Context) error {
 	//     превратилась в пустое «рестарт не произошёл». Общий pull к тому же
 	//     падал целиком из-за постороннего postgres.
 	//  2) up -d — отвязанно: пересоздание контейнера убивает самого бота.
-	if err := c.runCompose(ctx, false, fmt.Sprintf("docker compose -p %s pull bot", c.project)); err != nil {
+	if err := c.runCompose(ctx, false, c.composeCmd("pull bot")); err != nil {
 		return err
 	}
-	return c.runComposeDetached(ctx, fmt.Sprintf("docker compose -p %s up -d", c.project))
+	return c.runComposeDetached(ctx, c.composeCmd("up -d"))
+}
+
+// ImageChange — что SetImageChannel поменял в строке image сервиса bot.
+// Нулевое значение — файл не трогали.
+type ImageChange struct {
+	from, to string
 }
 
 // SetImageChannel меняет ТЕГ образа сервиса bot в compose-файле
-// (…:latest → …:dev) и возвращает прежнее содержимое файла — оно нужно, чтобы
+// (…:latest → …:dev) и возвращает сделанную замену — она нужна, чтобы
 // откатиться, если образ так и не скачался (см. app.runSelfUpdate).
 //
 // Правка построчная, а не «разобрать YAML и записать обратно». Разбор с
@@ -238,24 +246,32 @@ func (c *Controller) SelfUpdate(ctx context.Context) error {
 // (в том числе тот, что объясняет пин `:v1`), кавычки, порядок ключей и
 // якоря. Файл принадлежит владельцу установки, а не боту, — трогаем ровно те
 // байты, которые обязаны измениться.
-//
-// Пустой prev означает «менять было нечего»: тег уже нужный.
-func (c *Controller) SetImageChannel(tag string) (prev []byte, err error) {
+func (c *Controller) SetImageChannel(tag string) (ImageChange, error) {
+	c.composeMu.Lock()
+	defer c.composeMu.Unlock()
 	data, err := os.ReadFile(c.composeFile)
 	if err != nil {
-		return nil, err
+		return ImageChange{}, err
+	}
+	_, _, from, err := scanBotImage(data)
+	if err != nil {
+		return ImageChange{}, err
 	}
 	out, changed, err := replaceBotImageTag(data, tag)
 	if err != nil {
-		return nil, err
+		return ImageChange{}, err
 	}
 	if !changed {
-		return nil, nil
+		return ImageChange{}, nil
+	}
+	_, _, to, err := scanBotImage(out)
+	if err != nil {
+		return ImageChange{}, err
 	}
 	if err := c.writeCompose(out); err != nil {
-		return nil, err
+		return ImageChange{}, err
 	}
-	return data, nil
+	return ImageChange{from: from, to: to}, nil
 }
 
 // BotImageTag возвращает текущий тег образа сервиса bot ("" — тега нет).
@@ -274,13 +290,28 @@ func (c *Controller) BotImageTag() (string, error) {
 	return "", nil
 }
 
-// RestoreCompose возвращает файл к прежнему содержимому. Пустой prev — значит
-// файл не трогали, и возвращать нечего.
-func (c *Controller) RestoreCompose(prev []byte) error {
-	if len(prev) == 0 {
+// RestoreImage возвращает прежний образ сервиса bot. Возвращается только
+// строка image и только если в ней всё ещё записанный нами образ: остальные
+// правки файла, сделанные за время скачивания, остаются на месте.
+func (c *Controller) RestoreImage(ch ImageChange) error {
+	if ch.to == "" {
 		return nil
 	}
-	return c.writeCompose(prev)
+	c.composeMu.Lock()
+	defer c.composeMu.Unlock()
+	data, err := os.ReadFile(c.composeFile)
+	if err != nil {
+		return err
+	}
+	lines, idx, ref, err := scanBotImage(data)
+	if err != nil {
+		return err
+	}
+	if ref != ch.to {
+		return nil
+	}
+	lines[idx] = withImageRef(lines[idx], ch.from)
+	return c.writeCompose([]byte(strings.Join(lines, "\n")))
 }
 
 // writeCompose пишет через временный файл рядом и переименование: обрыв на
@@ -342,11 +373,16 @@ func replaceBotImageTag(data []byte, tag string) (out []byte, changed bool, err 
 	if base+":"+tag == ref {
 		return data, false, nil
 	}
-	line := lines[idx]
+	lines[idx] = withImageRef(lines[idx], base+":"+tag)
+	return []byte(strings.Join(lines, "\n")), true, nil
+}
+
+// withImageRef меняет ссылку на образ в строке «image: …», сохраняя отступ,
+// кавычки и хвостовой комментарий.
+func withImageRef(line, ref string) string {
 	trimmed := strings.TrimSpace(line)
 	_, quote, trail := splitImageValue(strings.TrimPrefix(trimmed, "image:"))
-	lines[idx] = line[:len(line)-len(trimmed)] + "image: " + quote + base + ":" + tag + quote + trail
-	return []byte(strings.Join(lines, "\n")), true, nil
+	return line[:len(line)-len(trimmed)] + "image: " + quote + ref + quote + trail
 }
 
 // scanBotImage находит строку image у сервиса bot: её номер и значение.
@@ -449,11 +485,13 @@ func (c *Controller) PublishWebhookPorts(ctx context.Context) error {
 	if err := c.addWebhookPortsToCompose(); err != nil {
 		return fmt.Errorf("правка compose: %w", err)
 	}
-	return c.runComposeDetached(ctx, fmt.Sprintf("docker compose -p %s up -d", c.project))
+	return c.runComposeDetached(ctx, c.composeCmd("up -d"))
 }
 
 // setBotPorts rewrites the bot service "ports" in the compose file.
 func (c *Controller) setBotPorts(ports []any) error {
+	c.composeMu.Lock()
+	defer c.composeMu.Unlock()
 	data, err := os.ReadFile(c.composeFile)
 	if err != nil {
 		return err
@@ -492,7 +530,7 @@ func (c *Controller) PublishBotPort(ctx context.Context, port int) error {
 	if err := c.setBotPorts([]any{mapping}); err != nil {
 		return fmt.Errorf("правка compose: %w", err)
 	}
-	return c.runComposeDetached(ctx, fmt.Sprintf("docker compose -p %s up -d", c.project))
+	return c.runComposeDetached(ctx, c.composeCmd("up -d"))
 }
 
 func waitTCP(ctx context.Context, addr string, timeout time.Duration) error {

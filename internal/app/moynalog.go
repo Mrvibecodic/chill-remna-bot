@@ -112,12 +112,12 @@ func (a *App) onMoyNalogAdmin(ctx context.Context, chatID int64, val string) {
 	lang := a.lang(chatID)
 	switch val {
 	case "toggle":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.MoyNalog.Enabled = !a.botCfg.MoyNalog.Enabled
+		err := a.editMoyNalog(ctx, func(c *model.MoyNalogConfig) { c.Enabled = !c.Enabled })
+		setTelegramAuditError(ctx, err)
+		if err != nil {
+			a.sendHome(ctx, chatID, "Не удалось сохранить настройки Мой налог.")
+			return
 		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
 		a.showMoyNalogAdmin(ctx, chatID)
 	case "login":
 		a.getUI(chatID).adminInput = "mn_login"
@@ -133,22 +133,20 @@ func (a *App) onMoyNalogAdmin(ctx context.Context, chatID int64, val string) {
 
 func (a *App) setMoyNalogField(ctx context.Context, chatID int64, field, text string) {
 	text = strings.TrimSpace(text)
-	a.mu.Lock()
-	if a.botCfg != nil {
+	err := a.editMoyNalog(ctx, func(c *model.MoyNalogConfig) {
 		switch field {
 		case "mn_login":
-			a.botCfg.MoyNalog.Login = text
+			c.Login = text
 		case "mn_pass":
-			a.botCfg.MoyNalog.Password = text
+			c.Password = text
 		case "mn_name":
-			a.botCfg.MoyNalog.ServiceName = text
+			c.ServiceName = text
 		}
+	})
+	setTelegramAuditError(ctx, err)
+	if err != nil {
+		a.sendHome(ctx, chatID, "Не удалось сохранить настройки Мой налог.")
+		return
 	}
-	a.mu.Unlock()
-	a.mnMu.Lock()
-	a.mnClient = nil
-	a.mnKey = ""
-	a.mnMu.Unlock()
-	_ = a.saveBotConfig(ctx)
 	a.showMoyNalogAdmin(ctx, chatID)
 }

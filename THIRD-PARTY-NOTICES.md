@@ -16,6 +16,7 @@
 | Feather Icons (иконки Mini App) | — | MIT |
 | Lucide (иконки Mini App) | — | ISC |
 | Unicode CLDR (названия стран) | 32 | Unicode-3.0 |
+| Twemoji Country Flags (флаги в веб-админке) | country-flag-emoji-polyfill 0.1.10 | графика CC-BY-4.0, код MIT |
 | github.com/dustin/go-humanize | v1.1.0 | MIT |
 | github.com/go-telegram/bot | v1.28.0 | MIT |
 | github.com/google/uuid | v1.6.0 | BSD-3-Clause |
@@ -41,7 +42,7 @@
 - **Скрипты Telegram.** Страница Mini App и виджет входа подключаются ссылкой
   (`https://telegram.org/js/telegram-web-app.js`, `telegram-widget.js`); их код
   в репозитории не хранится и в образ не попадает.
-- **Флаги стран.** В репозитории и в образе их нет: при включённых Mini App или веб-кабинете
+- **Флаги стран для Mini App и веб-кабинета пользователей.** В репозитории и в образе их нет: при включённых Mini App или веб-кабинете
   бот один раз скачивает набор SVG с `https://flagcdn.com/` в свой том данных и
   дальше отдаёт со своего домена, чтобы не светить IP посетителей на стороннем CDN
   (`internal/app/flags.go`). Изображения Flagpedia собраны из векторных файлов
@@ -109,6 +110,17 @@ Telegram Web K (GPL-3.0) — это иллюстрация, а не съёмка
 ```
 
 Условия — MIT: текст тот же, что в [LICENSE](LICENSE), но с копирайтом автора библиотеки (см. шапку выше).
+
+### Twemoji Country Flags
+
+Файл `internal/web/admin_static/flags.woff2` — шрифт «Twemoji Country Flags» из пакета
+`country-flag-emoji-polyfill` 0.1.10 (TalkJS, https://github.com/talkjs/country-flag-emoji-polyfill),
+без изменений. Веб-админка подключает его только для символов флагов, чтобы флаги в
+названиях сквадов, нод и тарифов были видны в Windows.
+
+- Графика флагов — Twemoji, Copyright 2020 Twitter, Inc and other contributors,
+  лицензия CC-BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+- Код пакета — MIT, Copyright (c) 2022 TalkJS.
 
 ### Feather Icons
 

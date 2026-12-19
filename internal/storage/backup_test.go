@@ -241,20 +241,41 @@ func TestBackupRestoreEveryColumn(t *testing.T) {
 		// Восстановление обязано вернуть ровно состояние файла.
 		cleanAll(t, st)
 		fillEveryColumn(t, st, 2)
-		if reflect.DeepEqual(before, rawDump(t, st)) {
+		live := rawDump(t, st)
+		if reflect.DeepEqual(before, live) {
 			t.Fatal("база не изменилась — проверка восстановления ничего не докажет")
 		}
 
 		if err := st.RestoreBackup(ctx, opener(data), nil); err != nil {
 			t.Fatal(err)
 		}
-		compareDumps(t, withKind(before, st.Kind()), rawDump(t, st))
+		compareDumps(t, withKeptAudit(withKind(before, st.Kind()), live), rawDump(t, st))
 
 		cfg, ok, err := st.LoadConfig(ctx)
 		if err != nil || !ok || cfg.Panel.APIToken != "token-1" || cfg.DBKind != st.Kind() {
 			t.Fatalf("конфиг после восстановления: ok=%v err=%v", ok, err)
 		}
 	})
+}
+
+// withKeptAudit — ожидаемое состояние после восстановления: журнал
+// администратора не стирается, а дополняется строками архива.
+func withKeptAudit(want, current map[string][]string) map[string][]string {
+	out := map[string][]string{}
+	for k, v := range want {
+		out[k] = v
+	}
+	seen := map[string]bool{}
+	var rows []string
+	for _, r := range append(slices.Clone(want["admin_audit"]), current["admin_audit"]...) {
+		if !seen[r] {
+			seen[r] = true
+			rows = append(rows, r)
+		}
+	}
+	sort.Strings(rows)
+	out["admin_audit"] = rows
+	return out
 }
 
 // withKind — ожидаемое состояние после переезда: в конфиге движок новой базы.
@@ -314,10 +335,11 @@ func TestBackupCrossEngine(t *testing.T) {
 		before := rawDump(t, src)
 		dst := openPG("другой-ключ")
 		fillEveryColumn(t, dst, 4)
+		live := rawDump(t, dst)
 		if err := dst.RestoreBackup(ctx, opener(backupBytes(t, src)), nil); err != nil {
 			t.Fatal(err)
 		}
-		compareDumps(t, withKind(before, model.DBPostgres), rawDump(t, dst))
+		compareDumps(t, withKeptAudit(withKind(before, model.DBPostgres), live), rawDump(t, dst))
 	})
 	t.Run("postgres→sqlite", func(t *testing.T) {
 		src := openPG("ключ-источника")
@@ -325,10 +347,11 @@ func TestBackupCrossEngine(t *testing.T) {
 		before := rawDump(t, src)
 		dst := openSQLiteTest(t)
 		fillEveryColumn(t, dst, 6)
+		live := rawDump(t, dst)
 		if err := dst.RestoreBackup(ctx, opener(backupBytes(t, src)), nil); err != nil {
 			t.Fatal(err)
 		}
-		compareDumps(t, withKind(before, model.DBSQLite), rawDump(t, dst))
+		compareDumps(t, withKeptAudit(withKind(before, model.DBSQLite), live), rawDump(t, dst))
 	})
 }
 

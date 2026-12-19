@@ -53,6 +53,23 @@ func (rl *rateLimiter) allow(key string) bool {
 	return true
 }
 
+func (rl *rateLimiter) full(key string) bool {
+	cut := time.Now().Add(-rl.window)
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	n := 0
+	for _, t := range rl.hits[key] {
+		if t.After(cut) {
+			n++
+		}
+	}
+	return n >= rl.max
+}
+
+func (rl *rateLimiter) add(key string) {
+	rl.allow(key)
+}
+
 // clientIP returns the best-effort client IP, honoring a reverse proxy's
 // forwarding headers (the bot is commonly behind nginx/Cloudflare). Forwarded
 // values are only accepted if they parse to a real, globally-routable unicast

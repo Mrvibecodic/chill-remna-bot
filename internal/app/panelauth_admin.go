@@ -45,11 +45,11 @@ func (a *App) panelSecrets() panelSecrets {
 	return s
 }
 
-// panelPending — адрес или токен, которые не прошли проверку связи. Хранится
-// до ухода с экрана, чтобы админ мог сохранить значение без проверки.
+// panelPending — подключение, которое не прошло проверку связи, или новый
+// адрес, ждущий токена. Хранится до ухода с экрана.
 type panelPending struct {
-	field string
-	value string
+	previous model.PanelConfig
+	next     model.PanelConfig
 }
 
 // maskSecret показывает, что значение на месте, не раскрывая его: в чате
@@ -195,16 +195,19 @@ func (a *App) onPanelAuth(ctx context.Context, chatID int64, val string) {
 	switch val {
 	case "url":
 		a.getUI(chatID).panelPending = nil
+		a.getUI(chatID).panelURLDraft = nil
 		a.getUI(chatID).adminInput = "panel_url"
 		a.askInput(ctx, chatID, i18n.T(lang, "panelauth.ask_url", remnawave.LocalBaseURL), "menu:panelauth")
 	case "token":
 		a.getUI(chatID).panelPending = nil
+		a.getUI(chatID).panelURLDraft = nil
 		a.getUI(chatID).adminInput = "panel_token"
 		a.askInput(ctx, chatID, i18n.T(lang, "panelauth.ask_token"), "menu:panelauth")
 	case "force":
 		a.forcePanelConn(ctx, chatID)
 	case "drop":
 		a.getUI(chatID).panelPending = nil
+		a.getUI(chatID).panelURLDraft = nil
 		a.showPanelAuth(ctx, chatID, "")
 	case "key":
 		if a.caddyKeyFromEnv() {
@@ -244,6 +247,7 @@ func (a *App) clearPanelInput(chatID int64) {
 	if strings.HasPrefix(ui.adminInput, "mbt_") {
 		ui.adminInput, ui.mbtID, ui.mbtDraft = "", "", nil
 	}
+	ui.panelURLDraft = nil
 	switch ui.adminInput {
 	case "panel_apikey", "panel_cookie", "panel_url", "panel_token":
 		ui.adminInput = ""
@@ -261,49 +265,19 @@ func (a *App) setPanelSecret(ctx context.Context, chatID int64, field, text stri
 	}
 	a.getUI(chatID).adminInput = ""
 
-	a.mu.Lock()
-	if a.botCfg == nil {
-		a.mu.Unlock()
-		a.showPanelAuth(ctx, chatID, "")
-		return
-	}
-	var prev string
+	var name string
 	switch field {
 	case "panel_apikey":
-		// Ввод нового ключа при активной переменной запрещён, а очистка —
-		// разрешена: она как раз убирает то, что переменная перекрывает.
-		if a.caddyKeyFromEnv() && text != "" {
-			a.mu.Unlock()
-			a.showPanelAuth(ctx, chatID, "")
-			return
-		}
-		prev, a.botCfg.Panel.APIKey = a.botCfg.Panel.APIKey, text
+		name = "api_key"
 	case "panel_cookie":
-		prev, a.botCfg.Panel.Cookie = a.botCfg.Panel.Cookie, text
-	default:
-		a.mu.Unlock()
-		a.showPanelAuth(ctx, chatID, "")
+		name = "cookie"
+	}
+	err := a.AdminWebPanelSecret(ctx, name, text)
+	setTelegramAuditError(ctx, err)
+	if err != nil {
+		a.showPanelAuth(ctx, chatID, saveFailNote(lang, err))
 		return
 	}
-	a.mu.Unlock()
-
-	if err := a.saveBotConfig(ctx); err != nil {
-		// Откатываем: иначе экран показывал бы новое значение, БД хранила бы
-		// старое, а бот ходил бы с третьим.
-		a.mu.Lock()
-		if a.botCfg != nil {
-			switch field {
-			case "panel_apikey":
-				a.botCfg.Panel.APIKey = prev
-			case "panel_cookie":
-				a.botCfg.Panel.Cookie = prev
-			}
-		}
-		a.mu.Unlock()
-		a.showPanelAuth(ctx, chatID, i18n.T(lang, "panelauth.save_fail", shortErr(err)))
-		return
-	}
-	a.rebuildPanel()
 	a.showPanelAuth(ctx, chatID, a.panelAuthNote(ctx, chatID))
 }
 
@@ -411,13 +385,13 @@ func normalizePanelToken(raw string) (string, bool) {
 // режим: в локальном клиент ходит только на docker-адрес и введённый URL
 // игнорирует, так что без смены режима правка адреса ничего бы не меняла.
 //
-// Ключ и кука — секреты прокси прежнего сервера: на другой хост их не
+// Токен, ключ и кука — секреты прежнего сервера: на другой хост их не
 // отправляем ни при проверке, ни потом, поэтому при смене хоста они снимаются.
 func applyConnField(p *model.PanelConfig, field, value string) {
 	switch field {
 	case "panel_url":
-		if panelHost(effectiveBase(*p)) != panelHost(value) {
-			p.APIKey, p.Cookie = "", ""
+		if panelHostChanged(*p, value) {
+			p.APIToken, p.APIKey, p.Cookie = "", "", ""
 		}
 		p.BaseURL = value
 		if value == remnawave.LocalBaseURL {
@@ -428,6 +402,10 @@ func applyConnField(p *model.PanelConfig, field, value string) {
 	case "panel_token":
 		p.APIToken = value
 	}
+}
+
+func panelHostChanged(p model.PanelConfig, url string) bool {
+	return panelHost(effectiveBase(p)) != panelHost(url)
 }
 
 // effectiveBase — адрес, по которому клиент ходит на самом деле: в локальном
@@ -450,6 +428,7 @@ const panelVerifyTimeout = 8 * time.Second
 // отрезают бота от панели целиком. Не прошло — ничего не пишем и предлагаем
 // сохранить без проверки (переезд, когда адрес и токен меняют по очереди).
 func (a *App) setPanelConn(ctx context.Context, chatID int64, field, text string) {
+	setTelegramAuditStatus(ctx, telegramAuditFailed)
 	lang := a.lang(chatID)
 	ui := a.getUI(chatID)
 	ui.adminInput = ""
@@ -473,6 +452,8 @@ func (a *App) setPanelConn(ctx context.Context, chatID int64, field, text string
 		return
 	}
 
+	draft := ui.panelURLDraft
+	ui.panelURLDraft = nil
 	a.mu.Lock()
 	if a.botCfg == nil {
 		a.mu.Unlock()
@@ -481,7 +462,18 @@ func (a *App) setPanelConn(ctx context.Context, chatID int64, field, text string
 	}
 	cand := a.botCfg.Panel
 	a.mu.Unlock()
+	previous := cand
+	if field == "panel_token" && draft != nil {
+		previous, cand = draft.previous, draft.next
+	}
 	applyConnField(&cand, field, value)
+	if field == "panel_url" && panelHostChanged(previous, value) {
+		ui.panelURLDraft = &panelPending{previous: previous, next: cand}
+		ui.adminInput = "panel_token"
+		setTelegramAuditStatus(ctx, telegramAuditAccepted)
+		a.askInput(ctx, chatID, i18n.T(lang, "panelauth.ask_token_new_host"), "menu:panelauth")
+		return
+	}
 	a.joinPanelNetwork(ctx, cand)
 
 	a.sendKB(ctx, chatID, i18n.T(lang, "panelauth.checking"), nil)
@@ -489,14 +481,15 @@ func (a *App) setPanelConn(ctx context.Context, chatID int64, field, text string
 	count, err := checkPanel(vctx, a.newPanel(cand))
 	cancel()
 	if err != nil {
-		ui.panelPending = &panelPending{field: field, value: value}
+		ui.panelPending = &panelPending{previous: previous, next: cand}
 		a.showPanelAuth(ctx, chatID, i18n.T(lang, "panelauth.conn_fail", shortErr(err)))
 		return
 	}
-	if err := a.commitPanelConn(ctx, field, value); err != nil {
+	if err := a.commitPanelCandidate(ctx, previous, cand); err != nil {
 		a.showPanelAuth(ctx, chatID, saveFailNote(lang, err))
 		return
 	}
+	setTelegramAuditStatus(ctx, telegramAuditOK)
 	a.showPanelAuth(ctx, chatID, i18n.T(lang, "panelauth.conn_ok", count))
 }
 
@@ -507,18 +500,14 @@ func (a *App) forcePanelConn(ctx context.Context, chatID int64) {
 	p := ui.panelPending
 	ui.panelPending = nil
 	if p == nil {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.showPanelAuth(ctx, chatID, "")
 		return
 	}
-	a.mu.Lock()
-	cand := model.PanelConfig{}
-	if a.botCfg != nil {
-		cand = a.botCfg.Panel
-	}
-	a.mu.Unlock()
-	applyConnField(&cand, p.field, p.value)
-	a.joinPanelNetwork(ctx, cand)
-	if err := a.commitPanelConn(ctx, p.field, p.value); err != nil {
+	a.joinPanelNetwork(ctx, p.next)
+	err := a.commitPanelCandidate(ctx, p.previous, p.next)
+	setTelegramAuditError(ctx, err)
+	if err != nil {
 		a.showPanelAuth(ctx, chatID, saveFailNote(lang, err))
 		return
 	}
@@ -558,29 +547,51 @@ func saveFailNote(lang string, err error) string {
 // клиента. На ошибке записи откатывает только своё поле: остальное за это
 // время могли поменять.
 func (a *App) commitPanelConn(ctx context.Context, field, value string) error {
+	return a.commitPanelConnChecked(ctx, field, value, nil)
+}
+
+func (a *App) commitPanelConnChecked(ctx context.Context, field, value string, expected *model.PanelConfig) error {
+	return a.commitPanel(ctx, expected, func(p *model.PanelConfig) { applyConnField(p, field, value) })
+}
+
+// commitPanelCandidate сохраняет проверенное подключение целиком, если с
+// момента проверки настройки панели не менялись.
+func (a *App) commitPanelCandidate(ctx context.Context, previous, next model.PanelConfig) error {
+	return a.commitPanel(ctx, &previous, func(p *model.PanelConfig) { *p = next })
+}
+
+func (a *App) commitPanel(ctx context.Context, expected *model.PanelConfig, edit func(*model.PanelConfig)) error {
+	a.cfgSaveMu.Lock()
+	defer a.cfgSaveMu.Unlock()
+	if a.restoring.Load() {
+		return errRestoring
+	}
 	a.mu.Lock()
-	if a.botCfg == nil {
+	if a.botCfg == nil || a.store == nil {
 		a.mu.Unlock()
 		return errNotConfigured
 	}
-	prev := a.botCfg.Panel
-	applyConnField(&a.botCfg.Panel, field, value)
-	a.mu.Unlock()
-
-	if err := a.saveBotConfig(ctx); err != nil {
-		a.mu.Lock()
-		if a.botCfg != nil {
-			switch field {
-			case "panel_url":
-				a.botCfg.Panel.BaseURL, a.botCfg.Panel.Mode = prev.BaseURL, prev.Mode
-				a.botCfg.Panel.APIKey, a.botCfg.Panel.Cookie = prev.APIKey, prev.Cookie
-			case "panel_token":
-				a.botCfg.Panel.APIToken = prev.APIToken
-			}
-		}
+	if expected != nil && a.botCfg.Panel != *expected {
+		a.mu.Unlock()
+		return errPanelChanged
+	}
+	raw, err := a.botCfg.SnapshotJSON()
+	if err != nil {
 		a.mu.Unlock()
 		return err
 	}
+	cfg, err := model.ConfigFromJSON(raw)
+	if err != nil || cfg == nil {
+		a.mu.Unlock()
+		return errNotConfigured
+	}
+	edit(&cfg.Panel)
+	if err := a.store.SaveConfig(ctx, cfg); err != nil {
+		a.mu.Unlock()
+		return err
+	}
+	a.botCfg.Panel = cfg.Panel
+	a.mu.Unlock()
 	a.rebuildPanel()
 	return nil
 }

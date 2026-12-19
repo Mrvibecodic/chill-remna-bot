@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/go-telegram/bot/models"
@@ -41,7 +42,7 @@ func (a *App) onSectionBanner(ctx context.Context, chatID int64, val string) {
 	}
 }
 
-func (a *App) showSectionBanner(ctx context.Context, chatID int64, section string) {
+func (a *App) showSectionBanner(ctx context.Context, chatID int64, section string) bool {
 	lang := a.lang(chatID)
 	label := assets.LabelByKey(section, lang)
 	rows := [][]models.InlineKeyboardButton{
@@ -52,25 +53,39 @@ func (a *App) showSectionBanner(ctx context.Context, chatID int64, section strin
 	caption := i18n.T(lang, "banners.section_caption", label)
 
 	if !assets.Has(section) {
-
 		a.sendKB(ctx, chatID, caption, rows)
-		return
+		return false
 	}
 
 	var cached string
-	if a.store != nil {
-		if id, ok, _ := a.store.LoadMediaFileID(ctx, section); ok {
+	var readErr error
+	if st := a.storeRef(); st != nil {
+		var ok bool
+		var id string
+		id, ok, readErr = st.LoadMediaFileID(ctx, section)
+		if readErr == nil && ok {
 			cached = id
 		}
 	}
+	var messageID int
 	var newFileID string
+	var requestedImageShown bool
 	embed := assets.Bytes(section)
 	a.emit(ctx, chatID, func() int {
-		id, nf := a.msg.SendPhotoCacheable(ctx, chatID, cached, embed, caption, rows)
-		newFileID = nf
-		return id
+		if sender, ok := a.msg.(interface {
+			sendPhotoCacheable(context.Context, int64, string, []byte, string, [][]models.InlineKeyboardButton) (int, string, bool)
+		}); ok {
+			messageID, newFileID, requestedImageShown = sender.sendPhotoCacheable(ctx, chatID, cached, embed, caption, rows)
+		} else {
+			messageID, newFileID = a.msg.SendPhotoCacheable(ctx, chatID, cached, embed, caption, rows)
+			requestedImageShown = cached == "" || newFileID == "" || newFileID == cached
+		}
+		return messageID
 	})
-	a.keepSectionPhoto(ctx, section, cached, newFileID)
+	if readErr == nil {
+		a.keepSectionPhoto(ctx, section, cached, newFileID)
+	}
+	return readErr == nil && messageID != 0 && requestedImageShown
 }
 
 func (a *App) askSectionBanner(ctx context.Context, chatID int64, section string) {
@@ -83,24 +98,26 @@ func (a *App) askSectionBanner(ctx context.Context, chatID int64, section string
 }
 
 func (a *App) setSectionBannerFile(ctx context.Context, chatID int64, section, fileID string) {
-	if a.store == nil {
+	st := a.storeRef()
+	if st == nil || !assets.IsUserSection(section) || fileID == "" {
+		a.interfaceConfigSaved(ctx, chatID, errors.New("banner storage unavailable or invalid input"))
 		return
 	}
-	if err := a.store.SaveMediaFileID(ctx, section, fileID); err != nil {
-		a.sendHome(ctx, chatID, "❌ "+err.Error())
-		return
-	}
-
-	a.showSectionBanner(ctx, chatID, section)
+	a.finishSectionBannerEdit(ctx, chatID, section, st.SaveMediaFileID(ctx, section, fileID))
 }
 
 func (a *App) resetSectionBanner(ctx context.Context, chatID int64, section string) {
-	if a.store == nil {
+	a.finishSectionBannerEdit(ctx, chatID, section, a.AdminWebBannerReset(ctx, section))
+}
+
+func (a *App) finishSectionBannerEdit(ctx context.Context, chatID int64, section string, err error) {
+	if err != nil {
+		a.interfaceConfigSaved(ctx, chatID, err)
 		return
 	}
-	if err := a.store.DeleteMediaFileID(ctx, section); err != nil {
-		a.sendHome(ctx, chatID, "❌ "+err.Error())
-		return
+	status := telegramAuditOK
+	if !a.showSectionBanner(ctx, chatID, section) {
+		status = telegramAuditPartial
 	}
-	a.showSectionBanner(ctx, chatID, section)
+	setTelegramAuditStatus(ctx, status)
 }

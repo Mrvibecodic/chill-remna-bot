@@ -5,12 +5,75 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"remnabot/internal/model"
 )
 
 type maintHandlers struct {
 	Handlers
 	on     bool
 	active int
+}
+
+type databaseMaintenanceProvider struct {
+	adminTestProvider
+	migrating bool
+}
+
+func (*databaseMaintenanceProvider) EnterWork() bool { return false }
+func (*databaseMaintenanceProvider) LeaveWork()      {}
+func (*databaseMaintenanceProvider) AdminCabinetAccess() (model.AdminCabinetConfig, int64) {
+	return model.AdminCabinetConfig{}, 0
+}
+func (p *databaseMaintenanceProvider) AdminWebDatabaseProgressAccess() (model.AdminCabinetConfig, int64) {
+	if p.migrating {
+		return p.cfg, p.id
+	}
+	return model.AdminCabinetConfig{}, 0
+}
+func (*databaseMaintenanceProvider) AdminWebDatabaseStatus() model.AdminDatabaseStatus {
+	return model.AdminDatabaseStatus{Kind: model.DBSQLite, Stage: "provisioning"}
+}
+func (*databaseMaintenanceProvider) AdminWebSwitchDatabase(string, string, string) error {
+	panic("database writes must stay blocked during maintenance")
+}
+
+func TestWrap_DatabaseProgressRequiresAnExistingSessionDuringMigration(t *testing.T) {
+	p := &databaseMaintenanceProvider{
+		adminTestProvider: adminTestProvider{cfg: model.AdminCabinetConfig{Enabled: true}, id: 42},
+		migrating:         true,
+	}
+	s := newServer(nil, p)
+	login := httptest.NewRecorder()
+	if err := s.newAdminSession(login, p.cfg, p.id, "password"); err != nil {
+		t.Fatal(err)
+	}
+	handler := s.wrap(s.mux())
+	call := func(method, path string, signedIn bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "https://example.test"+path, nil)
+		if signedIn {
+			r.AddCookie(login.Result().Cookies()[0])
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	if w := call(http.MethodGet, "/api/admin/database", true); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"stage":"provisioning"`) {
+		t.Fatalf("migration progress: %d %s", w.Code, w.Body)
+	}
+	if code := call(http.MethodGet, "/api/admin/database", false).Code; code != http.StatusUnauthorized {
+		t.Fatalf("progress without a session: %d", code)
+	}
+	if code := call(http.MethodPost, "/api/admin/database", true).Code; code != http.StatusServiceUnavailable {
+		t.Fatalf("database mutation during migration: %d", code)
+	}
+	if code := call(http.MethodGet, "/api/admin/session", true).Code; code != http.StatusServiceUnavailable {
+		t.Fatalf("general session endpoint during migration: %d", code)
+	}
+	p.migrating = false
+	if code := call(http.MethodGet, "/api/admin/database", true).Code; code != http.StatusUnauthorized {
+		t.Fatalf("progress during a backup restore: %d", code)
+	}
 }
 
 func (m *maintHandlers) EnterWork() bool {

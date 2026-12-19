@@ -201,13 +201,14 @@ func (a *App) onTorrentAdmin(ctx context.Context, chatID int64, val string) {
 		a.torrentIgnoreUser(ctx, chatID, arg)
 	case "home":
 		a.showTorrentAdmin(ctx, chatID)
-	case "tadm":
-		a.toggleTorrentNotify(true)
-		_ = a.saveBotConfig(ctx)
-		a.showTorrentAdmin(ctx, chatID)
-	case "tusr":
-		a.toggleTorrentNotify(false)
-		_ = a.saveBotConfig(ctx)
+	case "tadm", "tusr":
+		a.saveTelegramTorrent(ctx, chatID, func(torrent *model.TorrentConfig) {
+			if action == "tadm" {
+				torrent.NotifyAdmin = !torrent.NotifyAdmin
+			} else {
+				torrent.NotifyUser = !torrent.NotifyUser
+			}
+		})
 		a.showTorrentAdmin(ctx, chatID)
 	case "u":
 		uid, _ := strconv.ParseInt(arg, 10, 64)
@@ -235,17 +236,26 @@ func (a *App) onTorrentAdmin(ctx context.Context, chatID int64, val string) {
 		ui.adminInput = ""
 		a.showTorrentAdmin(ctx, chatID)
 	case "test":
-		a.sendTorrentUnblock(ctx, chatID)
+		err := a.AdminWebTorrentTest(ctx)
+		setTelegramAuditError(ctx, err)
+		if err != nil {
+			a.notify(ctx, chatID, i18n.T(lang, "toru.test_failed"))
+		}
 		a.showTorrentUnblockAdmin(ctx, chatID)
 	case "reset":
-		a.mu.Lock()
-		if a.botCfg != nil {
-			a.botCfg.Torrent.UnblockText = ""
-			a.botCfg.Torrent.UnblockEntities = nil
-		}
-		a.mu.Unlock()
-		_ = a.saveBotConfig(ctx)
+		a.saveTelegramTorrent(ctx, chatID, func(torrent *model.TorrentConfig) {
+			torrent.UnblockText = ""
+			torrent.UnblockEntities = nil
+		})
 		a.showTorrentUnblockAdmin(ctx, chatID)
+	}
+}
+
+func (a *App) saveTelegramTorrent(ctx context.Context, chatID int64, change func(*model.TorrentConfig)) {
+	err := a.saveAdminTorrent(ctx, change)
+	setTelegramAuditError(ctx, err)
+	if err != nil {
+		a.notify(ctx, chatID, i18n.T(a.lang(chatID), "adminweb.save_failed"))
 	}
 }
 
@@ -256,35 +266,27 @@ func (a *App) setTorrentUnblockText(ctx context.Context, chatID int64, m *models
 	ui.torAwait = false
 	ui.adminInput = ""
 	ents, _ := json.Marshal(m.Entities)
-	a.mu.Lock()
-	if a.botCfg != nil {
-		a.botCfg.NormalizeTorrent()
-		a.botCfg.Torrent.UnblockText = m.Text
-		a.botCfg.Torrent.UnblockEntities = ents
-	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
+	a.saveTelegramTorrent(ctx, chatID, func(torrent *model.TorrentConfig) {
+		torrent.UnblockText = m.Text
+		torrent.UnblockEntities = ents
+	})
 	a.showTorrentUnblockAdmin(ctx, chatID)
 }
 
-// setTorrentStrikeLimit сохраняет порог автоблокировки: 0 (и любой мусор) —
-// политика выключена.
+// setTorrentStrikeLimit сохраняет порог автоблокировки. Ноль выключает политику.
 func (a *App) setTorrentStrikeLimit(ctx context.Context, chatID int64, text string) {
 	// Молчаливый Atoi превращал любую опечатку в 0, то есть ВЫКЛЮЧАЛ уже
 	// настроенную политику без единого слова.
 	n, err := strconv.Atoi(strings.TrimSpace(text))
 	if err != nil || n < 0 {
+		setTelegramAuditStatus(ctx, telegramAuditFailed)
 		a.sendKB(ctx, chatID, i18n.T(a.lang(chatID), "toru.strike_bad"),
 			[][]models.InlineKeyboardButton{{btn(i18n.T(a.lang(chatID), "btn.cancel"), "torj:cancel")}})
 		return
 	}
 	a.getUI(chatID).adminInput = ""
-	a.mu.Lock()
-	if a.botCfg != nil {
-		a.botCfg.NormalizeTorrent()
-		a.botCfg.Torrent.StrikeLimit = n
-	}
-	a.mu.Unlock()
-	_ = a.saveBotConfig(ctx)
+	a.saveTelegramTorrent(ctx, chatID, func(torrent *model.TorrentConfig) {
+		torrent.StrikeLimit = n
+	})
 	a.showTorrentAdmin(ctx, chatID)
 }

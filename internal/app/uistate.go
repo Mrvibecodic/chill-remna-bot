@@ -22,9 +22,13 @@ type uiState struct {
 
 	// panelPending — адрес или токен панели, не прошедшие проверку связи.
 	panelPending *panelPending
+	// panelURLDraft — новый адрес на другом сервере, ждущий токена.
+	panelURLDraft *panelPending
 
 	// grant — выбор на экранах выдачи подписки (см. grant.go).
-	grant *grantSel
+	grant         *grantSel
+	trialQuick    trialQuickDraft
+	paymentNotice *paymentNoticeDraft
 
 	// userQuery — последний поисковый запрос по пользователям, userPage —
 	// страница его выдачи. В callback-данные запрос не положить (64 байта на
@@ -94,9 +98,8 @@ type uiState struct {
 
 	// Импорт тарифа: ждём JSON-файл; разобранный тариф держится здесь до
 	// подтверждения (pln:impok).
-	awaitPlanImport  bool
-	planImport       *model.Plan
-	planImportAccess []model.PlanAccess
+	awaitPlanImport bool
+	planImport      *telegramPlanImport
 
 	// pendingPlanOffer — карточка тарифа, отложенная до принятия условий:
 	// человек пришёл по ссылке на скрытый тариф, а после «Принимаю» не должен

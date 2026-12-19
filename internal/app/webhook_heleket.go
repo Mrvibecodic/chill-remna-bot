@@ -27,7 +27,7 @@ type hlRawEvent struct {
 // подписи однажды начнёт ошибаться, приём денег не встанет — в журнал уйдёт
 // предупреждение.
 func (a *App) HandleHeleketWebhook(ctx context.Context, body []byte) (bool, error) {
-	client := a.hlClient()
+	client := a.hlCheckClient()
 	if client == nil {
 		a.payLogThrottled(ctx, "hl-webhook-noclient", model.PayMethodHeleket, "", 0, "error", "клиент Heleket не настроен — вебхук нельзя проверить")
 		a.log.Error("heleket webhook: client not configured")

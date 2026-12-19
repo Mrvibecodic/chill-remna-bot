@@ -307,7 +307,16 @@ func (a *App) addReferralDays(ctx context.Context, ref int64, days int) (ok, fou
 		a.log.Info("бонусные дни: трафик-тариф, не начисляются", "tg_id", ref)
 		return false, false
 	}
+	// В грейсе бонусные дни считаются от сегодня и завершают грейс.
+	glk := a.graceLock(ref)
+	glk.Lock()
+	grace := a.graceForGrant(ctx, ref)
+	limits.FromToday = grace != nil
 	_, expireAt, err := panel.CreateOrUpdateUserDays(ctx, ref, days, limits)
+	if err == nil && grace != nil {
+		a.graceAfterGrant(ctx, panel, grace, limits, false)
+	}
+	glk.Unlock()
 	if err != nil {
 		a.log.Warn("бонусные дни: начисление", "tg_id", ref, "err", err)
 		return false, true

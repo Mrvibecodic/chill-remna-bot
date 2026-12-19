@@ -277,8 +277,15 @@ func (a *App) pruneTrialSquads(live remnawave.LiveSquads) {
 	t.InternalSquads, t.ExternalSquadUUID = pruneGoneSquads(live, t.InternalSquads, t.ExternalSquadUUID)
 }
 
+type trialQuickDraft struct {
+	days      int
+	trafficGB int
+}
+
 func (a *App) startTrialQuick(ctx context.Context, chatID int64) {
-	a.getUI(chatID).adminInput = "trial_q_days"
+	ui := a.getUI(chatID)
+	ui.trialQuick = trialQuickDraft{}
+	ui.adminInput = "trial_q_days"
 	a.askInput(ctx, chatID, i18n.T(a.lang(chatID), "trial.q_days"), "menu:trial")
 }
 

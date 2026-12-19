@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/go-telegram/bot/models"
+
+	"remnabot/internal/model"
 )
 
 // Экран «Доступно обновление» после ручной проверки — баннер; текстом его не
@@ -240,7 +242,16 @@ func TestUpdatedSendsNewWhenStartGone(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("100:"+strconv.Itoa(start)+":old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if !a.AdminWebKeepSessions() {
+		t.Fatal("сеансы кабинета не переносятся, хотя маркер обновления на месте")
+	}
 	a.notifyUpdated(ctx)
+	if a.AdminWebKeepSessions() {
+		t.Fatal("сеансы кабинета переносятся после завершения обновления")
+	}
+	if last := a.lastUpdate.Load(); last == nil || last.Status != model.UpdateDone || last.From != "old" || last.To != a.cfg.Commit {
+		t.Fatalf("итог для кабинета: %+v", last)
+	}
 	done := a.screenMsgID(chat)
 	if done == 0 || done == start || done == menu {
 		t.Fatalf("текущий экран %d", done)
@@ -309,9 +320,15 @@ func TestNoRestartKeepsMarkerOnShutdown(t *testing.T) {
 		t.Fatal("при остановке ушло сообщение")
 	}
 	a.bgCtx = ctx
+	if a.lastUpdate.Load() != nil {
+		t.Fatal("итог для кабинета записан при остановке")
+	}
 	a.reportNoRestart(chat, start, marker)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("маркер остался, хотя рестарта не было")
+	}
+	if last := a.lastUpdate.Load(); last == nil || last.Status != model.UpdateNoRestart {
+		t.Fatalf("итог для кабинета: %+v", last)
 	}
 	if cur := a.screenMsgID(chat); cur != start {
 		t.Fatalf("текущий экран %d, ждали %d", cur, start)
