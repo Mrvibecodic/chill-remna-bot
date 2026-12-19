@@ -387,7 +387,7 @@ var ru = map[string]string{
 	"menu.cat_marketing":              "📣 Маркетинг",
 	"menu.cat_system":                 "🛠 Система",
 	"menu.admin_title":                "🛠 <b>Админ-панель</b>\nВыберите раздел:",
-	"adminweb.status":                 "<b>Административный кабинет</b>\n\nДоступ: %s\nВход через Telegram: %s\nЛогин: %s\nПароль задан: %s\n\nНастройки доступны только в личном чате администратора.",
+	"adminweb.status":                 "<b>Административный кабинет</b>\n\nДоступ: %s\nВход через Telegram: %s\nВход по паролю: %s\nЗадано: логин %s · пароль %s\n\nНастройки доступны только в личном чате администратора.",
 	"adminweb.access":                 "Доступ: %s",
 	"adminweb.telegram":               "Telegram: %s",
 	"adminweb.password_login":         "Вход по паролю: %s",

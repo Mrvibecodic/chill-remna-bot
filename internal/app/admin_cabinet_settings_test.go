@@ -179,6 +179,9 @@ func TestAdminCabinetPasswordLoginSwitch(t *testing.T) {
 	if cfg := press(); !cfg.PasswordOff || !cfg.Enabled || cfg.Login != "admin" || cfg.PasswordHash != "hash" || cfg.PasswordLogin() {
 		t.Fatalf("password not switched off: %+v", cfg)
 	}
+	if !strings.Contains(messenger.joined(), "Вход по паролю: ❌\nЗадано: логин ✅ · пароль ✅") {
+		t.Fatal("status does not show that the password is off")
+	}
 	if cfg := press(); cfg.PasswordOff || !cfg.PasswordLogin() {
 		t.Fatalf("password not switched back on: %+v", cfg)
 	}

@@ -387,7 +387,7 @@ var en = map[string]string{
 	"menu.cat_marketing":              "📣 Marketing",
 	"menu.cat_system":                 "🛠 System",
 	"menu.admin_title":                "🛠 <b>Admin panel</b>\nChoose a section:",
-	"adminweb.status":                 "<b>Web admin panel</b>\n\nAccess: %s\nTelegram sign-in: %s\nUsername set: %s\nPassword set: %s\n\nSettings are available in the administrator's private chat with the bot.",
+	"adminweb.status":                 "<b>Web admin panel</b>\n\nAccess: %s\nTelegram sign-in: %s\nPassword sign-in: %s\nSet: username %s · password %s\n\nSettings are available in the administrator's private chat with the bot.",
 	"adminweb.access":                 "Access: %s",
 	"adminweb.telegram":               "Telegram: %s",
 	"adminweb.password_login":         "Password sign-in: %s",

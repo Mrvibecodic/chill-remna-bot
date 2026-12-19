@@ -103,7 +103,7 @@ func (a *App) showAdminCabinetSettings(ctx context.Context, chatID int64, note s
 		}
 		return "❌"
 	}
-	text := i18n.T(lang, "adminweb.status", on(cfg.Enabled), on(cfg.Telegram), on(cfg.Login != ""), on(cfg.PasswordHash != ""))
+	text := i18n.T(lang, "adminweb.status", on(cfg.Enabled), on(cfg.Telegram), on(!cfg.PasswordOff), on(cfg.Login != ""), on(cfg.PasswordHash != ""))
 	a.mu.Lock()
 	base := ""
 	if a.botCfg != nil {
