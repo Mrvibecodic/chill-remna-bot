@@ -723,7 +723,12 @@ type UpdateCheckConfig struct {
 	Enabled    bool   `json:"enabled"`
 	Hour       int    `json:"hour"`
 	LastSeenAt string `json:"last_seen_sha"`
-	Init       bool   `json:"init"`
+	// SeenFrom — сборка бота, которая видела LastSeenAt. После обновления
+	// LastSeenAt остаётся прежним до следующей проверки, и сравнивать его
+	// с новой сборкой нельзя: «есть обновление» верно, только пока работает
+	// та же сборка, что проверяла.
+	SeenFrom string `json:"seen_from,omitempty"`
+	Init     bool   `json:"init"`
 	// Channel selects the update channel / git branch: "stable" (main) or "dev".
 	Channel string `json:"channel"`
 	// ChannelChosen is false until the admin has explicitly picked a channel.

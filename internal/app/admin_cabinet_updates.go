@@ -84,7 +84,7 @@ func (a *App) AdminWebSetUpdates(ctx context.Context, enabled bool, channel stri
 	}
 	return a.editUpdateCheck(ctx, func(c *model.UpdateCheckConfig) {
 		if c.Channel != channel || !c.ChannelChosen {
-			c.LastSeenAt = ""
+			c.LastSeenAt, c.SeenFrom = "", ""
 		}
 		c.Enabled, c.Init, c.Channel, c.ChannelChosen = enabled, true, channel, true
 	})

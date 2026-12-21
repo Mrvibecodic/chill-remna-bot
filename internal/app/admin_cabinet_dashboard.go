@@ -125,7 +125,9 @@ func (a *App) dashboardSignals(ctx context.Context, st storage.Storage, out *mod
 	a.mu.Lock()
 	if a.botCfg != nil {
 		u := a.botCfg.UpdateCheck
-		out.UpdateAvailable = u.Enabled && u.LastSeenAt != "" && a.cfg != nil && a.cfg.Commit != "" && a.cfg.Commit != "dev" && !matchSHA(u.LastSeenAt, a.cfg.Commit)
+		// Проверку должна была сделать работающая сборка: после обновления
+		// LastSeenAt до следующей проверки указывает на старую сборку.
+		out.UpdateAvailable = u.Enabled && u.LastSeenAt != "" && a.cfg != nil && matchSHA(u.SeenFrom, a.cfg.Commit) && !matchSHA(u.LastSeenAt, a.cfg.Commit)
 	}
 	a.mu.Unlock()
 }

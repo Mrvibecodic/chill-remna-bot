@@ -38,7 +38,8 @@ type AdminDashboardExtra struct {
 	// BackupHours — интервал бэкапа (0 — выключен), BackupLastAt — последний.
 	BackupHours  int    `json:"backup_hours"`
 	BackupLastAt string `json:"backup_last_at"`
-	// UpdateAvailable — ежедневная проверка видела сборку новее текущей.
+	// UpdateAvailable — ежедневная проверка, сделанная работающей сборкой,
+	// видела сборку новее.
 	UpdateAvailable bool `json:"update_available"`
 }
 

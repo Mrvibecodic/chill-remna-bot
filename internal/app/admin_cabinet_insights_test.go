@@ -197,7 +197,7 @@ func TestAdminDashboardSignalsAndOrigins(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.cfg.Commit = "aaaa111"
-	a.botCfg.UpdateCheck = model.UpdateCheckConfig{Enabled: true, LastSeenAt: "bbbb222"}
+	a.botCfg.UpdateCheck = model.UpdateCheckConfig{Enabled: true, LastSeenAt: "bbbb222", SeenFrom: "aaaa111"}
 	d, err := a.AdminWebDashboard(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -263,5 +263,29 @@ func TestInviteNoteCountsLetters(t *testing.T) {
 	}
 	if _, _, err := a.AdminWebCreateInvite(ctx, 0, 0, note+"я"); err == nil {
 		t.Fatal("201 letters accepted")
+	}
+}
+
+// После обновления последняя увиденная сборка — от прошлой проверки, сделанной
+// старой сборкой: обновления нет, пока новая сборка сама не проверит.
+func TestDashboardUpdateAfterSelfUpdate(t *testing.T) {
+	a, _, _ := bkTestApp(t)
+	ctx := context.Background()
+	a.cfg.Commit = "cccc333"
+	a.botCfg.UpdateCheck = model.UpdateCheckConfig{Enabled: true, LastSeenAt: "cccc333", SeenFrom: "aaaa111"}
+	if d, err := a.AdminWebDashboard(ctx); err != nil || d.UpdateAvailable {
+		t.Fatalf("updated to the seen build: %v %v", d.UpdateAvailable, err)
+	}
+	a.botCfg.UpdateCheck = model.UpdateCheckConfig{Enabled: true, LastSeenAt: "bbbb222", SeenFrom: "aaaa111"}
+	if d, err := a.AdminWebDashboard(ctx); err != nil || d.UpdateAvailable {
+		t.Fatalf("stale check from the old build: %v %v", d.UpdateAvailable, err)
+	}
+	// Проверка, сделанная этой сборкой, записывает, кто видел.
+	a.setUpdateSeen(ctx, "dddd444")
+	if u := a.botCfg.UpdateCheck; u.LastSeenAt != "dddd444" || u.SeenFrom != "cccc333" {
+		t.Fatalf("seen: %+v", u)
+	}
+	if d, err := a.AdminWebDashboard(ctx); err != nil || !d.UpdateAvailable {
+		t.Fatalf("newer build seen by this one: %v %v", d.UpdateAvailable, err)
 	}
 }
