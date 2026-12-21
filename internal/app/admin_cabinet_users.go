@@ -107,6 +107,7 @@ func (a *App) AdminWebUserDetail(ctx context.Context, uid int64) (model.AdminWeb
 	if !result.Whitelisted {
 		result.Whitelisted, _ = st.IsWhitelistID(ctx, uid)
 	}
+	adminUserExtras(ctx, st, u, &result)
 	result.Balance = kopecksToRub(u.Balance)
 	result.BalanceKopecks = strconv.FormatInt(u.Balance, 10)
 	if u.RefEarned > 0 {

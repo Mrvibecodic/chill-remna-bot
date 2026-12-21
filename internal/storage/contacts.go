@@ -14,11 +14,21 @@ import (
 func scanListedUser(rows *sql.Rows) (model.User, error) {
 	var u model.User
 	var p2p, blocked, whitelisted, webApproved, webDenied int
+	var trial sql.NullString
+	var snapRaw string
 	err := rows.Scan(&u.TelegramID, &u.Username, &u.FirstName, &p2p, &blocked, &u.CreatedAt, &u.SubExpireAt, &u.NotifyKind,
-		&whitelisted, &webApproved, &webDenied)
+		&whitelisted, &webApproved, &webDenied, &u.Balance, &u.ReferredBy, &trial, &snapRaw)
 	u.P2PApproved, u.Blocked, u.Whitelisted = p2p != 0, blocked != 0, whitelisted != 0
 	u.WebApproved, u.WebDenied = webApproved != 0, webDenied != 0
+	u.TrialUsedAt, u.Snapshot = trial.String, model.DecodePlanSnapshot(snapRaw)
 	return u, err
+}
+
+// listedUserExtra — колонки строки списка сверх имени и состояния: баланс,
+// пригласивший, триал и условия сделки (для тарифа, сортировки и отчёта в
+// веб-админке). prefix — псевдоним таблицы с точкой или пусто.
+func listedUserExtra(prefix string) string {
+	return prefix + "balance, " + prefix + "referred_by, " + prefix + "trial_used_at, " + prefix + "plan_snapshot"
 }
 
 // userContactsBatch — сколько номеров в одном запросе: у sqlite есть потолок

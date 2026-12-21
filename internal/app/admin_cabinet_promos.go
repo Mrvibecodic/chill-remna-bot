@@ -92,8 +92,13 @@ func (a *App) AdminWebPromoUses(ctx context.Context, code string, page int) (*mo
 		return nil, err
 	}
 	out := &model.AdminPromoUses{Code: code, Page: page, PageSize: promoUsesPageSize, Total: total, Items: []model.AdminPromoUse{}}
+	ids := make([]int64, len(list))
+	for i := range list {
+		ids[i] = list[i].TelegramID
+	}
+	ref := a.userRefs(ctx, st, ids)
 	for _, r := range list {
-		out.Items = append(out.Items, model.AdminPromoUse(r))
+		out.Items = append(out.Items, model.AdminPromoUse{TelegramID: r.TelegramID, CreatedAt: r.CreatedAt, Source: r.Source, User: ref(r.TelegramID)})
 	}
 	return out, nil
 }

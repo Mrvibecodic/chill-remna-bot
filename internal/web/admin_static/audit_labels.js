@@ -20,6 +20,7 @@ const AUDIT_ACTIONS = [
   ['Пользователи', 'изменены сквады', 'users/{id}/squads users/{id}/external-squad'],
   ['Пользователи', 'отправлено сообщение', 'users/{id}/message'],
   ['Пользователи', 'изменён баланс', 'users/{id}/balance'],
+  ['Пользователи', 'выгружен список', 'users/export'],
   ['Пользователи', 'изменён допуск к тарифу', 'users/{id}/plan-access usr:pg'],
   ['Пользователи', 'привязан аккаунт панели', 'users/{id}/link input:link_panel'],
   ['Пользователи', 'отвязан аккаунт панели', 'users/{id}/unlink usr:unlinkok'],

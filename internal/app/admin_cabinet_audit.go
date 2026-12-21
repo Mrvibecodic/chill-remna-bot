@@ -205,5 +205,10 @@ func (a *App) AdminWebAudit(ctx context.Context, page int) ([]model.AdminAuditEn
 	if st == nil {
 		return nil, 0, errors.New("storage unavailable")
 	}
-	return st.ListAdminAudit(ctx, 20, page*20)
+	items, total, err := st.ListAdminAudit(ctx, 20, page*20)
+	if err != nil {
+		return nil, 0, err
+	}
+	a.auditActors(ctx, st, items)
+	return items, total, nil
 }

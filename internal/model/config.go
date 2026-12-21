@@ -306,6 +306,11 @@ type AdminWebUser struct {
 	// Trial — подписка пробная; GraceUntil — до какого времени идёт грейс.
 	Trial      bool   `json:"trial,omitempty"`
 	GraceUntil string `json:"grace_until,omitempty"`
+	// Plan — тариф действующей сделки, Balance — баланс в рублях, CreatedAt —
+	// когда пришёл в бот (для строки списка).
+	Plan      string `json:"plan,omitempty"`
+	Balance   string `json:"balance,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
 }
 
 type AdminAccessResult struct {
@@ -397,6 +402,10 @@ type AdminWebPayment struct {
 	Amount    string       `json:"amount"`
 	Status    string       `json:"status"`
 	CreatedAt string       `json:"created_at"`
+	// Kind — вид записи (subscription, topup, trial, grant, balance, pack,
+	// pack_refund), PlanName — тариф сделки.
+	Kind     string `json:"kind"`
+	PlanName string `json:"plan_name"`
 }
 
 type AdminWebAnalytics struct {
@@ -435,6 +444,7 @@ type AdminWebDashboard struct {
 	// у «ожидают одобрения» есть смысл.
 	AccessClosed bool   `json:"access_closed"`
 	Panel        string `json:"panel"`
+	AdminDashboardExtra
 }
 
 type AdminWebPlanAccess struct {
@@ -461,10 +471,8 @@ type AdminWebPlanImportPreview struct {
 
 type AdminWebPaymentDetail struct {
 	AdminWebPayment
-	Kind                  string        `json:"kind"`
 	Term                  string        `json:"term"`
 	Terms                 []string      `json:"terms,omitempty"`
-	PlanName              string        `json:"plan_name"`
 	Comment               string        `json:"comment"`
 	ExternalID            string        `json:"external_id"`
 	Snapshot              *PlanSnapshot `json:"snapshot"`
@@ -492,6 +500,13 @@ type AdminWebP2PRequest struct {
 	CreatedAt string       `json:"created_at"`
 	Receipt   string       `json:"receipt"`
 	IsTopUp   bool         `json:"is_topup"`
+	// Currency — валюта суммы, PlanName — тариф, Card — реквизит, на который
+	// просили перевести, Comment — комментарий (у решённой — причина отказа).
+	Currency  string `json:"currency"`
+	PlanName  string `json:"plan_name,omitempty"`
+	Card      string `json:"card,omitempty"`
+	Comment   string `json:"comment,omitempty"`
+	DecidedAt string `json:"decided_at,omitempty"`
 }
 
 type AdminWebUserDetail struct {
@@ -524,6 +539,14 @@ type AdminWebUserDetail struct {
 	AutoPay      *AdminUserAutoPay `json:"autopay,omitempty"`
 	// PaidUntil — когда кончился оплаченный срок у того, кто в грейсе.
 	PaidUntil string `json:"paid_until,omitempty"`
+	// Сведения о пользователе в боте: принятие условий, триал, отправленные
+	// напоминания текущего срока (за сколько дней), промокоды, приглашение.
+	TermsAcceptedAt string           `json:"terms_accepted_at,omitempty"`
+	TrialUsedAt     string           `json:"trial_used_at,omitempty"`
+	RemindersSent   []int            `json:"reminders_sent,omitempty"`
+	Promos          []AdminUserPromo `json:"promos,omitempty"`
+	InviteCode      string           `json:"invite_code,omitempty"`
+	InviteAt        string           `json:"invite_at,omitempty"`
 }
 
 type AdminGrantPreview struct {

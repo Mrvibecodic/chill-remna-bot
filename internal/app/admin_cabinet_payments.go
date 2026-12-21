@@ -207,7 +207,6 @@ func (a *App) AdminWebPayment(ctx context.Context, id int64) (*model.AdminWebPay
 	if err != nil || p == nil {
 		return nil, err
 	}
-	kinds := [...]string{"subscription", "topup", "trial", "grant", "balance"}
 	lang := i18n.ContextLanguage(ctx, "ru")
 	kind := payKindOf(p)
 	term := ""
@@ -222,15 +221,9 @@ func (a *App) AdminWebPayment(ctx context.Context, id int64) (*model.AdminWebPay
 			terms[i] = stripHTMLTags(terms[i])
 		}
 	}
-	kindLabel := kinds[kind]
-	if p.Comment == packRefundComment {
-		kindLabel = "pack_refund"
-	} else if payIsPack(p) && kind != payKindGrant {
-		kindLabel = "pack"
-	}
 	return &model.AdminWebPaymentDetail{
 		AdminWebPayment: a.adminPayments(ctx, st, []model.Payment{*p})[0],
-		Kind:            kindLabel, Term: stripHTMLTags(term), Terms: terms, PlanName: a.payPlanName(ctx, lang, p.Snapshot, map[string]string{}),
+		Term:            stripHTMLTags(term), Terms: terms,
 		Comment: p.Comment, ExternalID: p.ExtID, Snapshot: p.Snapshot,
 		CanResendSubscription: canResendSubscription(p), CanResendReceipt: canResendReceipt(p),
 	}, nil

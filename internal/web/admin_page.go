@@ -189,10 +189,6 @@ func (s *Server) handleAdminStatic(w http.ResponseWriter, r *http.Request, file 
 	_, _ = w.Write(asset.body)
 }
 
-type adminUsersProvider interface {
-	AdminWebUsers(ctx context.Context, query, filter string, page int) ([]model.AdminWebUser, int, error)
-}
-
 type adminUserAccessProvider interface {
 	AdminWebSetUserAccess(context.Context, int64, string, bool) (model.AdminAccessResult, error)
 }
@@ -364,20 +360,18 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 	if !s.adminRead(w, r) {
 		return
 	}
-	p, ok := adminProvider[adminUsersProvider](s, w)
+	p, ok := adminProvider[adminUsersListProvider](s, w)
 	if !ok {
 		return
 	}
-	page := 0
-	if raw := r.URL.Query().Get("page"); raw != "" {
-		var err error
-		page, err = strconv.Atoi(raw)
-		if err != nil || page < 0 || page > 100000 {
-			http.Error(w, "bad request", http.StatusBadRequest)
-			return
-		}
+	page, pageOK := queryPage(r)
+	if !pageOK {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
 	}
-	users, total, err := p.AdminWebUsers(r.Context(), r.URL.Query().Get("query"), r.URL.Query().Get("filter"), page)
+	q := usersQuery(r)
+	q.Page = page
+	users, total, err := p.AdminWebUsersList(r.Context(), q)
 	if err != nil {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return

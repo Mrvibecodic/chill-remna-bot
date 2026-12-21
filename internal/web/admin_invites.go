@@ -9,7 +9,7 @@ import (
 
 type adminInvitesProvider interface {
 	AdminWebInvites(context.Context) ([]model.Invite, error)
-	AdminWebCreateInvite(context.Context, int, int) (model.Invite, string, error)
+	AdminWebCreateInvite(context.Context, int, int, string) (model.Invite, string, error)
 	AdminWebEditInvite(context.Context, string, string) error
 	AdminWebInviteUses(context.Context, string, int) ([]model.InviteUse, int, error)
 }
@@ -37,14 +37,15 @@ func (s *Server) handleAdminInviteCreate(w http.ResponseWriter, r *http.Request)
 	}
 	body, err := readAllLimited(r, 4096)
 	var q struct {
-		Days *int `json:"days"`
-		Uses *int `json:"uses"`
+		Days *int   `json:"days"`
+		Uses *int   `json:"uses"`
+		Note string `json:"note"`
 	}
 	if err != nil || decodeAdminJSON(body, &q) != nil || q.Days == nil || q.Uses == nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	inv, link, err := p.AdminWebCreateInvite(r.Context(), *q.Days, *q.Uses)
+	inv, link, err := p.AdminWebCreateInvite(r.Context(), *q.Days, *q.Uses, q.Note)
 	if err != nil {
 		http.Error(w, "create failed", http.StatusBadRequest)
 		return
@@ -97,9 +98,19 @@ func (s *Server) handleAdminInviteUses(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	out := make([]map[string]string, 0, len(items))
+	ids := make([]int64, len(items))
+	for i := range items {
+		ids[i] = items[i].TelegramID
+	}
+	refs := s.userRefs(r.Context(), ids)
+	out := make([]map[string]any, 0, len(items))
 	for _, item := range items {
-		out = append(out, map[string]string{"id": strconv.FormatInt(item.TelegramID, 10), "created_at": item.CreatedAt})
+		id := strconv.FormatInt(item.TelegramID, 10)
+		user, ok := refs[item.TelegramID]
+		if !ok {
+			user = model.AdminUserRef{ID: id}
+		}
+		out = append(out, map[string]any{"id": id, "created_at": item.CreatedAt, "user": user})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": total, "page": page})
 }

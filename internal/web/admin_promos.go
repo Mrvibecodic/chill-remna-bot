@@ -28,7 +28,11 @@ func (s *Server) handleAdminPromos(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	username := ""
+	if s.mini != nil {
+		username = s.mini.CabinetBotUsername()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "bot_username": username})
 }
 
 func (s *Server) adminPromoMutation(w http.ResponseWriter, r *http.Request, del bool) {

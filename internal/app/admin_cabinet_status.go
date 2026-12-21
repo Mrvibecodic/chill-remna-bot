@@ -18,7 +18,7 @@ func (a *App) AdminWebSystemStatus(ctx context.Context) model.AdminSystemStatus 
 		out.Methods = enabledMethods(a.botCfg)
 	}
 	a.mu.Unlock()
-	out.Resources = resourceStats()
+	out.Resources = resourceInfo()
 	if !out.Configured || panel == nil {
 		return out
 	}

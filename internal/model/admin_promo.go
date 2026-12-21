@@ -10,6 +10,8 @@ type AdminPromoUse struct {
 	TelegramID int64  `json:"telegram_id"`
 	CreatedAt  string `json:"created_at"`
 	Source     string `json:"source"`
+	// User — кто активировал, с именем.
+	User AdminUserRef `json:"user"`
 }
 
 // AdminPromoUses — страница истории активаций кода.

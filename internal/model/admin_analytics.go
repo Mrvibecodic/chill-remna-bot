@@ -46,4 +46,5 @@ type AdminWebAnalyticsPeriod struct {
 	Days         []AdminAnalyticsDay  `json:"days"`
 	Plans        []AdminAnalyticsPlan `json:"plans"`
 	InvalidDates int                  `json:"invalid_dates"`
+	AdminAnalyticsExtra
 }

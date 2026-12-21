@@ -21,7 +21,7 @@ func (*inviteAuditTestProvider) AdminWebInvites(context.Context) ([]model.Invite
 	return nil, nil
 }
 
-func (*inviteAuditTestProvider) AdminWebCreateInvite(_ context.Context, days, uses int) (model.Invite, string, error) {
+func (*inviteAuditTestProvider) AdminWebCreateInvite(_ context.Context, days, uses int, _ string) (model.Invite, string, error) {
 	if days < 0 || uses < 0 {
 		return model.Invite{}, "", errors.New("invalid invite")
 	}

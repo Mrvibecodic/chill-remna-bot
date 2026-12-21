@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"remnabot/internal/model"
 )
 
 func resourceStats() string {
@@ -131,4 +133,22 @@ func humanBytes(n int64) string {
 		i++
 	}
 	return fmt.Sprintf("%.1f %s", val, units[i])
+}
+
+// resourceInfo — те же сведения, что resourceStats, полями: для плиток
+// веб-админки на любом её языке.
+func resourceInfo() model.AdminResources {
+	out := model.AdminResources{Cores: runtime.NumCPU()}
+	if used, limit, ok := cgroupMemory(); ok {
+		out.MemoryUsed, out.MemoryLimit, out.MemoryScope = used, limit, "container"
+	} else {
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		out.MemoryUsed, out.MemoryScope = int64(m.Sys), "process" //#nosec G115 -- memory byte counts are always within int64 range
+	}
+	if pct, ok := cgroupCPUPercent(200 * time.Millisecond); ok {
+		out.CPUPercent = &pct
+	}
+	out.LoadAvg, _ = loadAvg()
+	return out
 }

@@ -279,10 +279,6 @@ func (s *Server) handleAdminPayments(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "page": page})
 		return
 	}
-	p, ok := adminProvider[adminPaymentsProvider](s, w)
-	if !ok {
-		return
-	}
 	var userID int64
 	if raw := r.URL.Query().Get("user_id"); raw != "" {
 		var err error
@@ -291,6 +287,15 @@ func (s *Server) handleAdminPayments(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
+	}
+	if f, filtered := paymentFilter(r); filtered {
+		f.UserID = userID
+		s.handleAdminPaymentsFiltered(w, r, f, page)
+		return
+	}
+	p, ok := adminProvider[adminPaymentsProvider](s, w)
+	if !ok {
+		return
 	}
 	items, total, err := p.AdminWebPayments(r.Context(), page, userID)
 	if err != nil {

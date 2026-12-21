@@ -95,6 +95,15 @@ func (s *Server) handleAdminAudit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	f, filtered, valid := auditFilter(r)
+	if !valid {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if filtered {
+		s.handleAdminAuditFiltered(w, r, f, page)
+		return
+	}
 	p, ok := adminProvider[adminAuditProvider](s, w)
 	if !ok {
 		return

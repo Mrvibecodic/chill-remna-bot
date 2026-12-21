@@ -1,12 +1,17 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
-	"remnabot/internal/model"
+	"slices"
 	"strconv"
 	"strings"
+
+	"remnabot/internal/i18n"
+	"remnabot/internal/model"
+	"remnabot/internal/storage"
 )
 
 func (a *App) AdminWebP2PSettings() model.AdminWebP2PSettings {
@@ -88,11 +93,41 @@ func (a *App) AdminWebP2PPending(ctx context.Context) ([]model.AdminWebP2PReques
 	if err != nil {
 		return nil, err
 	}
+	return a.adminP2PRows(ctx, st, reqs), nil
+}
+
+// adminP2PHistoryLimit — сколько решённых заявок показывает история.
+const adminP2PHistoryLimit = 50
+
+// AdminWebP2PHistory — последние решённые ручные платежи: одобренные и
+// отклонённые, недавно решённые сверху.
+func (a *App) AdminWebP2PHistory(ctx context.Context) ([]model.AdminWebP2PRequest, error) {
+	st := a.storeRef()
+	if st == nil {
+		return nil, errors.New("storage unavailable")
+	}
+	var reqs []model.P2PRequest
+	for _, status := range []string{model.P2PApproved, model.P2PRejected} {
+		list, err := st.ListP2PRequestsByStatus(ctx, status, adminP2PHistoryLimit)
+		if err != nil {
+			return nil, err
+		}
+		reqs = append(reqs, list...)
+	}
+	slices.SortStableFunc(reqs, func(x, y model.P2PRequest) int {
+		return cmp.Or(cmp.Compare(y.DecidedAt, x.DecidedAt), cmp.Compare(y.ID, x.ID))
+	})
+	return a.adminP2PRows(ctx, st, reqs[:min(len(reqs), adminP2PHistoryLimit)]), nil
+}
+
+func (a *App) adminP2PRows(ctx context.Context, st storage.Storage, reqs []model.P2PRequest) []model.AdminWebP2PRequest {
 	ids := make([]int64, len(reqs))
 	for i := range reqs {
 		ids[i] = reqs[i].TelegramID
 	}
 	ref := a.userRefs(ctx, st, ids)
+	lang := i18n.ContextLanguage(ctx, a.botLang())
+	names := map[string]string{}
 	out := make([]model.AdminWebP2PRequest, 0, len(reqs))
 	for _, r := range reqs {
 		receipt := "none"
@@ -106,9 +141,11 @@ func (a *App) AdminWebP2PPending(ctx context.Context) ([]model.AdminWebP2PReques
 		} else if r.Screenshot != "" {
 			receipt = "available"
 		}
-		out = append(out, model.AdminWebP2PRequest{ID: strconv.FormatInt(r.ID, 10), User: ref(r.TelegramID), Price: r.Price, Months: r.Months, Purpose: r.Purpose, Status: r.Status, CreatedAt: r.CreatedAt, Receipt: receipt, IsTopUp: r.IsTopUp()})
+		out = append(out, model.AdminWebP2PRequest{ID: strconv.FormatInt(r.ID, 10), User: ref(r.TelegramID), Price: r.Price, Months: r.Months, Purpose: r.Purpose,
+			Status: r.Status, CreatedAt: r.CreatedAt, Receipt: receipt, IsTopUp: r.IsTopUp(), Currency: a.curFor(model.PayMethodP2P),
+			PlanName: a.payPlanName(ctx, lang, r.Snapshot, names), Card: r.Card, Comment: r.Comment, DecidedAt: r.DecidedAt})
 	}
-	return out, nil
+	return out
 }
 
 func (a *App) AdminWebP2PAmount(ctx context.Context, id int64, value string) error {
