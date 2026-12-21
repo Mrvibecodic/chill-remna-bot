@@ -7,14 +7,53 @@ const usersQuery = h('input', {type: 'search', placeholder: t('Имя, @username
 const USER_FILTERS = [['', 'Все'], ['active', 'С подпиской'], ['trial', 'Пробный период'], ['expiring', 'Истекает за 3 дня'], ['expired', 'Истекла'],
   ['none', 'Без подписки'], ['grace', 'В грейсе'], ['blocked', 'Заблокированы'], ['pending', 'Ждут доступа']];
 const usersFilter = h('select', {'aria-label': t('Состояние подписки')}, ...USER_FILTERS.map(([value, label]) => option(value, t(label))));
+// Тариф (действующая подписка на нём) и порядок списка.
+const usersPlan = h('select', {'aria-label': t('Тариф')}, option('', t('Любой тариф')));
+const usersSort = h('select', {'aria-label': t('Порядок')}, option('', t('По умолчанию')), option('new', t('Сначала новые')),
+  option('expires', t('Сначала кто раньше кончается')), option('balance', t('Сначала с балансом')));
+const usersExport = button(t('Скачать CSV'), null, 'btn sec');
+const usersExportStatus = statusLine();
 const usersList = h('div', {class: 'ulist', 'aria-live': 'polite'});
 const usersPages = pager(() => reloadUsers());
 const usersListCard = h('section', {class: 'card users-list'},
   h('form', {class: 'toolbar', onsubmit: event => { event.preventDefault(); usersPages.page = 0; reloadUsers(); }},
     h('label', {class: 'search'}, icon('search'), usersQuery),
     h('button', {class: 'btn', type: 'submit', text: t('Найти')}), usersFilter),
+  h('div', {class: 'toolbar users-more'}, usersPlan, usersSort, usersExport),
+  usersExportStatus,
   usersList,
   usersPages.el);
+// Отбор и порядок — частью запроса списка и выгрузки.
+const usersSelection = () => 'query=' + encodeURIComponent(usersQuery.value) + (usersFilter.value ? '&filter=' + usersFilter.value : '') +
+  (usersPlan.value ? '&plan=' + encodeURIComponent(usersPlan.value) : '') + (usersSort.value ? '&sort=' + usersSort.value : '');
+for (const select of [usersPlan, usersSort]) {
+  select.onchange = () => {
+    usersPages.page = 0;
+    reloadUsers();
+  };
+}
+usersExport.onclick = async () => {
+  usersExport.disabled = true;
+  usersExportStatus.textContent = t('Подготовка файла…');
+  try {
+    const response = await downloadPost('/api/admin/users/export?' + usersSelection(), 'users.csv');
+    const rows = Number(response.headers.get('X-Log-Rows')), total = Number(response.headers.get('X-Log-Total'));
+    usersExportStatus.textContent = rows < total ? t('В файл выгружено ') + rows + t(' записей из ') + total + '.' : t('Выгружено пользователей: ') + rows + '.';
+  } catch (_) {
+    usersExportStatus.textContent = t('Не удалось выгрузить список.');
+  } finally {
+    usersExport.disabled = false;
+  }
+};
+// Тарифы для отбора: список подгружается вместе с разделом.
+async function loadUserPlans() {
+  try {
+    const data = await request('/api/admin/plans');
+    const keep = usersPlan.value;
+    usersPlan.replaceChildren(option('', t('Любой тариф')), ...(data.items || []).map(p => option(p.Code, p.Name || p.Code)));
+    usersPlan.value = keep;
+  } catch (_) { /* без тарифов отбор просто пуст */ }
+}
 const userDetail = h('section', {class: 'card user-detail', hidden: true});
 const usersSplit = h('div', {class: 'users-split'}, usersListCard, userDetail);
 
@@ -52,7 +91,7 @@ async function loadUsers() {
   const current = usersSeq(), query = usersQuery.value, filter = usersFilter.value, page = usersPages.page;
   let r;
   try {
-    r = await request('/api/admin/users?query=' + encodeURIComponent(query) + (filter ? '&filter=' + filter : '') + '&page=' + page);
+    r = await request('/api/admin/users?' + usersSelection() + '&page=' + page);
   } catch (error) {
     if (current()) throw error;
     return;
@@ -62,7 +101,7 @@ async function loadUsers() {
   for (const u of r.items) usersList.append(userRow(u));
   if (!r.items.length) usersList.append(muted(t('Пользователи не найдены')));
   usersPages.show(page, r.total);
-  if (query.trim() && !filter && r.total === 0 && page === 0) await searchPanelUser(current, query.trim());
+  if (query.trim() && !filter && !usersPlan.value && r.total === 0 && page === 0) await searchPanelUser(current, query.trim());
 }
 function reloadUsers() {
   return loadUsers().catch(() => { usersList.textContent = t('Ошибка загрузки.'); });
@@ -71,7 +110,7 @@ function reloadUsers() {
 function userRow(u) {
   const row = h('button', {type: 'button', class: 'urow' + (u.id === usersSelected ? ' sel' : ''), dataset: {id: u.id, blocked: String(u.blocked)}},
     avatar(personName(u)),
-    h('span', {class: 'urow-main'}, h('b', {text: personName(u)}), h('span', {text: personNote(u)})),
+    h('span', {class: 'urow-main'}, h('b', {text: personName(u)}), h('span', {text: [personNote(u), u.plan, Number(u.balance) ? t('баланс ') + rub(u.balance) : ''].filter(Boolean).join(' · ')})),
     h('span', {class: 'urow-side'}, subscriptionPill(u), subscriptionUntil(u)));
   row.onclick = () => openUser(u.id, row).catch(() => uiAlert(t('Не удалось открыть карточку.')));
   return row;
@@ -196,7 +235,7 @@ function renderUserCard(id, detail, data) {
       : h('span', {class: 'pill mut', text: data.subscription_state === 'unavailable' ? t('панель недоступна') : t('Нет подписки')});
   detail.append(h('div', {class: 'dh'}, close, avatar(personName(data.user)),
     h('div', {class: 'dh-main'}, heading, h('span', {class: 'mono', text: personNote(data.user)})),
-    state));
+    state), userFacts(id, data));
   const tabs = h('div', {class: 'tabs', role: 'tablist'});
   const panes = new Map();
   for (const [key, label] of USER_TABS) {
@@ -219,5 +258,39 @@ function renderUserCard(id, detail, data) {
   }
 }
 
-section({id: 'users', group: 'users', title: 'Пользователи', icon: 'users', cards: [usersSplit], load: reloadUsers, route: routeUsers});
+// Главное о пользователе под шапкой карточки: тариф, срок, баланс,
+// устройства (их число приходит отдельным запросом к панели).
+function userFacts(id, data) {
+  const fact = (label, value) => h('span', {class: 'fact'}, h('small', {text: label}), h('b', {text: value}));
+  const facts = h('div', {class: 'dh-facts'});
+  const plan = data.user.trial && data.subscription_expires ? t('Пробный период') : data.plan;
+  if (plan) facts.append(fact(t('Тариф'), plan));
+  if (data.subscription_state === 'present' && data.subscription_expires) {
+    facts.append(fact(data.user.grace_until ? t('Грейс до') : t('До'), isEternal(data.subscription_expires) ? t('бессрочно') : dateOnly(data.subscription_expires)));
+  }
+  facts.append(fact(t('Баланс'), rub(data.balance)));
+  const devices = fact(t('Устройства'), '…');
+  devices.hidden = data.subscription_state !== 'present';
+  facts.append(devices);
+  userActivity(id).then(a => {
+    if (!a?.present || a.devices === undefined) {
+      devices.hidden = true;
+      return;
+    }
+    devices.hidden = false;
+    devices.querySelector('b').textContent = a.devices + (a.device_limit_known ? ' / ' + (a.device_limit === 0 ? '∞' : a.device_limit) : '');
+  }, () => { devices.hidden = true; });
+  return facts;
+}
+// Активность из панели: один запрос на открытую карточку, его делят шапка
+// и вкладка «Панель».
+let userActivityCache = null;
+function userActivity(id) {
+  if (userActivityCache?.id !== String(id) || userActivityCache.card !== activeUserCard) {
+    userActivityCache = {id: String(id), card: activeUserCard, promise: request('/api/admin/users/' + encodeURIComponent(id) + '/activity')};
+  }
+  return userActivityCache.promise;
+}
+
+section({id: 'users', group: 'users', title: 'Пользователи', icon: 'users', cards: [usersSplit], loads: [reloadUsers, loadUserPlans], route: routeUsers});
 

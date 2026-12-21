@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"remnabot/internal/model"
+	"remnabot/internal/storage"
 )
 
 func (a *App) recordAccessRequest(ctx context.Context, kind string, uid int64) error {
@@ -23,7 +25,49 @@ func (a *App) AdminWebAccessRequests(ctx context.Context, kind string, page int)
 		return nil, 0, errors.New("access queue unavailable")
 	}
 	const pageSize = 20
-	return st.ListAccessRequests(ctx, kind, pageSize, page*pageSize)
+	items, total, err := st.ListAccessRequests(ctx, kind, pageSize, page*pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	a.accessRequestOrigins(ctx, st, items)
+	return items, total, nil
+}
+
+// accessRequestOrigins дополняет заявки: когда человек пришёл в бот, кто его
+// пригласил и по какому приглашению. В закрытом боте это главное для
+// решения. Сбой чтения оставляет заявку без этих сведений.
+func (a *App) accessRequestOrigins(ctx context.Context, st storage.Storage, items []model.AdminAccessRequest) {
+	invites, hasInvites := storeAs[interface {
+		InviteUseOf(context.Context, int64) (*model.InviteUse, error)
+	}](st)
+	var referrers []int64
+	by := map[int]int64{}
+	for i := range items {
+		id, err := strconv.ParseInt(items[i].UserID, 10, 64)
+		if err != nil {
+			continue
+		}
+		if u, err := st.GetUser(ctx, id); err == nil && u != nil {
+			items[i].JoinedAt = u.CreatedAt
+			if u.ReferredBy != 0 {
+				by[i] = u.ReferredBy
+				referrers = append(referrers, u.ReferredBy)
+			}
+		}
+		if hasInvites {
+			if use, err := invites.InviteUseOf(ctx, id); err == nil && use != nil {
+				items[i].Invite = use.Code
+			}
+		}
+	}
+	if len(referrers) == 0 {
+		return
+	}
+	ref := a.userRefs(ctx, st, referrers)
+	for i, id := range by {
+		r := ref(id)
+		items[i].Referrer = &r
+	}
 }
 
 // AdminWebDecideAccessRequest решает заявку из очереди кабинета. Решение

@@ -12,13 +12,14 @@
 <div id="login" class="login" hidden>
   <div class="login-box">
     <div class="brand" hidden><span class="logo" aria-hidden="true"></span><b class="brand-name"></b></div>
-    <form id="login-form" class="card">
-      <h1 data-i18n="Вход">Вход</h1>
+    <form id="login-form" class="card" data-i18n-attr="aria-label=Вход">
       <p id="login-note" class="muted"></p>
-      <label class="field"><span class="field-label" data-i18n="Логин">Логин</span><input id="username" autocomplete="username" required></label>
-      <label class="field"><span class="field-label" data-i18n="Пароль">Пароль</span><input id="password" type="password" autocomplete="current-password" required></label>
+      <div id="password-fields" hidden>
+        <label class="field"><span class="field-label" data-i18n="Логин">Логин</span><input id="username" autocomplete="username" required></label>
+        <label class="field"><span class="field-label" data-i18n="Пароль">Пароль</span><input id="password" type="password" autocomplete="current-password" required></label>
+      </div>
       <p id="error" class="error" role="alert"></p>
-      <button id="signin" class="btn" type="submit" data-i18n="Войти">Войти</button>
+      <button id="signin" class="btn" type="submit" data-i18n="Войти" hidden>Войти</button>
       <div id="telegram"></div>
     </form>
     <nav class="lang" data-i18n-attr="aria-label=Язык интерфейса"><a href="?lang=ru" lang="ru" hreflang="ru"{{RU_CURRENT}}>RU</a><a href="?lang=en" lang="en" hreflang="en"{{EN_CURRENT}}>EN</a></nav>

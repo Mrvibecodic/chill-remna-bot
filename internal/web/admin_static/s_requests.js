@@ -13,8 +13,20 @@
   const status = statusLine();
   const pages = pager(() => loadAccessRequests(), {caption: () => ''});
   const requestsCard = card(h('div', {class: 'toolbar'}, kindTabs, refresh), status, list, pages.el);
+  // Число ждущих на вкладке — из общих счётчиков меню.
+  const tabCounts = {};
+  on('pending', counts => {
+    for (const [value, key] of Object.entries(pendingKey)) {
+      const badge = tabCounts[value];
+      if (badge) {
+        badge.textContent = counts[key] ? String(counts[key]) : '';
+        badge.hidden = !counts[key];
+      }
+    }
+  });
   for (const [value, label] of Object.entries(accessRequestSections)) {
-    const tab = h('button', {type: 'button', role: 'tab', text: t(label), 'aria-selected': String(value === kind)});
+    tabCounts[value] = h('span', {class: 'cnt', hidden: true});
+    const tab = h('button', {type: 'button', role: 'tab', 'aria-selected': String(value === kind)}, h('span', {text: t(label)}), tabCounts[value]);
     tab.onclick = () => {
       kind = value;
       for (const x of kindTabs.children) x.setAttribute('aria-selected', String(x === tab));
@@ -68,8 +80,14 @@
           };
           actions.append(decision);
         }
+        // Откуда человек: кто пригласил, по какому приглашению, когда пришёл.
+        const origin = h('span', {class: 'req-origin'});
+        if (item.referrer) origin.append(t('пригласил '), personLink(item.referrer));
+        if (item.invite) origin.append((item.referrer ? ' · ' : '') + t('приглашение ') + item.invite);
+        if (!item.referrer && !item.invite) origin.append(t('пришёл сам'));
+        if (item.joined_at) origin.append(' · ' + t('в боте с ') + dateOnly(item.joined_at));
         list.append(h('div', {class: 'row'}, h('div', {class: 'urow-flat'}, avatar(personName(person)), h('div', {class: 'row-main'}, h('b', {text: personName(person)}),
-          h('span', {class: 'muted', text: personNote(person) + ' · ' + dateTime(item.requested_at)}))), actions));
+          h('span', {class: 'muted', text: personNote(person) + ' · ' + t('заявка ') + dateTime(item.requested_at)}), origin)), actions));
       }
     } catch (_) {
       if (current()) {

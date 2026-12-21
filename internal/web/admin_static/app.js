@@ -309,54 +309,76 @@ function closeRelogin() {
 }
 
 const loginBox = el('login');
-let loginReady = false;
-// Страница входа: способы входа подключаются один раз.
+// Окно входа. Способы входа меняются в боте, поэтому страница спрашивает о них
+// при каждом показе, а не один раз.
 async function showLogin(message = '') {
   loginBox.hidden = false;
   el('login-note').textContent = message;
   el('error').textContent = '';
-  if (loginReady) return;
-  loginReady = true;
+  let config;
   try {
-    const config = await request('/api/admin/config');
-    applyBrand(config.name);
-    await setupTelegram(config);
+    config = await request('/api/admin/config');
   } catch (_) {
-    loginReady = false;
+    // Пустое окно не дало бы повторить вход, когда связь вернётся.
+    showPasswordLogin(true);
     el('error').textContent = t('Кабинет недоступен.');
+    return;
   }
+  applyBrand(config.name);
+  const password = config.password !== false;
+  showPasswordLogin(password);
+  el('telegram').replaceChildren();
+  if (config.telegram && config.client_id) telegramButton(config.client_id, password);
+  else if (config.telegram && config.bot_username && password) telegramWidget(config.bot_username);
+  else if (!password) telegramUnavailable();
 }
 
-async function setupTelegram(config) {
-  if (!config.telegram) return;
-  const root = el('telegram');
-  if (config.client_id) {
-    if (!crypto.subtle) return;
-    const bytes = crypto.getRandomValues(new Uint8Array(32));
-    const verifier = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-    const nonce = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-    const script = document.createElement('script');
-    script.src = 'https://oauth.telegram.org/js/telegram-login.js';
-    script.onload = () => {
-      const login = window.Telegram?.Login;
-      if (!login || typeof login.auth !== 'function') return;
-      const b = button(t('Войти через Telegram'), () => login.auth({client_id: config.client_id, scope: ['profile', 'write'], lang: document.documentElement.lang, nonce}, result => {
-        if (result?.id_token) window.adminTelegram({id_token: result.id_token, verifier});
-      }), 'btn sec wide');
-      root.append(b);
-    };
-    root.append(script);
-  } else if (config.bot_username) {
-    const script = document.createElement('script');
-    script.async = true;
-    script.src = 'https://telegram.org/js/telegram-widget.js?22';
-    script.setAttribute('data-telegram-login', config.bot_username);
-    script.setAttribute('data-size', 'large');
-    script.setAttribute('data-onauth', 'adminTelegram(user)');
-    script.setAttribute('data-request-access', 'write');
-    root.append(script);
+function showPasswordLogin(on) {
+  el('password-fields').hidden = !on;
+  el('signin').hidden = !on;
+  if (on && relogin) el('username').focus();
+}
+
+// Без пароля Telegram — единственный вход: пустая страница ничего бы не объяснила.
+function telegramUnavailable() {
+  el('error').textContent = t('Вход через Telegram недоступен. Вход по паролю можно включить в боте.');
+}
+
+// Новый способ входа. Единственная кнопка на странице — основная, рядом
+// с паролем — вторая.
+async function telegramButton(clientID, password) {
+  const script = document.createElement('script');
+  script.src = 'https://oauth.telegram.org/js/telegram-login.js';
+  const loaded = new Promise(done => { script.onload = () => done(true); script.onerror = () => done(false); });
+  el('telegram').append(script);
+  const ok = await loaded;
+  // Окно входа показали заново, пока скрипт грузился: кнопку ставит новый показ.
+  if (!script.isConnected) return;
+  const login = window.Telegram?.Login;
+  if (!ok || typeof login?.auth !== 'function' || !crypto.subtle) {
+    if (!password) telegramUnavailable();
+    return;
   }
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const verifier = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  if (!script.isConnected) return;
+  const nonce = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  const options = {client_id: clientID, scope: ['profile', 'write'], lang: document.documentElement.lang, nonce};
+  el('telegram').append(button(t('Войти через Telegram'), () => login.auth(options, result => {
+    if (result?.id_token) window.adminTelegram({id_token: result.id_token, verifier});
+  }), password ? 'btn sec wide' : 'btn wide'));
+}
+
+function telegramWidget(username) {
+  const script = document.createElement('script');
+  script.async = true;
+  script.src = 'https://telegram.org/js/telegram-widget.js?22';
+  script.setAttribute('data-telegram-login', username);
+  script.setAttribute('data-size', 'large');
+  script.setAttribute('data-onauth', 'adminTelegram(user)');
+  script.setAttribute('data-request-access', 'write');
+  el('telegram').append(script);
 }
 window.adminTelegram = async function(user) {
   try {

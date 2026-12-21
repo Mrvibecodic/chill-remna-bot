@@ -219,9 +219,13 @@ func (a *App) RunUpdateChecker(ctx context.Context) {
 
 func (a *App) setUpdateSeen(ctx context.Context, sha string) {
 	a.mu.Lock()
-	changed := a.botCfg != nil && a.botCfg.UpdateCheck.LastSeenAt != sha
+	from := ""
+	if a.cfg != nil {
+		from = a.cfg.Commit
+	}
+	changed := a.botCfg != nil && (a.botCfg.UpdateCheck.LastSeenAt != sha || a.botCfg.UpdateCheck.SeenFrom != from)
 	if changed {
-		a.botCfg.UpdateCheck.LastSeenAt = sha
+		a.botCfg.UpdateCheck.LastSeenAt, a.botCfg.UpdateCheck.SeenFrom = sha, from
 	}
 	a.mu.Unlock()
 	if changed {
@@ -365,7 +369,11 @@ func (a *App) setChannel(ctx context.Context, chatID int64, ch string) {
 	if ch != "dev" {
 		ch = "stable"
 	}
-	err := a.editUpdateCheck(ctx, func(c *model.UpdateCheckConfig) { c.Channel = ch; c.ChannelChosen = true; c.LastSeenAt = "" })
+	err := a.editUpdateCheck(ctx, func(c *model.UpdateCheckConfig) {
+		c.Channel = ch
+		c.ChannelChosen = true
+		c.LastSeenAt, c.SeenFrom = "", ""
+	})
 	setTelegramAuditError(ctx, err)
 	if err != nil {
 		a.sendHome(ctx, chatID, "Не удалось сохранить настройки обновлений.")

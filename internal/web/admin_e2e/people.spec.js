@@ -40,7 +40,7 @@ test('клиент по почте назван почтой, а не номер
   await expect(payments.locator('.pay-row')).toContainText('300 RUB · ЮKassa');
   await expect(payments.locator('.pay-row')).toContainText('01.12.2026');
   const p2p = await open(page, 'p2p');
-  await expect(p2p.locator('.row-main').first()).toContainText('подписка, мес.: 3');
+  await expect(p2p.locator('.row-main').first()).toContainText('мес.: 3');
   await button(p2p, MAIL.email).click();
   await expect(page.locator('.user-detail h2')).toHaveText(MAIL.email);
   // Писать такому клиенту некуда: чата с ботом нет.

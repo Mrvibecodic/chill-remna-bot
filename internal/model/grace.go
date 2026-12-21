@@ -30,6 +30,9 @@ type GraceConfig struct {
 type AdminWebGrace struct {
 	GraceConfig
 	Active int `json:"active"`
+	// Итоги грейсов за 30 дней и за всё время; nil — не прочитались.
+	Stats30  *AdminGraceStats `json:"stats_30,omitempty"`
+	StatsAll *AdminGraceStats `json:"stats_all,omitempty"`
 }
 
 // GraceDefaultDays — длительность грейса по умолчанию.

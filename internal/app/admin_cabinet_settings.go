@@ -14,6 +14,9 @@ import (
 	"remnabot/internal/model"
 )
 
+// errAdminPasswordOnly — вход по паролю нельзя выключить: другого входа нет.
+var errAdminPasswordOnly = errors.New("сначала включите вход через Telegram новым способом")
+
 var adminCabinetLoginPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{3,64}$`)
 
 // AdminCabinetAccess returns a snapshot for the separate administrative web
@@ -100,7 +103,7 @@ func (a *App) showAdminCabinetSettings(ctx context.Context, chatID int64, note s
 		}
 		return "❌"
 	}
-	text := i18n.T(lang, "adminweb.status", on(cfg.Enabled), on(cfg.Telegram), on(cfg.Login != ""), on(cfg.PasswordHash != ""))
+	text := i18n.T(lang, "adminweb.status", on(cfg.Enabled), on(cfg.Telegram), on(!cfg.PasswordOff), on(cfg.Login != ""), on(cfg.PasswordHash != ""))
 	a.mu.Lock()
 	base := ""
 	if a.botCfg != nil {
@@ -116,6 +119,7 @@ func (a *App) showAdminCabinetSettings(ctx context.Context, chatID int64, note s
 	}
 	a.sendKB(ctx, chatID, text, [][]models.InlineKeyboardButton{
 		{btn(i18n.T(lang, "adminweb.access", on(cfg.Enabled)), "menu:adminwebtoggle"), btn(i18n.T(lang, "adminweb.telegram", on(cfg.Telegram)), "menu:adminwebtg")},
+		{btn(i18n.T(lang, "adminweb.password_login", on(!cfg.PasswordOff)), "menu:adminwebpwd")},
 		{btn(i18n.T(lang, "adminweb.set_login"), "menu:adminweblogin"), btn(i18n.T(lang, "adminweb.set_password"), "menu:adminwebpass")},
 		{btn(i18n.T(lang, "adminweb.set_path"), "menu:adminwebpath")},
 		{btn(i18n.T(lang, "adminweb.revoke"), "menu:adminweblogout")},
@@ -144,7 +148,7 @@ func (a *App) adminCabinetAction(ctx context.Context, chatID int64, action strin
 	err := a.editAdminCabinet(ctx, func(c *model.AdminCabinetConfig) error {
 		switch action {
 		case "toggle":
-			if !c.Enabled && !c.Telegram && (c.Login == "" || c.PasswordHash == "") {
+			if !c.Enabled && !c.Telegram && !c.PasswordLogin() {
 				return errors.New("сначала задайте логин и пароль или включите Telegram")
 			}
 			c.Enabled = !c.Enabled
@@ -152,9 +156,16 @@ func (a *App) adminCabinetAction(ctx context.Context, chatID int64, action strin
 			c.Telegram = !c.Telegram
 			// Последний способ входа выключен — выключаем и доступ, иначе
 			// экран показывал бы «Доступ ✅» при кабинете, куда не войти.
-			if !c.Telegram && (c.Login == "" || c.PasswordHash == "") {
+			if !c.Telegram && !c.PasswordLogin() {
 				c.Enabled = false
 			}
+		case "pwd":
+			// Прежний виджет Telegram в админке кнопку не показывает: без
+			// нового способа страница входа осталась бы пустой.
+			if !c.PasswordOff && (!c.Telegram || !a.CabinetTGLoginNew()) {
+				return errAdminPasswordOnly
+			}
+			c.PasswordOff = !c.PasswordOff
 		case "logout":
 		default:
 			return errors.New("неизвестное действие")
@@ -165,6 +176,9 @@ func (a *App) adminCabinetAction(ctx context.Context, chatID int64, action strin
 	note := "adminweb.saved"
 	if err != nil {
 		note = "adminweb.save_failed"
+	}
+	if errors.Is(err, errAdminPasswordOnly) {
+		note = "adminweb.password_only"
 	}
 	a.showAdminCabinetSettings(ctx, chatID, i18n.T(lang, note))
 }

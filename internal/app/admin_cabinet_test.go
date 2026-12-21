@@ -43,7 +43,7 @@ func TestAdminSystemStatusWithoutPanel(t *testing.T) {
 	a, _, _ := newTestApp(t)
 	a.botCfg = &model.BotConfig{Installed: true, DBKind: model.DBSQLite}
 	status := a.AdminWebSystemStatus(context.Background())
-	if !status.Configured || status.Database != model.DBSQLite || status.PanelAvailable || status.Resources == "" {
+	if !status.Configured || status.Database != model.DBSQLite || status.PanelAvailable || status.Resources.Cores == 0 || status.Resources.MemoryUsed == 0 || status.Resources.MemoryScope == "" {
 		t.Fatalf("status=%+v", status)
 	}
 }
@@ -496,7 +496,7 @@ func TestAdminInvitesCreateAndRevoke(t *testing.T) {
 	a.botCfg = &model.BotConfig{}
 	a.botUser = "testbot"
 	ctx := context.Background()
-	inv, link, err := a.AdminWebCreateInvite(ctx, 2, 3)
+	inv, link, err := a.AdminWebCreateInvite(ctx, 2, 3, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +510,7 @@ func TestAdminInvitesCreateAndRevoke(t *testing.T) {
 	if err != nil || got == nil || !got.Revoked {
 		t.Fatalf("invite=%+v err=%v", got, err)
 	}
-	if _, _, err = a.AdminWebCreateInvite(ctx, -1, 3); err == nil {
+	if _, _, err = a.AdminWebCreateInvite(ctx, -1, 3, ""); err == nil {
 		t.Fatal("negative days accepted")
 	}
 }

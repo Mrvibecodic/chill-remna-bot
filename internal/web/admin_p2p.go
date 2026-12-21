@@ -54,7 +54,7 @@ func (s *Server) handleAdminP2PList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, err := p.AdminWebP2PPending(r.Context())
+	items, err := p.AdminWebP2PPending(adminLangCtx(r))
 	if err != nil {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return

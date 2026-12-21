@@ -41,7 +41,7 @@ var telegramAuditedActions = map[string]bool{
 	"acc:mode": true, "acc:close": true, "acc:ref": true, "acc:revoke": true, "acc:del": true,
 	"wal:topup": true, "wal:forecast": true, "leg:menu": true, "leg:buy": true, "leg:start": true, "leg:pay": true, "leg:resetok": true,
 	"pr:del": true, "pr:off": true, "pr:on": true, "menu:miniapptoggle": true, "menu:mailtoggle": true, "menu:mailmode": true, "menu:mailtls": true, "menu:cablogout": true,
-	"sec:reset": true, "menu:adminwebtoggle": true, "menu:adminwebtg": true, "menu:adminweblogout": true,
+	"sec:reset": true, "menu:adminwebtoggle": true, "menu:adminwebtg": true, "menu:adminwebpwd": true, "menu:adminweblogout": true,
 	"menu:cabtoggle": true, "menu:cabapptg": true, "menu:cabappem": true, "menu:cabfp": true, "menu:cabtgl": true, "menu:cabchatvis": true,
 	"botlang:ru": true, "botlang:en": true,
 	"mbt:top": true, "mbt:delok": true, "mbt:k": true, "mbt:a": true, "mbt:s": true, "mbt:h": true, "mbt:r": true, "mbt:up": true, "mbt:dn": true,
@@ -205,5 +205,10 @@ func (a *App) AdminWebAudit(ctx context.Context, page int) ([]model.AdminAuditEn
 	if st == nil {
 		return nil, 0, errors.New("storage unavailable")
 	}
-	return st.ListAdminAudit(ctx, 20, page*20)
+	items, total, err := st.ListAdminAudit(ctx, 20, page*20)
+	if err != nil {
+		return nil, 0, err
+	}
+	a.auditActors(ctx, st, items)
+	return items, total, nil
 }

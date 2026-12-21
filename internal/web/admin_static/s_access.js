@@ -66,10 +66,12 @@ const whitelistPartialMessage = 'Изменения применены част�
   // Приглашения.
   const inviteDays = h('input', {type: 'number', min: '0', value: '0', inputMode: 'numeric', 'aria-label': t('Срок в днях')});
   const inviteUses = h('input', {type: 'number', min: '0', value: '0', inputMode: 'numeric', 'aria-label': t('Число использований')});
+  const inviteNote = h('input', {maxLength: 200, autocomplete: 'off', placeholder: t('Например, Саша с работы')});
   const inviteCreate = button(t('Создать приглашение'), null, 'btn');
   const inviteList = h('div', {class: 'list'});
   const invitesCard = h('div', {class: 'cols with-aside'},
     h('div', {class: 'col'}, group(t('Создать приглашение'), null, fields(field(t('Срок в днях (0 — без ограничения)'), inviteDays), field(t('Число использований (0 — без ограничения)'), inviteUses)),
+      field(t('Кому выдано'), inviteNote, t('Видно только в кабинете.')),
       h('div', {class: 'actions'}, inviteCreate))),
     h('div', {class: 'col'}, card(inviteList)));
   async function loadInvites() {
@@ -79,13 +81,11 @@ const whitelistPartialMessage = 'Изменения применены част�
       const ended = inv.Revoked ? t('отозвано') : inv.ExpiresAt && new Date(inv.ExpiresAt) <= new Date() ? t('срок истёк')
         : inv.MaxUses > 0 && inv.Used >= inv.MaxUses ? t('использовано') : '';
       const info = h('div', {class: 'row-main'},
-        h('b', {text: inv.Code}),
+        h('b', {text: inv.Code + (inv.Note ? ' · ' + inv.Note : '')}),
         h('span', {class: ended ? 'pill mut' : 'pill good', text: ended || t('действует')}),
         h('span', {class: 'muted', text: t('Использовано: ') + inv.Used + '/' + (inv.MaxUses || '∞') + t(' · срок: ') + (inv.ExpiresAt ? dateTime(inv.ExpiresAt) : t('без ограничения'))}));
-      if (d.bot_username) {
-        info.append(h('a', {href: 'https://t.me/' + encodeURIComponent(d.bot_username) + '?start=inv_' + encodeURIComponent(inv.Code), target: '_blank', rel: 'noopener noreferrer', text: t('Ссылка')}));
-      }
       const controls = h('div', {class: 'actions'});
+      if (d.bot_username && !ended) controls.append(copyButton(t('Скопировать ссылку'), 'https://t.me/' + encodeURIComponent(d.bot_username) + '?start=inv_' + encodeURIComponent(inv.Code)));
       for (const [action, label] of [['revoke', 'Отозвать'], ['delete', 'Удалить']]) {
         controls.append(button(t(label), async () => {
           if (!await uiConfirm(t(label) + t(' приглашение ') + inv.Code + '?', {ok: t(label), danger: true})) return;
@@ -98,7 +98,7 @@ const whitelistPartialMessage = 'Изменения применены част�
         }, 'btn sec sm' + (action === 'delete' ? ' danger-text' : '')));
       }
       controls.append(button(t('Использования'), () => showHistoryPage(t('Номер страницы использований'),
-        '/api/admin/invites/' + encodeURIComponent(inv.Code) + '/uses?page=', u => u.id + ' · ' + dateTime(u.created_at), t('Не удалось загрузить список.')), 'btn sec sm'));
+        '/api/admin/invites/' + encodeURIComponent(inv.Code) + '/uses?page=', u => personName(u.user || {id: u.id}) + ' (' + u.id + ') · ' + dateTime(u.created_at), t('Не удалось загрузить список.')), 'btn sec sm'));
       inviteList.append(h('div', {class: 'row'}, info, controls));
     }
     if (!(d.items || []).length) inviteList.append(muted(t('Приглашений нет.')));
@@ -108,13 +108,14 @@ const whitelistPartialMessage = 'Изменения применены част�
     inviteCreate.disabled = true;
     let d;
     try {
-      d = await request('/api/admin/invites', {days: Number(inviteDays.value), uses: Number(inviteUses.value)});
+      d = await request('/api/admin/invites', {days: Number(inviteDays.value), uses: Number(inviteUses.value), note: inviteNote.value.trim()});
     } catch (e) {
       uiAlert(t('Не удалось создать приглашение.'));
       return;
     } finally {
       inviteCreate.disabled = false;
     }
+    inviteNote.value = '';
     uiAlert(t('Создано: ') + (d.link || d.invite?.Code || ''));
     await loadInvites().catch(() => { inviteList.textContent = t('Приглашение создано, но список не обновился. Обновите страницу.'); });
   };

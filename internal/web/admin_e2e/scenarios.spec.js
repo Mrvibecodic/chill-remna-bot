@@ -1,7 +1,7 @@
 // Сценарии исправлений этапов 1–5 на уровне страницы. Проходят и на прежней
 // странице (ADMIN_PAGE=old ADMIN_OLD_HTML=…), и на новой.
 const {test} = require('@playwright/test');
-const {MODE, start, open, expect, PLAN} = require('./harness');
+const {MODE, setup, start, open, expect, PLAN} = require('./harness');
 
 test.beforeEach(({}, info) => {
   test.skip(MODE === 'old' && info.project.name !== 'desktop', 'прежняя страница проверяется на ПК');
@@ -27,6 +27,73 @@ test('вход по паролю, затем запросы несут CSRF се
   await button(legal, 'Сохранить документы').click();
   await expect.poll(() => api.posts('/api/admin/legal').length).toBe(1);
   expect(api.posts('/api/admin/legal')[0].headers['x-admin-csrf']).toBe('csrf-1');
+});
+
+const TG_ONLY = {json: {telegram: true, password: false, client_id: 123456}};
+const TG_SCRIPT = 'https://oauth.telegram.org/js/telegram-login.js';
+const tgScript = page => page.route(TG_SCRIPT, route => route.fulfill({contentType: 'text/javascript',
+  body: `window.Telegram = {Login: {auth: (o, done) => done({id_token: 'a.b.c'})}};`}));
+
+test('вход по паролю выключен: на странице одна основная кнопка Telegram', async ({page}) => {
+  test.skip(MODE === 'old', 'только новая страница');
+  let signedIn = false;
+  const api = await setup(page, {routes: {
+    'GET /api/admin/session': () => (signedIn ? {json: {csrf_token: 'csrf-1', expires_at: '2030-01-01T00:00:00Z'}} : {status: 401, json: {}}),
+    'GET /api/admin/config': TG_ONLY,
+    'POST /api/admin/auth/telegram': () => { signedIn = true; return {json: {}}; },
+  }});
+  await tgScript(page);
+  await page.goto('/admin/');
+  const telegram = button(page, 'Войти через Telegram');
+  await expect(telegram).toBeVisible();
+  await expect(telegram).not.toHaveClass(/\bsec\b/);
+  for (const id of ['#username', '#password', '#signin']) await expect(page.locator(id)).toBeHidden();
+  await expect(page.locator('#login h1')).toHaveCount(0);
+  await telegram.click();
+  await expect(page.locator('#app')).toBeVisible();
+  expect(api.posts('/api/admin/auth/telegram')[0].body.id_token).toBe('a.b.c');
+  expect(api.errors).toEqual([]);
+});
+
+test('вход по паролю выключен, а Telegram недоступен: страница объясняет, что делать', async ({page}) => {
+  test.skip(MODE === 'old', 'только новая страница');
+  let config = TG_ONLY;
+  const api = await setup(page, {routes: {'GET /api/admin/session': {status: 401, json: {}}, 'GET /api/admin/config': () => config}});
+  const note = page.getByText('Вход через Telegram недоступен. Вход по паролю можно включить в боте.');
+  // Скрипт Telegram не загрузился (заглушка его не отдаёт).
+  await page.goto('/admin/');
+  await expect(note).toBeVisible();
+  // В боте вернули прежний способ входа.
+  config = {json: {telegram: true, password: false, client_id: 0, bot_username: 'bot'}};
+  await page.reload();
+  await expect(note).toBeVisible();
+  expect(api.errors).toEqual([]);
+});
+
+test('пароль выключили при открытой админке: окно повторного входа уже без полей', async ({page}) => {
+  test.skip(MODE === 'old', 'только новая страница');
+  let alive = false;
+  let config = {json: {telegram: true, password: true, client_id: 123456}};
+  const api = await setup(page, {routes: {
+    'GET /api/admin/session': () => (alive ? {json: {csrf_token: 'csrf-1', expires_at: '2030-01-01T00:00:00Z'}} : {status: 401, json: {}}),
+    'GET /api/admin/config': () => config,
+    'GET /api/admin/payments': () => (alive ? {json: {items: [], total: 0}} : {status: 401, json: {}}),
+    'POST /api/admin/auth/password': () => { alive = true; return {json: {}}; },
+  }});
+  await tgScript(page);
+  await page.goto('/admin/');
+  await expect(button(page, 'Войти через Telegram')).toHaveClass(/\bsec\b/);
+  await page.locator('#username').fill('admin');
+  await page.locator('#password').fill('secret');
+  await page.locator('#signin').click();
+  await expect(page.locator('#app')).toBeVisible();
+  alive = false;
+  config = TG_ONLY;
+  await page.evaluate(() => openSection('payments'));
+  const login = page.locator('dialog.relogin');
+  await expect(login.getByRole('button', {name: 'Войти через Telegram'})).toHaveCount(1);
+  await expect(login.locator('#password')).toBeHidden();
+  expect(api.errors).toEqual([]);
 });
 
 test('этап 5: запоздалый ответ поиска не заменяет список', async ({page}) => {

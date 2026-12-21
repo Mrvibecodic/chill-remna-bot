@@ -601,9 +601,17 @@ type panelUser struct {
 	// как и у usedTrafficBytes.
 	LifetimeUsedTrafficBytes int64 `json:"lifetimeUsedTrafficBytes"`
 	UserTraffic              struct {
-		UsedTrafficBytes         int64 `json:"usedTrafficBytes"`
-		LifetimeUsedTrafficBytes int64 `json:"lifetimeUsedTrafficBytes"`
+		UsedTrafficBytes         int64  `json:"usedTrafficBytes"`
+		LifetimeUsedTrafficBytes int64  `json:"lifetimeUsedTrafficBytes"`
+		OnlineAt                 string `json:"onlineAt"`
+		FirstConnectedAt         string `json:"firstConnectedAt"`
+		LastConnectedNodeUUID    string `json:"lastConnectedNodeUuid"`
 	} `json:"userTraffic"`
+	// Плоские поля активности — у панелей до появления userTraffic.
+	OnlineAt         string `json:"onlineAt"`
+	FirstConnectedAt string `json:"firstConnectedAt"`
+	SubLastOpenedAt  string `json:"subLastOpenedAt"`
+	SubLastUserAgent string `json:"subLastUserAgent"`
 	// LastTrafficResetAt — момент, когда панель в последний раз обнулила
 	// счётчик периода. Единственный ТОЧНЫЙ признак того, что период
 	// сменился: сравнивать сам счётчик бесполезно, он и так бывает нулём.
@@ -688,6 +696,14 @@ type PanelUser struct {
 	TrafficResetAt string
 	// ShortUUID identifies the user's subscription page.
 	ShortUUID string
+	// Активность: когда клиент был в сети, первое подключение, последняя
+	// нода; у старых панелей — когда и каким клиентом открывалась подписка.
+	// Пусто — панель не знает или не отдаёт.
+	OnlineAt         string
+	FirstConnectedAt string
+	LastNodeUUID     string
+	SubOpenedAt      string
+	SubUserAgent     string
 	// ID is the numeric identifier (panel 3.0.0+); UUID is the pre-3.0.0 one.
 	// Ref is whichever of them this panel actually understands.
 	ID  int64
@@ -735,6 +751,11 @@ func toPanelUser(u *panelUser) *PanelUser {
 		TrafficUsed:         u.usedBytes(),
 		TrafficLifetime:     u.lifetimeBytes(),
 		TrafficResetAt:      u.LastTrafficResetAt,
+		OnlineAt:            firstNonEmpty(u.UserTraffic.OnlineAt, u.OnlineAt),
+		FirstConnectedAt:    firstNonEmpty(u.UserTraffic.FirstConnectedAt, u.FirstConnectedAt),
+		LastNodeUUID:        u.UserTraffic.LastConnectedNodeUUID,
+		SubOpenedAt:         u.SubLastOpenedAt,
+		SubUserAgent:        u.SubLastUserAgent,
 	}
 	if external, known := u.externalSquad(); known {
 		p.ExternalSquad = &external
@@ -1137,6 +1158,9 @@ type AddSubInfo struct {
 	Limit     int64
 	Used      int64
 	Exhausted bool
+	// ExpireAt и URL — срок и ссылка доп-подписки (для карточки в веб-админке).
+	ExpireAt string
+	URL      string
 }
 
 // AddSubStatus returns B's traffic/status snapshot. ok=false when the user has
@@ -1153,6 +1177,8 @@ func (c *Client) AddSubStatus(ctx context.Context, telegramID int64, suffix stri
 		Status:   u.Status,
 		Limit:    u.TrafficLimit,
 		Used:     u.TrafficUsed,
+		ExpireAt: u.ExpireAt,
+		URL:      u.SubscriptionURL,
 	}
 	info.Exhausted = info.Limit > 0 && info.Used >= info.Limit
 	return info, true

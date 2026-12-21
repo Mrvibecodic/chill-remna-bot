@@ -144,8 +144,8 @@ func (a *App) AdminWebInvites(ctx context.Context) ([]model.Invite, error) {
 	}
 	return st.ListInvites(ctx)
 }
-func (a *App) AdminWebCreateInvite(ctx context.Context, days, uses int) (model.Invite, string, error) {
-	inv, err := a.createInviteCore(ctx, days, uses)
+func (a *App) AdminWebCreateInvite(ctx context.Context, days, uses int, note string) (model.Invite, string, error) {
+	inv, err := a.createInviteNote(ctx, days, uses, note)
 	if err != nil {
 		return model.Invite{}, "", err
 	}

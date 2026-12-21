@@ -153,6 +153,46 @@ func TestAdminCabinetTelegramOffWithoutPasswordClosesAccess(t *testing.T) {
 	}
 }
 
+func TestAdminCabinetPasswordLoginSwitch(t *testing.T) {
+	a, messenger, _ := bkTestApp(t)
+	ctx := context.Background()
+	id := a.cfg.AdminID
+	if err := a.editAdminCabinet(ctx, func(c *model.AdminCabinetConfig) error {
+		c.Login, c.PasswordHash, c.Enabled = "admin", "hash", true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	press := func() model.AdminCabinetConfig {
+		a.handleCallback(ctx, cb(id, "menu:adminwebpwd"))
+		cfg, _ := a.AdminCabinetAccess()
+		return cfg
+	}
+	if press().PasswordOff {
+		t.Fatal("password switched off without Telegram")
+	}
+	a.handleCallback(ctx, cb(id, "menu:adminwebtg"))
+	if press().PasswordOff || !strings.Contains(messenger.joined(), "новый способ входа") {
+		t.Fatal("password switched off with the old widget")
+	}
+	a.botCfg.Cabinet.TGLoginNew = true
+	if cfg := press(); !cfg.PasswordOff || !cfg.Enabled || cfg.Login != "admin" || cfg.PasswordHash != "hash" || cfg.PasswordLogin() {
+		t.Fatalf("password not switched off: %+v", cfg)
+	}
+	if !strings.Contains(messenger.joined(), "Вход по паролю: ❌\nЗадано: логин ✅ · пароль ✅") {
+		t.Fatal("status does not show that the password is off")
+	}
+	if cfg := press(); cfg.PasswordOff || !cfg.PasswordLogin() {
+		t.Fatalf("password not switched back on: %+v", cfg)
+	}
+	// Выключен последний способ входа — закрывается и доступ.
+	press()
+	a.handleCallback(ctx, cb(id, "menu:adminwebtg"))
+	if cfg, _ := a.AdminCabinetAccess(); cfg.Enabled || cfg.Telegram {
+		t.Fatalf("access stayed on without any sign-in method: %+v", cfg)
+	}
+}
+
 func TestAdminWebBotLanguageValidationAndRollback(t *testing.T) {
 	store := &adminConfigStore{}
 	a := &App{store: store, botCfg: &model.BotConfig{Language: "ru"}}

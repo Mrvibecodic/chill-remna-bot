@@ -14,6 +14,7 @@ type AdminCabinet interface {
 	adminAddSubSyncProvider
 	adminAnalyticsPeriodProvider
 	adminAnalyticsProvider
+	adminAuditFilterProvider
 	adminAuditProvider
 	adminBackupProvider
 	adminBannersProvider
@@ -38,6 +39,7 @@ type AdminCabinet interface {
 	adminMiniAppProvider
 	adminMoyNalogProvider
 	adminP2PAmountProvider
+	adminP2PHistoryProvider
 	adminP2PProvider
 	adminP2PSettingsProvider
 	adminPanelLogProvider
@@ -49,6 +51,7 @@ type AdminCabinet interface {
 	adminPaymentLogCSVProvider
 	adminPaymentLogProvider
 	adminPaymentsExternalProvider
+	adminPaymentsFilterProvider
 	adminPaymentsProvider
 	adminPendingCountsProvider
 	adminPlanAccessProvider
@@ -96,13 +99,15 @@ type AdminCabinet interface {
 	adminUserDeviceLimitProvider
 	adminUserExpiryProvider
 	adminUserExternalSquadProvider
+	adminUserInsightsProvider
 	adminUserOpsProvider
 	adminUserPaymentsProvider
 	adminUserPlanAccessProvider
 	adminUserSquadsProvider
 	adminUserTorrentProvider
 	adminUserTrafficProvider
-	adminUsersProvider
+	adminUserRefsProvider
+	adminUsersListProvider
 	adminWalletProvider
 	adminWebUIProvider
 	adminWebhookGuideProvider

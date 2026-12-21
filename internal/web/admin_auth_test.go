@@ -1082,6 +1082,15 @@ func TestAdminPasswordSessionAndRevocation(t *testing.T) {
 	if got := check(); got != http.StatusUnauthorized {
 		t.Fatalf("revoked session: %d", got)
 	}
+	p.cfg.PasswordOff = true
+	if w := login("https://example.test", body); w.Code != http.StatusUnauthorized {
+		t.Fatalf("password accepted while switched off: %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	s.handleAdminConfig(w, httptest.NewRequest(http.MethodGet, "https://example.test/api/admin/config", nil))
+	if !strings.Contains(w.Body.String(), `"password":false`) {
+		t.Fatalf("login page not told that the password is off: %s", w.Body.String())
+	}
 }
 
 func TestAdminRequestRequiresHTTPSAndOrigin(t *testing.T) {

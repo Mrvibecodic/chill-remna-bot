@@ -5,9 +5,9 @@ import (
 	"errors"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
+	"remnabot/internal/i18n"
 	"remnabot/internal/model"
 	"remnabot/internal/storage"
 )
@@ -128,39 +128,7 @@ func listOrSearchUsers(ctx context.Context, st storage.Storage, query string, li
 
 // AdminWebUsers — страница списка пользователей: поиск и отбор по состоянию.
 func (a *App) AdminWebUsers(ctx context.Context, query, filter string, page int) ([]model.AdminWebUser, int, error) {
-	if page < 0 || page > 100000 || len(query) > 200 || !validUsersFilter(filter) {
-		return nil, 0, errors.New("invalid query")
-	}
-	st := a.storeRef()
-	if st == nil {
-		return nil, 0, errors.New("storage unavailable")
-	}
-	states, err := a.userStates(ctx, st)
-	if err != nil {
-		return nil, 0, err
-	}
-	query = strings.TrimSpace(query)
-	users, total, err := filteredUsers(ctx, a, st, states, query, filter, page)
-	if err != nil {
-		return nil, 0, err
-	}
-	ids := make([]int64, len(users))
-	for i := range users {
-		ids[i] = users[i].TelegramID
-	}
-	contacts, err := st.UserContacts(ctx, ids)
-	if err != nil {
-		return nil, 0, err
-	}
-	out := make([]model.AdminWebUser, 0, len(users))
-	for i := range users {
-		u := &users[i]
-		out = append(out, model.AdminWebUser{
-			ID: strconv.FormatInt(u.TelegramID, 10), Username: u.Username, Name: u.FirstName, Email: contacts[u.TelegramID].Email,
-			Blocked: u.Blocked, SubscriptionExpires: u.SubExpireAt, Trial: u.NotifyKind == "trial", GraceUntil: states.graces[u.TelegramID],
-		})
-	}
-	return out, total, nil
+	return a.AdminWebUsersList(ctx, model.AdminUsersQuery{Query: query, Filter: filter, Page: page})
 }
 
 func filteredUsers(ctx context.Context, a *App, st storage.Storage, states *userStates, query, filter string, page int) ([]model.User, int, error) {
@@ -215,12 +183,27 @@ func (a *App) adminPayments(ctx context.Context, st storage.Storage, payments []
 		ids[i] = payments[i].TelegramID
 	}
 	ref := a.userRefs(ctx, st, ids)
+	lang := i18n.ContextLanguage(ctx, a.botLang())
+	names := map[string]string{}
 	out := make([]model.AdminWebPayment, 0, len(payments))
-	for _, p := range payments {
+	for i := range payments {
+		p := &payments[i]
 		out = append(out, model.AdminWebPayment{ID: strconv.FormatInt(p.ID, 10), User: ref(p.TelegramID), Method: p.Method,
-			Amount: p.Amount, Status: p.Status, CreatedAt: p.CreatedAt})
+			Amount: p.Amount, Status: p.Status, CreatedAt: p.CreatedAt, Kind: adminPayKind(p), PlanName: a.payPlanName(ctx, lang, p.Snapshot, names)})
 	}
 	return out
+}
+
+// adminPayKind — вид записи журнала платежей для веб-админки.
+func adminPayKind(p *model.Payment) string {
+	kind := payKindOf(p)
+	switch {
+	case p.Comment == packRefundComment:
+		return "pack_refund"
+	case payIsPack(p) && kind != payKindGrant:
+		return "pack"
+	}
+	return [...]string{"subscription", "topup", "trial", "grant", "balance"}[kind]
 }
 
 // AdminWebPendingCounts — счётчики заявок для меню: дешевле, чем три списка.

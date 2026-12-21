@@ -7,7 +7,27 @@
   const panelLogBody = h('div', {class: 'log'});
   const panelLogRefresh = button(t('Обновить'), null, 'btn sec');
   const panelLogClear = button(t('Очистить журнал'), null, 'btn sec danger-text');
-  const panelLogCard = toolGroup(t('Запросы к панели'), t('Последние запросы; параметры запроса и текст ошибок скрыты.'), [panelLogRefresh, panelLogClear], panelLogBody);
+  const panelLogErrors = checkbox(t('Только ошибки'));
+  const panelLogCard = toolGroup(t('Запросы к панели'), t('Последние запросы; параметры запроса и текст ошибок скрыты.'), [panelLogRefresh, panelLogClear],
+    switches(panelLogErrors.wrap), panelLogBody);
+  let panelLogItems = [];
+  // Строки журнала с учётом отбора «только ошибки».
+  function showPanelLog() {
+    const items = panelLogErrors.input.checked ? panelLogItems.filter(entry => entry.failed || Number(entry.status) >= 400) : panelLogItems;
+    panelLogBody.replaceChildren();
+    if (!items.length) {
+      panelLogBody.append(muted(panelLogItems.length ? t('Ошибок нет.') : t('Журнал пуст.')));
+      return;
+    }
+    for (const entry of items) {
+      const status = entry.failed ? t(panelLogErrorLabels.get(entry.error_kind) || 'Ошибка соединения') : entry.status;
+      panelLogBody.append(h('div', {class: 'log-row' + (entry.failed || Number(entry.status) >= 400 ? ' bad' : '')},
+        h('span', {class: 'mono', text: dateTime(entry.time)}),
+        h('span', {class: 'mono', text: entry.method + ' ' + entry.path}),
+        h('b', {text: String(status)}), h('span', {class: 'muted', text: entry.duration_ms + t(' мс')})));
+    }
+  }
+  panelLogErrors.input.onchange = showPanelLog;
   const panelLogErrorLabels = new Map([['canceled', 'Запрос отменён'], ['timeout', 'Тайм-аут соединения'], ['dns', 'Ошибка DNS'], ['tls', 'Ошибка TLS'], ['refused', 'Соединение отклонено'], ['network', 'Сетевая ошибка']]);
   async function loadPanelLog() {
     const d = await request('/api/admin/panel-log');
@@ -17,17 +37,8 @@
       panelLogBody.append(muted(t('Панель не настроена.')));
       return;
     }
-    if (!d.items.length) {
-      panelLogBody.append(muted(t('Журнал пуст.')));
-      return;
-    }
-    for (const entry of d.items) {
-      const status = entry.failed ? t(panelLogErrorLabels.get(entry.error_kind) || 'Ошибка соединения') : entry.status;
-      panelLogBody.append(h('div', {class: 'log-row' + (entry.failed || Number(entry.status) >= 400 ? ' bad' : '')},
-        h('span', {class: 'mono', text: dateTime(entry.time)}),
-        h('span', {class: 'mono', text: entry.method + ' ' + entry.path}),
-        h('b', {text: String(status)}), h('span', {class: 'muted', text: entry.duration_ms + t(' мс')})));
-    }
+    panelLogItems = d.items || [];
+    showPanelLog();
   }
   const reloadPanelLog = () => loadPanelLog().catch(() => { panelLogBody.textContent = t('Не удалось загрузить журнал.'); });
   panelLogRefresh.onclick = reloadPanelLog;
@@ -711,34 +722,52 @@
   section({id: 'rsimport', group: 'system', title: 'Импорт Remnashop', icon: 'upload', cards: [rsCard]});
 }
 
+// Строка журнала действий администратора: время, что сделано, кто и итог.
+// Нужна и разделу «Аудит», и карточке пользователя.
+function auditRow(e) {
+  // Бот записывает и простой факт запроса (0), и принятую к исполнению операцию.
+  const status = Number(e.status);
+  const result = status === 207 ? t('частично выполнено') : status >= 400 ? t('ошибка') : status === 202 || !status ? t('запрошено') : t('выполнено');
+  return h('div', {class: 'log-row' + (status >= 400 ? ' bad' : '')},
+    h('span', {class: 'mono', text: dateTime(e.created_at)}),
+    h('b', {title: e.action}, auditLabel(e.action), e.target ? auditTarget(e) : ''),
+    h('span', {class: 'muted'}, (e.source === 'telegram' ? 'Telegram' : t('веб')) + t(' · администратор '), e.actor ? personLink(e.actor) : e.actor_id, ' · ' + result));
+}
+
 {
   // Журнал административных действий.
   const auditList = h('div', {class: 'log'});
   const auditPages = pager(() => reloadAudit());
   const auditRefresh = button(t('Обновить'), null, 'btn sec');
+  const auditSource = h('select', {'aria-label': t('Где сделано')}, option('', t('Веб и Telegram')), option('web', t('Только веб')), option('telegram', t('Только Telegram')));
+  const auditFrom = h('input', {type: 'date', 'aria-label': t('С даты')});
+  const auditTo = h('input', {type: 'date', 'aria-label': t('По дату')});
   const auditCard = toolGroup(t('Действия администратора'), t('Журнал показывает результат действий в вебе и поддерживаемых действий в Telegram. Для остальных действий Telegram показан факт запроса.'),
-    [auditRefresh], auditList, auditPages.el);
+    [auditRefresh], h('div', {class: 'filters'}, auditSource, field(t('С даты'), auditFrom), field(t('По дату'), auditTo)),
+    muted(t('Даты — по московскому времени.')), auditList, auditPages.el);
+  for (const input of [auditSource, auditFrom, auditTo]) {
+    input.onchange = () => {
+      auditPages.page = 0;
+      reloadAudit();
+    };
+  }
   const auditSeq = sequence();
   async function loadAudit() {
     const current = auditSeq(), page = auditPages.page;
+    if (auditFrom.value && auditTo.value && auditFrom.value > auditTo.value) {
+      auditList.textContent = t('Укажите корректный период.');
+      return;
+    }
+    const filter = [['source', auditSource.value], ['from', auditFrom.value], ['to', auditTo.value]].filter(([, v]) => v).map(([k, v]) => '&' + k + '=' + encodeURIComponent(v)).join('');
     let d;
     try {
-      d = await request('/api/admin/audit?page=' + page);
+      d = await request('/api/admin/audit?page=' + page + filter);
     } catch (e) {
       if (current()) throw e;
       return;
     }
     if (!current()) return;
-    auditList.replaceChildren();
-    for (const e of d.items || []) {
-      // Бот записывает и простой факт запроса (0), и принятую к исполнению операцию.
-      const status = Number(e.status);
-      const result = status === 207 ? t('частично выполнено') : status >= 400 ? t('ошибка') : status === 202 || !status ? t('запрошено') : t('выполнено');
-      auditList.append(h('div', {class: 'log-row' + (status >= 400 ? ' bad' : '')},
-        h('span', {class: 'mono', text: dateTime(e.created_at)}),
-        h('b', {title: e.action}, auditLabel(e.action), e.target ? auditTarget(e) : ''),
-        h('span', {class: 'muted', text: (e.source === 'telegram' ? 'Telegram' : t('веб')) + t(' · администратор ') + e.actor_id + ' · ' + result})));
-    }
+    auditList.replaceChildren(...(d.items || []).map(auditRow));
     if (!(d.items || []).length) auditList.append(muted(t('Записей нет.')));
     auditPages.show(page, d.total);
   }

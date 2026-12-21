@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-telegram/bot/models"
 
@@ -712,14 +713,21 @@ func (a *App) createInviteUses(ctx context.Context, chatID int64, text string) {
 }
 
 func (a *App) createInviteCore(ctx context.Context, days, uses int) (*model.Invite, error) {
-	if days < 0 || uses < 0 {
+	return a.createInviteNote(ctx, days, uses, "")
+}
+
+// createInviteNote — приглашение с подписью (кому выдано); подпись видит
+// только админ.
+func (a *App) createInviteNote(ctx context.Context, days, uses int, note string) (*model.Invite, error) {
+	note = strings.TrimSpace(note)
+	if days < 0 || uses < 0 || utf8.RuneCountInString(note) > 200 {
 		return nil, errors.New("invalid invite")
 	}
 	st := a.storeRef()
 	if st == nil {
 		return nil, errors.New("storage unavailable")
 	}
-	inv := &model.Invite{Code: newInviteCode(), MaxUses: uses}
+	inv := &model.Invite{Code: newInviteCode(), MaxUses: uses, Note: note}
 	if days > 0 {
 		inv.ExpiresAt = time.Now().UTC().AddDate(0, 0, days).Format(time.RFC3339)
 	}

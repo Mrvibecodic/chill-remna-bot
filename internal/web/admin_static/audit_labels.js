@@ -20,6 +20,7 @@ const AUDIT_ACTIONS = [
   ['Пользователи', 'изменены сквады', 'users/{id}/squads users/{id}/external-squad'],
   ['Пользователи', 'отправлено сообщение', 'users/{id}/message'],
   ['Пользователи', 'изменён баланс', 'users/{id}/balance'],
+  ['Пользователи', 'выгружен список', 'users/export'],
   ['Пользователи', 'изменён допуск к тарифу', 'users/{id}/plan-access usr:pg'],
   ['Пользователи', 'привязан аккаунт панели', 'users/{id}/link input:link_panel'],
   ['Пользователи', 'отвязан аккаунт панели', 'users/{id}/unlink usr:unlinkok'],
@@ -106,7 +107,7 @@ const AUDIT_ACTIONS = [
   ['Мини-приложение и кабинет', 'изменены настройки', 'miniapp user-cabinet menu:miniapptoggle menu:cabtoggle menu:cabapptg menu:cabappem menu:cabfp menu:cabtgl menu:cabchatvis ' +
     'input:cab_chat input:cab_path input:cab_title input:cab_desc input:cab_favicon'],
   ['Мини-приложение и кабинет', 'завершены сеансы клиентов', 'user-cabinet/revoke menu:cablogout'],
-  ['Админ-кабинет', 'изменён вход', 'menu:adminwebtoggle menu:adminwebtg input:adminweb_login input:adminweb_pass input:adminweb_path'],
+  ['Админ-кабинет', 'изменён вход', 'menu:adminwebtoggle menu:adminwebtg menu:adminwebpwd input:adminweb_login input:adminweb_pass input:adminweb_path'],
   ['Админ-кабинет', 'выход', 'logout menu:adminweblogout'],
   ['Импорт Remnashop', 'проверен дамп', 'rsimport/preview'],
   ['Импорт Remnashop', 'импорт', 'rsimport/apply rsimp:apply rsimp:result'],

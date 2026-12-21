@@ -214,7 +214,7 @@ func (s *Server) handleAdminUserPayments(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	d, err := p.AdminWebUserPayments(r.Context(), uid, page)
+	d, err := p.AdminWebUserPayments(adminLangCtx(r), uid, page)
 	if err != nil {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return
@@ -271,16 +271,12 @@ func (s *Server) handleAdminPayments(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		items, total, err := p.AdminWebPaymentsByExternalID(r.Context(), page, externalID)
+		items, total, err := p.AdminWebPaymentsByExternalID(adminLangCtx(r), page, externalID)
 		if err != nil {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "page": page})
-		return
-	}
-	p, ok := adminProvider[adminPaymentsProvider](s, w)
-	if !ok {
 		return
 	}
 	var userID int64
@@ -292,7 +288,16 @@ func (s *Server) handleAdminPayments(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	items, total, err := p.AdminWebPayments(r.Context(), page, userID)
+	if f, filtered := paymentFilter(r); filtered {
+		f.UserID = userID
+		s.handleAdminPaymentsFiltered(w, r, f, page)
+		return
+	}
+	p, ok := adminProvider[adminPaymentsProvider](s, w)
+	if !ok {
+		return
+	}
+	items, total, err := p.AdminWebPayments(adminLangCtx(r), page, userID)
 	if err != nil {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return

@@ -324,6 +324,7 @@ func (a *App) graceCheckLocked(ctx context.Context, g *model.GraceState) bool {
 	if pu == nil {
 		// Учётки больше нет — возвращать нечего.
 		_ = st.DeleteGrace(ctx, tgID)
+		a.logGraceOutcome(ctx, g, model.GraceGone)
 		return true
 	}
 	now := time.Now().UTC()
@@ -349,6 +350,7 @@ func (a *App) graceCheckLocked(ctx context.Context, g *model.GraceState) bool {
 	// чтобы истечение самого грейса не начало его заново.
 	if changed && panelSubAlive(pu.ExpireAt) {
 		_ = st.DeleteGrace(ctx, tgID)
+		a.logGraceOutcome(ctx, g, model.GraceChanged)
 		a.log.Info("грейс завершён: срок изменён", "tg_id", tgID)
 		return true
 	}
@@ -359,6 +361,7 @@ func (a *App) graceCheckLocked(ctx context.Context, g *model.GraceState) bool {
 	}
 	g.EndedAt = now.Format(time.RFC3339)
 	_ = st.SaveGrace(ctx, g)
+	a.logGraceOutcome(ctx, g, model.GraceExpired)
 	a.log.Info("грейс завершён по сроку", "tg_id", tgID)
 	return true
 }
@@ -477,5 +480,6 @@ func (a *App) graceAfterGrant(ctx context.Context, panel *remnawave.Client, g *m
 		}
 	}
 	_ = st.DeleteGrace(ctx, g.TelegramID)
+	a.logGraceOutcome(ctx, g, model.GraceGranted)
 	a.log.Info("грейс завершён выдачей срока", "tg_id", g.TelegramID)
 }

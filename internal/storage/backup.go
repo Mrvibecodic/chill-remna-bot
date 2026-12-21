@@ -78,6 +78,7 @@ var backupTables = []string{
 	"torrent_strikes",
 	"screen_state",
 	"grace_users",
+	"grace_log",
 	"admin_audit",
 }
 

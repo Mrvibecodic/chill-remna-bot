@@ -11,6 +11,7 @@ func (a *App) AdminWebGrace(ctx context.Context) model.AdminWebGrace {
 	out := model.AdminWebGrace{GraceConfig: a.graceCfg()}
 	if st := a.storeRef(); st != nil {
 		out.Active, _ = st.CountActiveGraces(ctx)
+		out.Stats30, out.StatsAll = a.graceStats(ctx, st)
 	}
 	return out
 }

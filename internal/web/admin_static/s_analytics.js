@@ -59,8 +59,11 @@ function revenueChart(days) {
   const custom = h('div', {class: 'inline-form', hidden: true}, field(t('С даты'), from), field(t('По дату'), to), show);
   const status = statusLine();
   const report = h('div');
-  const reportCard = toolGroup(t('Отчёт за период'), t('По московскому времени. Выручка — в рублях, без оплат с баланса: эти деньги уже посчитаны пополнением. Stars и валюта в неё не входят.'),
-    [presets], custom, status, report);
+  const csv = button(t('Скачать CSV'), null, 'btn sec');
+  csv.disabled = true;
+  const reportCard = toolGroup(t('Отчёт за период'), t('По московскому времени. Выручка — в рублях, без оплат с баланса: эти деньги уже посчитаны пополнением. Stars и валюта — отдельной строкой.'),
+    [presets, csv], custom, status, report);
+  let shown = null;
   // Сегодня по Москве, сдвинутое на days назад: ГГГГ-ММ-ДД.
   const moscowDay = days => new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit'}).format(Date.now() - days * 86400000);
   // Сравнение с прошлым периодом: стрелка и проценты.
@@ -69,24 +72,75 @@ function revenueChart(days) {
     const percent = Math.round((now - before) / before * 100);
     return percent === 0 ? t('как в прошлый период') : (percent > 0 ? '▲ ' : '▼ ') + Math.abs(percent) + t('% к прошлому периоду');
   }
+  // Полосы «подпись — доля — значение»: rows — [подпись, число для полосы, текст справа].
+  function bars(rows) {
+    const most = Math.max(...rows.map(([, value]) => value), 1);
+    return h('div', {class: 'bars-h'}, ...rows.map(([label, value, note]) => h('div', {class: 'bar-row'}, h('span', {text: label}),
+      h('div', {class: 'meter'}, h('i', {style: {width: value / most * 100 + '%'}})), h('b', {text: note}))));
+  }
+  const share = (part, whole) => (whole ? Math.round(part / whole * 100) + '%' : '—');
   function showReport(d) {
+    shown = d;
+    csv.disabled = false;
     const was = d.previous;
     const tiles = h('div', {class: 'tiles'});
     for (const [label, now, before, format] of [['Выручка', d.revenue_rub, was.revenue_rub, rub], ['Оплат', d.payments, was.payments], ['Плательщиков', d.payers, was.payers],
       ['Новых клиентов', d.new_clients, was.new_clients], ['Продления и повторные', d.repeat, was.repeat], ['Новых в боте', d.registered, was.registered]]) {
       tiles.append(tile(t(label), format ? format(now) : now, change(now, before)));
     }
+    const methods = d.methods || [];
+    // Средний чек — по оплатам деньгами: покупки с баланса в выручку не входят.
+    const moneyPayments = methods.filter(m => m.method !== 'balance').reduce((sum, m) => sum + m.payments, 0);
+    if (moneyPayments) tiles.append(tile(t('Средний чек'), rub(d.revenue_rub / moneyPayments), t('без покупок с баланса')));
+    if (d.refunds !== undefined) tiles.append(tile(t('Возвраты'), rub(d.refunds_rub), t('платежей: ') + d.refunds));
     const plans = h('div', {class: 'bars-h plan-sales'});
     const most = Math.max(...d.plans.map(p => p.amount_rub), 1);
     for (const p of d.plans) {
       plans.append(h('div', {class: 'bar-row'}, h('span', {text: p.name || t('Тариф не записан')}), h('div', {class: 'meter'}, h('i', {style: {width: p.amount_rub / most * 100 + '%'}})),
         h('b', {text: rub(p.amount_rub) + ' · ' + p.sales})));
     }
+    const extra = [];
+    if (methods.length) {
+      extra.push(h('div', {class: 'sub'}, text('h3', t('Способы оплаты')), muted(t('Выручка в рублях и число оплат за период.')),
+        bars(methods.map(m => [methodName(m.method), m.amount_rub, (m.amount_rub > 0 ? rub(m.amount_rub) + ' · ' : t('оплат: ')) + m.payments]))));
+    }
+    if (d.other?.length) {
+      extra.push(h('div', {class: 'sub'}, text('h3', t('Не в рублях')),
+        h('dl', {class: 'kv'}, ...d.other.flatMap(c => [h('dt', {text: c.currency}), h('dd', {text: c.amount.toLocaleString(adminLocale) + ' · ' + t('оплат: ') + c.payments})]))));
+    }
+    if (d.source_ref !== undefined) {
+      const newTotal = d.source_ref + d.source_invite + d.source_self;
+      extra.push(h('div', {class: 'sub'}, text('h3', t('Клиенты')),
+        h('div', {class: 'tiles'},
+          tile(t('Не продлили'), d.churned, t('срок кончился в периоде, продления нет')),
+          tile(t('Триал → оплата'), d.trials_paid + t(' из ') + d.trials, share(d.trials_paid, d.trials))),
+        newTotal ? h('div', {}, text('h3', t('Откуда новые клиенты')), bars([[t('По реферальной ссылке'), d.source_ref, d.source_ref + ' · ' + share(d.source_ref, newTotal)],
+          [t('По приглашению'), d.source_invite, d.source_invite + ' · ' + share(d.source_invite, newTotal)],
+          [t('Сами'), d.source_self, d.source_self + ' · ' + share(d.source_self, newTotal)]])) : ''));
+    }
     report.replaceChildren(tiles,
       h('div', {class: 'sub'}, text('h3', t('График выручки')), d.revenue_rub > 0 ? revenueChart(d.days) : muted(t('Выручки за период нет.'))),
       h('div', {class: 'sub'}, text('h3', t('Продажи по тарифам')), muted(t('Сумма и число продаж, вместе с покупками с баланса.')), d.plans.length ? plans : muted(t('Покупок за период нет.'))),
+      ...extra,
       d.invalid_dates ? muted(t('Записей с некорректной датой: ') + d.invalid_dates) : '');
   }
+  // Отчёт файлом: итоги, способы оплаты, тарифы и выручка по дням.
+  csv.onclick = () => {
+    const d = shown;
+    if (!d) return;
+    const rows = [[t('Период'), d.from + ' — ' + d.to], [t('Выручка'), d.revenue_rub], [t('Оплат'), d.payments], [t('Плательщиков'), d.payers],
+      [t('Новых клиентов'), d.new_clients], [t('Продления и повторные'), d.repeat], [t('Новых в боте'), d.registered]];
+    if (d.refunds !== undefined) rows.push([t('Возвраты'), d.refunds_rub, d.refunds]);
+    if (d.source_ref !== undefined) {
+      rows.push([t('Не продлили'), d.churned], [t('Триал → оплата'), d.trials_paid, d.trials],
+        [t('По реферальной ссылке'), d.source_ref], [t('По приглашению'), d.source_invite], [t('Сами'), d.source_self]);
+    }
+    rows.push([], [t('Способ'), t('Выручка'), t('Оплат')], ...(d.methods || []).map(m => [methodName(m.method), m.amount_rub, m.payments]));
+    for (const c of d.other || []) rows.push([c.currency, c.amount, c.payments]);
+    rows.push([], [t('Тариф'), t('Сумма'), t('Продаж')], ...d.plans.map(p => [p.name || t('Тариф не записан'), p.amount_rub, p.sales]));
+    rows.push([], [t('Дата'), t('Выручка'), t('Оплат')], ...d.days.map(day => [day.date, day.revenue_rub, day.payments]));
+    downloadCSV('report_' + d.from + '_' + d.to + '.csv', rows);
+  };
   const seq = sequence();
   async function loadReport() {
     const current = seq();
@@ -129,11 +183,11 @@ function revenueChart(days) {
     const d = await request('/api/admin/analytics');
     const tiles = h('div', {class: 'tiles'});
     for (const [label, value] of [['Выручка сегодня', rub(d.today_rub)], ['За 7 дней', rub(d.days_7_rub)], ['За 30 дней', rub(d.days_30_rub)], ['За всё время', rub(d.total_rub)],
-      ['Платежей', d.payments], ['Плательщиков', d.payers], ['Пользователей', d.users], ['Конверсия', Number(d.conversion).toFixed(1) + '%'],
+      ['Платежей', d.payments], ['Плательщиков', d.payers], ['Пользователей', d.users], ['Конверсия за всё время', Number(d.conversion).toFixed(1) + '%'],
       ['Популярный срок, месяцев', d.popular_months || '—'], ['Всего покупок подписки', d.popular_count]]) {
       tiles.append(tile(t(label), value));
     }
-    summary.replaceChildren(tiles, text('h3', t('Способы оплаты')), Object.keys(d.methods || {}).length ? methodBars(d.methods) : muted(t('Оплат пока нет.')));
+    summary.replaceChildren(tiles, text('h3', t('Оплат по способам за всё время')), Object.keys(d.methods || {}).length ? methodBars(d.methods) : muted(t('Оплат пока нет.')));
   }
   const load = () => Promise.all([loadReport(), loadSummary().catch(() => { summary.textContent = t('Не удалось загрузить аналитику.'); })]);
   refresh.onclick = async () => {

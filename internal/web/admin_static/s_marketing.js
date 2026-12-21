@@ -34,6 +34,8 @@
         ended ? h('span', {class: 'pill mut', text: ended}) : null,
         h('span', {class: 'muted', text: t('активаций: ') + p.Used + (p.MaxUses > 0 ? t(' из ') + p.MaxUses : '') + ' · ' + (p.ExpiresAt ? t('до ') + dateTime(p.ExpiresAt) : t('бессрочно'))}));
       const toggle = button(p.Disabled ? t('Включить') : t('Отключить'), null, 'btn sec sm');
+      // Ссылка /start работает только с латиницей, цифрами, «_» и «-».
+      const link = data.bot_username && !ended && /^[A-Za-z0-9_-]{1,58}$/.test(p.Code) ? copyButton(t('Скопировать ссылку'), 'https://t.me/' + encodeURIComponent(data.bot_username) + '?start=promo_' + encodeURIComponent(p.Code)) : null;
       toggle.onclick = async () => {
         toggle.disabled = true;
         try {
@@ -47,7 +49,7 @@
       };
       const src = {bot: t('бот'), miniapp: t('мини-апп'), web: t('веб-кабинет')};
       const uses = button(t('Активации'), () => showHistoryPage(t('Номер страницы активаций'), '/api/admin/promos/uses?code=' + encodeURIComponent(p.Code) + '&page=',
-        u => u.telegram_id + ' · ' + dateTime(u.created_at) + (src[u.source] ? ' · ' + src[u.source] : ''), t('Не удалось загрузить активации.')), 'btn sec sm');
+        u => personName(u.user || {id: String(u.telegram_id)}) + ' (' + u.telegram_id + ') · ' + dateTime(u.created_at) + (src[u.source] ? ' · ' + src[u.source] : ''), t('Не удалось загрузить активации.')), 'btn sec sm');
       const del = button(t('Удалить'), async () => {
         if (!await uiConfirm(t('Удалить промокод ') + p.Code + t(' вместе с историей активаций?'), {ok: t('Удалить'), danger: true})) return;
         try {
@@ -57,7 +59,7 @@
           uiAlert(t('Не удалось удалить промокод.'));
         }
       }, 'btn sec sm danger-text');
-      promoItems.append(h('div', {class: 'row'}, label, h('div', {class: 'actions'}, toggle, uses, del)));
+      promoItems.append(h('div', {class: 'row'}, label, h('div', {class: 'actions'}, link, toggle, uses, del)));
     }
     if (!(data.items || []).length) promoItems.append(muted(t('Промокодов нет.')));
   }
@@ -92,6 +94,8 @@
   const broadcastURL = h('input', {placeholder: 'https:// · @channel'});
   const broadcastSegments = h('div', {class: 'checks'});
   const broadcastState = statusLine();
+  // Ход рассылки: полоса и плитки под строкой состояния.
+  const broadcastProgress = h('div', {class: 'bc-progress', hidden: true});
   const broadcastPreview = button(t('Предварительный просмотр'), null, 'btn');
   const broadcastTest = button(t('Отправить себе'), null, 'btn sec');
   const broadcastStop = button(t('Остановить'), null, 'btn sec');
@@ -104,7 +108,7 @@
       field(t('Подпись кнопки (необязательно)'), broadcastButton), field(t('Адрес кнопки'), broadcastURL)),
     h('div', {class: 'actions'}, broadcastPicture, broadcastNoImage),
     h('div', {class: 'sub'}, text('h3', t('Получатели')),
-      muted(t('Ничего не выбрано — сообщение получат все. Отмечено несколько — получат те, кто попал хотя бы в одну группу.')), broadcastSegments), broadcastState,
+      muted(t('Ничего не выбрано — сообщение получат все. Отмечено несколько — получат те, кто попал хотя бы в одну группу.')), broadcastSegments), broadcastState, broadcastProgress,
     h('div', {class: 'actions'}, broadcastPreview, broadcastTest, h('div', {class: 'sp'}), broadcastStop));
   imagePreview(broadcastImage, broadcastPicture, IMAGE_MAX);
   // Счётчик знаков: предел Telegram считается по тексту без разметки.
@@ -160,6 +164,7 @@
   async function broadcastStatus(options) {
     const data = await request('/api/admin/broadcast', undefined, options);
     broadcastStop.disabled = !data.running;
+    broadcastProgress.hidden = true;
     if (data.stage === 'audience_changed') {
       broadcastState.textContent = t('Получатели изменились. Откройте новый предварительный просмотр.');
       return;
@@ -175,6 +180,12 @@
     const head = data.running ? t('Рассылка выполняется: ')
       : {stopped: t('Рассылка остановлена: '), failed: t('Рассылка не завершена: '), checkpoint_failed: t('Не удалось сохранить ход рассылки: ')}[data.stage] || t('Рассылка завершена: обработано ');
     broadcastState.textContent = head + data.processed + '/' + data.total + t(' · доставлено ') + data.sent + t(' · ошибок ') + data.failed + t(' · недоступно ') + data.gone;
+    const done = data.total ? Math.min(100, data.processed / data.total * 100) : 0;
+    broadcastProgress.replaceChildren(
+      h('div', {class: 'meter', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(data.total), 'aria-valuenow': String(data.processed)}, h('i', {style: {width: done.toFixed(1) + '%'}})),
+      h('div', {class: 'tiles'}, tile(t('Обработано'), data.processed + t(' из ') + data.total, Math.round(done) + '%'), tile(t('Доставлено'), data.sent),
+        tile(t('Ошибок'), data.failed), tile(t('Недоступно'), data.gone, t('заблокировали бота или удалили аккаунт'))));
+    broadcastProgress.hidden = false;
   }
   broadcastPreview.onclick = async () => {
     broadcastPreview.disabled = true;
