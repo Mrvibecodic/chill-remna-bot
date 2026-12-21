@@ -641,3 +641,27 @@ dialog.dlg::backdrop { background: var(--scrim); }
 }
 .sub > .row:first-child, .sub > h3 + .row, .card > .row:first-child { border-top: 0; }
 @media (max-width: 900px) { .top h1 { font-size: 18px; } }
+/* Сведения сверх настроек: обзор, отборы, карточка пользователя. */
+.qi-ic.bad { background: var(--bad-soft); color: var(--bad); }
+.meter.bad i { background: var(--bad); }
+.tile .meter { margin-top: 6px; }
+.soon { margin-top: 14px; }
+.soon:empty { display: none; }
+.soon-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.soon-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--stroke); font-size: 14px; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 10px 0 14px; }
+.filters > select { flex: 0 1 200px; }
+.filters > .field { flex: 0 1 170px; margin: 0; }
+details.pay-filters { margin-bottom: 12px; }
+details.pay-filters.on > summary { color: var(--accent); }
+.pay-what { font-size: 13px; color: var(--text); }
+.users-more { margin-top: -4px; }
+.dh-facts { display: flex; flex-wrap: wrap; gap: 8px; margin: -4px 0 14px; }
+.dh-facts .fact { display: flex; flex-direction: column; gap: 1px; background: var(--surface-2); border-radius: 10px; padding: 7px 11px; min-width: 0; }
+.dh-facts .fact small { font-size: 11.5px; }
+.dh-facts .fact b { font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
+.req-origin { color: var(--muted); }
+.promo-list { display: inline-flex; flex-direction: column; gap: 2px; }
+.bc-progress { margin: 6px 0 12px; }
+.bc-progress .meter { margin-bottom: 10px; }
+.seg button .cnt { margin-left: 6px; }

@@ -363,8 +363,7 @@ function planMainTab(p) {
   const currency = planTrack(h('input', {maxLength: 16, placeholder: t('Как в сетке цен')}), p.Currency || '');
   const devices = planTrack(h('input', {type: 'number', min: '0', step: '1', inputMode: 'numeric'}), String(p.DeviceLimit || 0));
   const gb = planTrack(h('input', {type: 'number', min: '0', step: '1', inputMode: 'numeric'}), String(p.TrafficGB || 0));
-  const strategy = h('select');
-  for (const s of PLAN_STRATEGIES) strategy.append(option(s, s));
+  const strategy = strategySelect(PLAN_STRATEGIES);
   planTrack(strategy, p.Strategy || 'MONTH');
   const inputs = [emoji, name, desc, currency, devices].concat(traffic ? [] : [gb, strategy]);
   const view = h('div', {class: 'plan-tab grid2'},
@@ -488,8 +487,7 @@ function planTrafficTab(p) {
   const refGB = planTrack(h('input', {type: 'number', min: '0', step: '1', inputMode: 'numeric'}), String(tr.ref_gb || 0));
   const refTo = h('select', {}, option('both', t('Обоим')), option('referrer', t('Пригласившему')), option('invitee', t('Приглашённому')));
   planTrack(refTo, tr.ref_to || 'both');
-  const strategy = h('select');
-  for (const s of PLAN_STRATEGIES) strategy.append(option(s, s));
+  const strategy = strategySelect(PLAN_STRATEGIES);
   planTrack(strategy, tr.addsub_strategy || 'MONTH_ROLLING');
   const fieldsList = [['gb', gb, t('трафик')], ['price', price, t('цена')], ['stars', stars, t('цена Stars')], ['ref_gb', refGB, t('реферальный трафик')],
     ['ref_to', refTo, t('кому начислять')], ['addsub_strategy', strategy, t('сброс доп-подписки')]];

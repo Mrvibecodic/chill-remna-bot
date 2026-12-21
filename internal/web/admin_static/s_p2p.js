@@ -19,6 +19,9 @@
     return box;
   }
   let shownCount = 0;
+  // Что покупают: пополнение, тариф и срок.
+  const p2pWhat = item => (item.is_topup ? t('пополнение баланса') : [item.plan_name, item.months ? t('мес.: ') + item.months : ''].filter(Boolean).join(' · ') || t('покупка'));
+  const p2pSum = item => item.price + ' ' + (item.currency || '₽');
   async function loadP2P() {
     const d = await request('/api/admin/p2p');
     p2pList.replaceChildren();
@@ -28,8 +31,10 @@
     if (!items.length) p2pList.append(muted(t('Нет заявок на проверке.')));
     for (const item of items) {
       const info = h('div', {class: 'row-main'},
-        h('b', {text: item.price + ' ₽ · ' + (item.is_topup ? t('пополнение баланса') : item.months ? t('подписка, мес.: ') + item.months : t('покупка'))}),
-        h('span', {class: 'muted'}, personLink(item.user), ' · ' + dateTime(item.created_at) + t(' · заявка ') + item.id));
+        h('b', {text: p2pSum(item) + ' · ' + p2pWhat(item)}),
+        h('span', {class: 'muted'}, personLink(item.user), ' · ' + dateTime(item.created_at) + t(' · заявка ') + item.id),
+        item.card ? h('span', {class: 'muted', text: t('Реквизит: ') + item.card}) : null,
+        item.comment ? h('span', {class: 'muted', text: t('Комментарий: ') + item.comment}) : null);
       if (item.receipt === 'available') info.append(receiptPreview('/api/admin/p2p/' + encodeURIComponent(item.id) + '/receipt'));
       else info.append(h('span', {class: 'muted', text: item.receipt === 'telegram_only' ? t('Чек доступен в Telegram') : t('Чек отсутствует')}));
       const controls = h('div', {class: 'actions'});
@@ -53,7 +58,7 @@
             reason = await uiPrompt(t('Причина отказа'), '');
             if (reason === null) return;
           }
-          if (!await uiConfirm(t(label) + t(' заявку ') + item.id + t(' на ') + item.price + t(' ₽. Пользователь: ') + personName(item.user) + '?', {ok: t(label), danger: action === 'reject'})) return;
+          if (!await uiConfirm(t(label) + t(' заявку ') + item.id + t(' на ') + p2pSum(item) + t('. Пользователь: ') + personName(item.user) + '?', {ok: t(label), danger: action === 'reject'})) return;
           b.disabled = true;
           try {
             const result = await request('/api/admin/p2p/' + encodeURIComponent(item.id) + '/' + action, {confirm: true, reason, price: item.price});
@@ -72,6 +77,29 @@
     }
   }
   const reloadP2P = () => loadP2P().catch(() => { p2pList.textContent = t('Не удалось загрузить заявки.'); });
+
+  // Решённые заявки: последние 50, недавно решённые сверху.
+  const historyList = h('div', {class: 'list'});
+  const historyShow = button(t('Показать'), null, 'btn sec');
+  const historyCard = toolGroup(t('Решённые'), t('Последние 50 одобренных и отклонённых заявок.'), [historyShow], historyList);
+  historyShow.onclick = async () => {
+    historyShow.disabled = true;
+    historyList.textContent = t('Загрузка…');
+    try {
+      const d = await request('/api/admin/p2p/history');
+      historyList.replaceChildren(...d.items.map(item => h('div', {class: 'row'},
+        h('div', {class: 'row-main'}, h('b', {text: p2pSum(item) + ' · ' + p2pWhat(item)}),
+          h('span', {class: 'muted'}, personLink(item.user), ' · ' + t('решено ') + dateTime(item.decided_at || item.created_at) + t(' · заявка ') + item.id),
+          item.comment ? h('span', {class: 'muted', text: t('Комментарий: ') + item.comment}) : null),
+        h('span', {class: 'pill ' + (item.status === 'approved' ? 'good' : 'bad'), text: item.status === 'approved' ? t('одобрена') : t('отклонена')}))));
+      if (!d.items.length) historyList.append(muted(t('Решённых заявок нет.')));
+      historyShow.textContent = t('Обновить');
+    } catch (_) {
+      historyList.textContent = t('Не удалось загрузить заявки.');
+    } finally {
+      historyShow.disabled = false;
+    }
+  };
   p2pRefresh.onclick = reloadP2P;
   reloadOnPending('p2p', counts => counts.p2p !== shownCount, reloadP2P);
 
@@ -101,6 +129,6 @@
     await saveThenReload({button: p2pSettingsSave, status: p2pSettingsInfo, save: () => request('/api/admin/p2p/settings', q), reload: loadP2PSettings,
       fail: t('Не удалось сохранить настройки.'), done: t('Настройки сохранены.')});
   };
-  section({id: 'p2p', group: 'sales', title: 'Ручные платежи', icon: 'hand', cards: [h('div', {class: 'cols with-aside list-first'}, h('div', {class: 'col'}, p2pSettingsCard), h('div', {class: 'col'}, p2pCard))],
+  section({id: 'p2p', group: 'sales', title: 'Ручные платежи', icon: 'hand', cards: [h('div', {class: 'cols with-aside list-first'}, h('div', {class: 'col'}, p2pSettingsCard), h('div', {class: 'col'}, p2pCard, historyCard))],
     loads: [reloadP2P, () => loadP2PSettings().catch(() => { p2pSettingsInfo.textContent = t('Не удалось загрузить настройки.'); })]});
 }

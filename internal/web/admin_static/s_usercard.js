@@ -28,10 +28,18 @@ userCardPart('sub', 0, (id, area, data) => {
   if (data.autopay) add(t('Автоплатёж'), autopayText(data.autopay));
   add(t('Баланс'), rub(data.balance));
   if (data.referrer) add(t('Кто пригласил'), personLink(data.referrer));
+  if (data.invite_code) add(t('Пришёл по приглашению'), data.invite_code + (data.invite_at ? ' · ' + dateTime(data.invite_at) : ''));
   if (data.referrals) add(t('Пригласил сам'), String(data.referrals));
   if (data.ref_earned !== undefined) add(t('Заработано на рефералах'), rub(data.ref_earned));
   add(t('Доступ к боту'), user.blocked ? t('заблокирован') : t('разрешён'));
   add(t('В боте с'), dateTime(data.created_at));
+  if (data.terms_accepted_at) add(t('Условия приняты'), dateTime(data.terms_accepted_at));
+  if (data.trial_used_at) add(t('Пробный период взят'), dateTime(data.trial_used_at));
+  if (data.reminders_sent?.length) add(t('Напоминания по этому сроку'), t('за ') + data.reminders_sent.join(', ') + t(' дн. до конца'));
+  if (data.promos?.length) {
+    const src = {bot: t('бот'), miniapp: t('мини-апп'), web: t('веб-кабинет')};
+    add(t('Промокоды'), h('span', {class: 'promo-list'}, ...data.promos.map(p => h('span', {text: p.code + ' · ' + dateOnly(p.created_at) + (src[p.source] ? ' · ' + src[p.source] : '')}))));
+  }
   area.append(kv);
   if (data.autopay?.last_error) area.append(h('p', {class: 'notice', text: t('Последний автоплатёж не прошёл: ') + data.autopay.last_error}));
   if (data.subscription_state === 'present' && data.traffic_used_bytes !== undefined) {
@@ -674,6 +682,104 @@ userCardPart('panel', 0, (id, area, data, detail) => {
       link.disabled = false;
     }
   };
+});
+
+// Активность по данным панели: в сети, подключения, нода, трафик за всё
+// время, устройства, обращения клиентов за подпиской, доп-подписка.
+userCardPart('panel', -10, (id, area, data, detail) => {
+  if (data.subscription_state === 'unavailable') return;
+  const box = h('div', {class: 'sub'}, text('h3', t('Активность')), muted(t('Загрузка…')));
+  area.append(box);
+  userActivity(id).then(a => {
+    if (detail !== activeUserCard) return;
+    box.replaceChildren(text('h3', t('Активность')));
+    if (!a.present) {
+      box.append(muted(t('Учётки в панели нет.')));
+      return;
+    }
+    const kv = h('dl', {class: 'kv'});
+    const add = (label, value) => kv.append(h('dt', {text: label}), h('dd', {}, value));
+    add(t('Последний раз в сети'), a.online_at ? dateTime(a.online_at) : t('не подключался'));
+    if (a.first_connected_at) add(t('Первое подключение'), dateTime(a.first_connected_at));
+    if (a.last_node) add(t('Последняя нода'), a.last_node + (a.last_node_country ? ' · ' + a.last_node_country : ''));
+    if (a.lifetime_bytes !== undefined) add(t('Трафик за всё время'), gigabytes(a.lifetime_bytes));
+    if (a.devices !== undefined) {
+      add(t('Устройств подключено'), String(a.devices) + (a.device_limit_known ? t(' из ') + (a.device_limit === 0 ? t('без ограничения') : a.device_limit) : t(' (лимит — по настройке панели)')));
+    }
+    if (a.sub_opened_at) add(t('Подписка открывалась'), dateTime(a.sub_opened_at) + (a.sub_user_agent ? ' · ' + a.sub_user_agent : ''));
+    box.append(kv);
+    if (a.requests?.length) {
+      box.append(text('h3', t('Последние обращения за подпиской')),
+        h('div', {class: 'log'}, ...a.requests.map(r => h('div', {class: 'log-row'}, h('span', {class: 'mono', text: dateTime(r.at)}), h('span', {text: r.user_agent || '—'})))));
+    }
+    if (a.addsub) {
+      const s = a.addsub;
+      const addKV = h('dl', {class: 'kv'});
+      const addLine = (label, value) => addKV.append(h('dt', {text: label}), h('dd', {}, value));
+      addLine(t('Учётка'), s.username);
+      addLine(t('Состояние'), panelStatus(s.status)[1]);
+      if (s.expire_at) addLine(t('Действует до'), dateUntil(s.expire_at));
+      addLine(t('Трафик'), gigabytes(s.traffic_used_bytes) + t(' из ') + (Number(s.traffic_limit_bytes) === 0 ? t('безлимита') : gigabytes(s.traffic_limit_bytes)));
+      box.append(text('h3', t('Доп-подписка')), addKV);
+      if (s.url) box.append(h('div', {class: 'actions'}, copyButton(t('Скопировать ссылку доп-подписки'), s.url)));
+    }
+  }, () => {
+    if (detail === activeUserCard) box.replaceChildren(text('h3', t('Активность')), muted(t('Панель не ответила.')));
+  });
+});
+
+// Кого пригласил пользователь: имена, когда пришли, платили ли.
+userCardPart('access', 30, (id, area, data) => {
+  if (!data.referrals) return;
+  const owner = activeUserCard;
+  const list = h('div', {class: 'list'});
+  const pages = pager(() => load(), {size: 10});
+  area.append(h('div', {class: 'sub'}, text('h3', t('Приглашённые: ') + data.referrals), list, pages.el));
+  const seq = sequence();
+  async function load() {
+    const current = seq(), page = pages.page;
+    pages.busy();
+    try {
+      const d = await request(userPath(id, 'referrals') + '?page=' + page);
+      if (!current() || owner !== activeUserCard) return;
+      list.replaceChildren(...d.items.map(r => h('div', {class: 'row'}, h('div', {class: 'row-main'}, personLink(r.user), h('span', {class: 'muted', text: t('в боте с ') + dateOnly(r.created_at)})),
+        h('span', {class: 'pill ' + (r.paid ? 'good' : 'mut'), text: r.paid ? t('оплатил') : t('не платил')}))));
+      pages.show(page, d.total);
+    } catch (_) {
+      if (!current() || owner !== activeUserCard) return;
+      list.textContent = t('Не удалось загрузить приглашённых.');
+      pages.fail(page);
+    }
+  }
+  load();
+});
+
+// Что администраторы делали с этим пользователем.
+userCardPart('access', 90, (id, area) => {
+  const owner = activeUserCard;
+  const show = button(t('Показать'), null, 'btn sec');
+  const list = h('div', {class: 'log'});
+  const pages = pager(() => load(), {size: 20});
+  pages.el.hidden = true;
+  area.append(h('div', {class: 'sub'}, text('h3', t('Действия администратора')), show, list, pages.el));
+  async function load() {
+    const page = pages.page;
+    show.hidden = true;
+    pages.busy();
+    try {
+      const d = await request('/api/admin/audit?user=' + encodeURIComponent(id) + '&page=' + page);
+      if (owner !== activeUserCard) return;
+      list.replaceChildren(...d.items.map(auditRow));
+      if (!d.items.length) list.append(muted(t('Записей нет.')));
+      pages.show(page, d.total);
+      pages.el.hidden = false;
+    } catch (_) {
+      if (owner !== activeUserCard) return;
+      list.textContent = t('Не удалось загрузить журнал.');
+      pages.fail(page);
+    }
+  }
+  show.onclick = load;
 });
 
 // Нарушения торрент-блокера в карточке пользователя.

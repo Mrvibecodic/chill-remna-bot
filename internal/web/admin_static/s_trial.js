@@ -19,8 +19,7 @@
   for (const [k, label, max] of [['days', 'Длительность, дней', null], ['traffic_gb', 'Трафик, ГБ (0 — безлимит)', null], ['device_limit', 'Лимит устройств (0 — по умолчанию)', null]]) {
     numbers.append(field(t(label), numberInput(k, max)));
   }
-  const trialStrategy = h('select');
-  for (const v of ['', 'MONTH', 'WEEK', 'MONTH_ROLLING', 'DAY', 'NO_RESET']) trialStrategy.append(option(v, v || t('Как у базового тарифа')));
+  const trialStrategy = strategySelect(['', 'MONTH', 'WEEK', 'MONTH_ROLLING', 'DAY', 'NO_RESET'], t('Как у базового тарифа'));
   numbers.append(field(t('Стратегия сброса трафика'), trialStrategy));
   trialFields.strategy = trialStrategy;
   const resetUnused = checkbox(t('Возвращать неиспользованный триал'));

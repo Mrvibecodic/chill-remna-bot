@@ -120,6 +120,76 @@ function methodName(method) {
   return {p2p: t('Перевод'), yookassa: t('ЮKassa'), stars: 'Telegram Stars', cryptobot: 'CryptoBot', platega: 'Platega', heleket: 'Heleket', yoomoney: t('ЮMoney'),
     tribute: 'Tribute', balance: t('Баланс'), grant: t('Выдано администратором'), trial: t('Пробный период')}[method] || method || '—';
 }
+// Стратегия сброса трафика панели словами (как в боте).
+const STRATEGIES = [['NO_RESET', 'Без сброса'], ['DAY', 'Каждый день'], ['WEEK', 'Каждый понедельник'], ['MONTH', '1-го числа каждого месяца'],
+  ['MONTH_ROLLING', 'Каждый месяц в день подключения']];
+function strategyName(value) {
+  const found = STRATEGIES.find(([key]) => key === value);
+  return found ? t(found[1]) : value || '—';
+}
+// Выпадающий список стратегий; values — коды в нужном порядке, empty — подпись
+// пустого значения (если оно есть).
+function strategySelect(values, empty) {
+  return h('select', {}, ...values.map(v => option(v, v === '' ? empty : strategyName(v))));
+}
+// Вид записи журнала платежей словами.
+function payKindName(kind) {
+  return {subscription: t('Подписка'), topup: t('Пополнение баланса'), trial: t('Пробный период'), grant: t('Выдано администратором'),
+    balance: t('Покупка с баланса'), pack: t('Пакет трафика'), pack_refund: t('Возврат за пакет на баланс')}[kind] || kind || '';
+}
+// Этап журнала платежей словами; незнакомый этап — как записан.
+const PAY_STAGES = {
+  error: 'Ошибка', invoice_error: 'Не удалось создать счёт', invoice_created: 'Счёт создан', invoice_sent: 'Счёт отправлен', invoice_link: 'Выдана ссылка на оплату',
+  invoice_paid: 'Счёт оплачен', duplicate: 'Повторное уведомление', duplicate_payment: 'Повторная оплата', webhook: 'Уведомление платёжки',
+  manual_check: 'Ручная проверка', sign_error: 'Ошибка подписи', sign_mismatch: 'Подпись не совпала', panel_ok: 'Выдано в панели',
+  panel_error: 'Ошибка панели', panel_unknown: 'Исход в панели неизвестен', verify_error: 'Ошибка проверки', verify_pending: 'Проверка ещё идёт',
+  verified: 'Проверено', finalize: 'Завершение оплаты', finalize_error: 'Ошибка завершения', warning: 'Предупреждение', topup_error: 'Ошибка пополнения',
+  topup_credited: 'Баланс пополнен', request_reused: 'Заявка использована повторно', request_created: 'Заявка создана', ref_gb: 'Реферальный трафик',
+  ref_gb_error: 'Ошибка реферального трафика', precheckout_rejected: 'Оплата отклонена до списания', done: 'Готово', cancelled: 'Отменено',
+  canceled: 'Отменено', canceled_unconfirmed: 'Отмена не подтверждена', autopay_off: 'Автоплатёж выключен', autopay_on: 'Автоплатёж включён',
+  autopay_saved: 'Автоплатёж сохранён', autopay_disabled: 'Автоплатёж отключён', autopay_plan: 'Тариф автоплатежа', autocharge: 'Автосписание',
+  autocharge_error: 'Ошибка автосписания', autocharge_amount_mismatch: 'Сумма автосписания не совпала', underpaid: 'Недоплата', overpaid: 'Переплата',
+  screenshot_submitted: 'Прислан чек', screenshot_repeat: 'Чек прислан повторно', refunded: 'Возврат', partial_refund: 'Частичный возврат',
+  refund_guard: 'Возврат остановлен проверкой', reconcile: 'Сверка', reconcile_error: 'Ошибка сверки', reconcile_giveup: 'Сверка прекращена',
+  price_changed: 'Цена изменилась', pack_refused: 'Пакет не выдан', pack_refund: 'Возврат за пакет', amount_mismatch: 'Сумма не совпала',
+  amount_changed: 'Сумма изменена', api_amount: 'Сумма по данным платёжки', checkout_error: 'Ошибка оформления', test: 'Проверка',
+  switch_credit: 'Зачёт при смене тарифа', rejected: 'Отклонено', approved: 'Подтверждено', received: 'Получено', payment_received: 'Оплата получена',
+  not_a_payment: 'Не оплата', limits_repaired: 'Лимиты восстановлены', held: 'Задержано', expired: 'Истекло', chargeback: 'Оспаривание платежа',
+  balance_refund: 'Возврат на баланс', balance_deducted: 'Списано с баланса', balance_admin: 'Баланс изменён администратором',
+};
+function payStageName(stage) {
+  return PAY_STAGES[stage] ? t(PAY_STAGES[stage]) : stage || '—';
+}
+// Кнопка «Скопировать»: значение в буфер обмена, без доступа к буферу — окном,
+// откуда его можно скопировать вручную.
+function copyButton(label, value, cls = 'btn sec sm') {
+  return button(label, async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast(t('Скопировано.'));
+    } catch (_) {
+      uiPrompt(t('Скопируйте вручную:'), value);
+    }
+  }, cls);
+}
+// Скачивание CSV, собранного на странице: rows — массив строк-массивов.
+function downloadCSV(filename, rows) {
+  const cell = v => {
+    const s = String(v ?? '');
+    const safe = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+    return /[";\n,]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
+  };
+  const blob = new Blob(['\ufeff' + rows.map(row => row.map(cell).join(',')).join('\r\n')], {type: 'text/csv;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const link = h('a', {href: url, download: filename});
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+}
 // Пользователь {id, name, username, email}: как назвать и чем дополнить.
 const personName = u => u.name || (u.username ? '@' + u.username : '') || u.email || u.id;
 const personNote = u => [u.username ? '@' + u.username : '', u.email, u.id].filter(v => v && v !== personName(u)).join(' · ') || u.id;

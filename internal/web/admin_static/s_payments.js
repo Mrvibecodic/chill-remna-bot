@@ -55,11 +55,9 @@ function paymentDetailButton(payment, row) {
       if (!row.isConnected) return;
       box = h('div', {class: 'pay-detail', tabIndex: -1});
       box.append(text('h3', t('Платёж ') + data.id));
-      const kinds = {subscription: t('Подписка'), topup: t('Пополнение баланса'), trial: t('Пробный период'), grant: t('Выдано администратором'),
-        balance: t('Покупка с баланса'), pack: t('Пакет трафика'), pack_refund: t('Возврат за пакет на баланс')};
       const kv = h('dl', {class: 'kv'});
-      for (const [label, value] of [['Тип', kinds[data.kind] || data.kind], ['Пользователь', personLink(data.user)], ['Дата', dateTime(data.created_at)], ['Статус', paymentStatusLabel(data.status)],
-        ['Способ', methodName(data.method)], ['Сумма', data.amount], ['Срок', data.term], ['Тариф', data.plan_name], ['Стратегия', data.snapshot?.strategy],
+      for (const [label, value] of [['Тип', payKindName(data.kind)], ['Пользователь', personLink(data.user)], ['Дата', dateTime(data.created_at)], ['Статус', paymentStatusLabel(data.status)],
+        ['Способ', methodName(data.method)], ['Сумма', data.amount], ['Срок', data.term], ['Тариф', data.plan_name], ['Сброс трафика', data.snapshot?.strategy && strategyName(data.snapshot.strategy)],
         ['Комментарий', data.comment], ['Внешний номер', data.external_id]]) {
         if (value !== undefined && value !== null && value !== '') kv.append(h('dt', {text: t(label)}), h('dd', {}, value instanceof Node ? value : String(value)));
       }
@@ -80,10 +78,12 @@ function paymentDetailButton(payment, row) {
   };
   return details;
 }
-// sub — подпись строки: текст или элементы (имя плательщика ссылкой).
+// sub — подпись строки: текст или элементы (имя плательщика ссылкой). Вид
+// записи и тариф дописываются в подпись сами.
 function paymentRow(payment, main, ...sub) {
+  const what = [payKindName(payment.kind), payment.plan_name].filter(Boolean).join(' · ');
   const row = h('div', {class: 'row pay-row'},
-    h('div', {class: 'row-main'}, h('b', {text: main}), h('span', {class: 'muted'}, ...sub)),
+    h('div', {class: 'row-main'}, h('b', {text: main}), what ? h('span', {class: 'pay-what', text: what}) : null, h('span', {class: 'muted'}, ...sub)),
     h('div', {class: 'row-side'}, paymentStatusPill(payment.status)));
   row.append(paymentDetailButton(payment, row));
   return row;
@@ -96,7 +96,30 @@ function paymentRow(payment, main, ...sub) {
   const paymentSearchMode = h('select', {'aria-label': t('Тип поиска')}, option('user_id', t('Пользователь')), option('external_id', t('Внешний номер')));
   const paymentSearch = h('form', {class: 'toolbar'}, paymentSearchMode, h('label', {class: 'search'}, icon('search'), paymentUser), h('button', {class: 'btn', type: 'submit', text: t('Найти')}));
   const paymentMatches = h('div', {'aria-live': 'polite'});
-  const paymentCard = card(paymentSearch, paymentMatches, paymentItems, payPages.el);
+  // Отбор списка: статус, способ, вид, даты (по Москве).
+  const payStatus = h('select', {'aria-label': t('Статус')}, option('', t('Любой статус')), option('paid', t('Оплачен')), option('rejected', t('Отклонён')), option('refunded', t('Возвращён')));
+  const payMethod = h('select', {'aria-label': t('Способ')}, option('', t('Любой способ')),
+    ...['p2p', 'yookassa', 'stars', 'cryptobot', 'platega', 'heleket', 'yoomoney', 'tribute', 'balance', 'grant', 'trial'].map(m => option(m, methodName(m))));
+  const payKind = h('select', {'aria-label': t('Вид')}, option('', t('Любой вид')),
+    ...['subscription', 'topup', 'balance', 'pack', 'pack_refund', 'grant', 'trial'].map(k => option(k, payKindName(k))));
+  const payFrom = h('input', {type: 'date', 'aria-label': t('С даты')});
+  const payTo = h('input', {type: 'date', 'aria-label': t('По дату')});
+  const payReset = button(t('Сбросить отбор'), null, 'btn sec sm');
+  const payNote = h('p', {class: 'muted', hidden: true});
+  const payFilters = h('details', {class: 'group pay-filters'}, text('summary', t('Отбор')),
+    h('div', {class: 'filters'}, payStatus, payMethod, payKind, field(t('С даты'), payFrom), field(t('По дату'), payTo), payReset));
+  const paymentCard = card(paymentSearch, payFilters, paymentMatches, payNote, paymentItems, payPages.el);
+  const filterQuery = () => [['status', payStatus.value], ['method', payMethod.value], ['kind', payKind.value], ['from', payFrom.value], ['to', payTo.value]]
+    .filter(([, value]) => value).map(([key, value]) => '&' + key + '=' + encodeURIComponent(value)).join('');
+  const refilter = () => {
+    payPages.page = 0;
+    loadPayments();
+  };
+  for (const input of [payStatus, payMethod, payKind, payFrom, payTo]) input.onchange = refilter;
+  payReset.onclick = () => {
+    for (const input of [payStatus, payMethod, payKind, payFrom, payTo]) input.value = '';
+    refilter();
+  };
   let paymentUserID = '', paymentQueryMode = 'user_id';
   const paymentSeq = sequence();
   let paymentLookup = sequence()();
@@ -174,7 +197,13 @@ function paymentRow(payment, main, ...sub) {
   async function loadPayments() {
     const current = paymentSeq();
     const page = payPages.page;
-    const query = paymentUserID ? '&' + paymentQueryMode + '=' + encodeURIComponent(paymentUserID) : '';
+    const external = paymentUserID && paymentQueryMode === 'external_id';
+    const query = (paymentUserID ? '&' + paymentQueryMode + '=' + encodeURIComponent(paymentUserID) : '') + (external ? '' : filterQuery());
+    if (payFrom.value && payTo.value && payFrom.value > payTo.value) {
+      paymentItems.textContent = t('Укажите корректный период.');
+      return;
+    }
+    payFilters.classList.toggle('on', !external && filterQuery() !== '');
     payPages.busy();
     let data;
     try {
@@ -192,6 +221,8 @@ function paymentRow(payment, main, ...sub) {
       paymentItems.append(paymentRow(payment, (payment.amount || '—') + ' · ' + methodName(payment.method), personLink(payment.user), ' · ' + dateTime(payment.created_at)));
     }
     if (!data.items.length) paymentItems.append(muted(t('Платежей нет')));
+    payNote.hidden = !data.truncated;
+    payNote.textContent = data.truncated ? t('Отбор по виду и датам просмотрел последние 20 000 платежей: более старые не показаны.') : '';
     payPages.show(page, data.total);
   }
 
@@ -212,7 +243,7 @@ function paymentRow(payment, main, ...sub) {
       const d = await request('/api/admin/payment-log?query=' + encodeURIComponent(query));
       payLogResults.replaceChildren(text('p', t('Найдено записей: ') + d.items.length + (d.limit_reached ? t(' (показаны первые 2000)') : '')));
       for (const item of d.items) {
-        payLogResults.append(h('div', {class: 'log-row'}, h('span', {class: 'mono', text: dateTime(item.created_at)}), h('b', {text: methodName(item.method) + ' · ' + item.stage}),
+        payLogResults.append(h('div', {class: 'log-row'}, h('span', {class: 'mono', text: dateTime(item.created_at)}), h('b', {text: methodName(item.method) + ' · ' + payStageName(item.stage), title: item.stage}),
           h('span', {class: 'muted', text: t('ID: ') + item.user_id + ' · ' + item.external_id + ' · ' + item.detail})));
       }
     } catch (e) {
@@ -254,7 +285,7 @@ function paymentRow(payment, main, ...sub) {
     try {
       const {days, total, rows, items} = await request('/api/admin/payment-log/errors');
       payErrorsStatus.textContent = t('Ошибок за последние ') + days + t(' дней: ') + total + '.' + (rows < total ? t(' Сводка составлена по ') + rows + t(' из ') + total + t(' записей.') : '');
-      for (const {method, stage, count} of items) payErrorsList.append(text('li', methodName(method) + ' · ' + stage + ' · ' + count));
+      for (const {method, stage, count} of items) payErrorsList.append(h('li', {title: stage, text: methodName(method) + ' · ' + payStageName(stage) + ' · ' + count}));
     } catch (_) {
       payErrorsStatus.textContent = t('Не удалось загрузить сводку по ошибкам платежей.');
     } finally {
