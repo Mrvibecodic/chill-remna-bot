@@ -102,7 +102,7 @@ function revenueChart(days) {
     const extra = [];
     if (methods.length) {
       extra.push(h('div', {class: 'sub'}, text('h3', t('Способы оплаты')), muted(t('Выручка в рублях и число оплат за период.')),
-        bars(methods.map(m => [methodName(m.method), m.amount_rub, rub(m.amount_rub) + ' · ' + m.payments]))));
+        bars(methods.map(m => [methodName(m.method), m.amount_rub, (m.amount_rub > 0 ? rub(m.amount_rub) + ' · ' : t('оплат: ')) + m.payments]))));
     }
     if (d.other?.length) {
       extra.push(h('div', {class: 'sub'}, text('h3', t('Не в рублях')),

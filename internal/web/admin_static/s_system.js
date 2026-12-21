@@ -743,7 +743,8 @@ function auditRow(e) {
   const auditFrom = h('input', {type: 'date', 'aria-label': t('С даты')});
   const auditTo = h('input', {type: 'date', 'aria-label': t('По дату')});
   const auditCard = toolGroup(t('Действия администратора'), t('Журнал показывает результат действий в вебе и поддерживаемых действий в Telegram. Для остальных действий Telegram показан факт запроса.'),
-    [auditRefresh], h('div', {class: 'filters'}, auditSource, field(t('С даты'), auditFrom), field(t('По дату'), auditTo)), auditList, auditPages.el);
+    [auditRefresh], h('div', {class: 'filters'}, auditSource, field(t('С даты'), auditFrom), field(t('По дату'), auditTo)),
+    muted(t('Даты — по московскому времени.')), auditList, auditPages.el);
   for (const input of [auditSource, auditFrom, auditTo]) {
     input.onchange = () => {
       auditPages.page = 0;

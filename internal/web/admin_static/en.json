@@ -374,6 +374,7 @@
  "Данные скопированы в целевую базу, но бот продолжает использовать прежнюю. Проверьте доступ к каталогу данных перед повтором.": "Data was copied to the destination, but the bot is still using the previous database. Check access to the data directory before retrying.",
  "Дата": "Date",
  "Даты": "Dates",
+ "Даты — по московскому времени.": "Dates are in Moscow time.",
  "Действия": "Actions",
  "Действия администратора": "Administrator actions",
  "Действует дней (0 — бессрочно)": "Valid for, days (0 — no expiry)",

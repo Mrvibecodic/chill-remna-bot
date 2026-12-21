@@ -49,7 +49,7 @@ func validUsersSort(sort string) bool {
 // состоянию и тарифу, сортировка.
 func (a *App) AdminWebUsersList(ctx context.Context, q model.AdminUsersQuery) ([]model.AdminWebUser, int, error) {
 	if q.Page < 0 || q.Page > 100000 || len(q.Query) > 200 || len(q.Plan) > 64 || !validUsersFilter(q.Filter) || !validUsersSort(q.Sort) {
-		return nil, 0, errors.New("invalid query")
+		return nil, 0, model.ErrAdminBadQuery
 	}
 	st := a.storeRef()
 	if st == nil {
@@ -152,7 +152,7 @@ const adminUsersCSVLimit = 100000
 // страницы сразу. rows — строк в файле, total — под отбором.
 func (a *App) AdminWebUsersCSV(ctx context.Context, q model.AdminUsersQuery) ([]byte, int, int, error) {
 	if len(q.Query) > 200 || len(q.Plan) > 64 || !validUsersFilter(q.Filter) || !validUsersSort(q.Sort) {
-		return nil, 0, 0, errors.New("invalid query")
+		return nil, 0, 0, model.ErrAdminBadQuery
 	}
 	st := a.storeRef()
 	if st == nil {
@@ -307,7 +307,7 @@ const adminReferralsPage = 10
 // AdminWebUserReferrals — кого пригласил пользователь.
 func (a *App) AdminWebUserReferrals(ctx context.Context, uid int64, page int) ([]model.AdminUserReferral, int, error) {
 	if uid == 0 || page < 0 || page > 100000 {
-		return nil, 0, errors.New("invalid request")
+		return nil, 0, model.ErrAdminBadQuery
 	}
 	st := a.storeRef()
 	if st == nil {
@@ -372,13 +372,31 @@ func (a *App) AdminWebUserRefs(ctx context.Context, ids []int64) map[int64]model
 
 // ——— Журнал действий ———
 
-var auditDateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+// moscowDay — начало дня по Москве из даты ГГГГ-ММ-ДД.
+func moscowDay(date string) (time.Time, bool) {
+	t, err := time.ParseInLocation(time.DateOnly, date, displayTZ)
+	return t, err == nil && t.Format(time.DateOnly) == date
+}
 
-// AdminWebAuditFiltered — журнал действий с отбором.
+// AdminWebAuditFiltered — журнал действий с отбором; даты — по Москве, как
+// в отчёте и отборе платежей.
 func (a *App) AdminWebAuditFiltered(ctx context.Context, f model.AdminAuditFilter, page int) ([]model.AdminAuditEntry, int, error) {
-	if page < 0 || page > 100000 || (f.Source != "" && f.Source != "web" && f.Source != "telegram") ||
-		(f.From != "" && !auditDateRe.MatchString(f.From)) || (f.To != "" && !auditDateRe.MatchString(f.To)) {
-		return nil, 0, errors.New("invalid filter")
+	if page < 0 || page > 100000 || (f.Source != "" && f.Source != "web" && f.Source != "telegram") || (f.From != "" && f.To != "" && f.From > f.To) {
+		return nil, 0, model.ErrAdminBadQuery
+	}
+	if f.From != "" {
+		day, ok := moscowDay(f.From)
+		if !ok {
+			return nil, 0, model.ErrAdminBadQuery
+		}
+		f.From = day.UTC().Format(time.RFC3339)
+	}
+	if f.To != "" {
+		day, ok := moscowDay(f.To)
+		if !ok {
+			return nil, 0, model.ErrAdminBadQuery
+		}
+		f.To = day.AddDate(0, 0, 1).UTC().Format(time.RFC3339)
 	}
 	st := a.storeRef()
 	if st == nil {
@@ -441,10 +459,8 @@ func validPaymentFilter(f model.PaymentFilter) bool {
 		return false
 	}
 	for _, d := range []string{f.From, f.To} {
-		if d != "" {
-			if t, err := time.ParseInLocation(time.DateOnly, d, displayTZ); err != nil || t.Format(time.DateOnly) != d {
-				return false
-			}
+		if _, ok := moscowDay(d); d != "" && !ok {
+			return false
 		}
 	}
 	return f.From == "" || f.To == "" || f.From <= f.To
@@ -454,7 +470,7 @@ func validPaymentFilter(f model.PaymentFilter) bool {
 // просмотрены не все платежи (больше adminPaymentScan под отбором базы).
 func (a *App) AdminWebPaymentsFiltered(ctx context.Context, f model.PaymentFilter, page int) ([]model.AdminWebPayment, int, bool, error) {
 	if page < 0 || page > 100000 || !validPaymentFilter(f) {
-		return nil, 0, false, errors.New("invalid filter")
+		return nil, 0, false, model.ErrAdminBadQuery
 	}
 	st := a.storeRef()
 	if st == nil {
@@ -477,14 +493,9 @@ func (a *App) AdminWebPaymentsFiltered(ctx context.Context, f model.PaymentFilte
 	if err != nil {
 		return nil, 0, false, err
 	}
-	var from, to time.Time
-	if f.From != "" {
-		from, _ = time.ParseInLocation(time.DateOnly, f.From, displayTZ)
-	}
-	if f.To != "" {
-		to, _ = time.ParseInLocation(time.DateOnly, f.To, displayTZ)
-		to = to.AddDate(0, 0, 1)
-	}
+	from, _ := moscowDay(f.From)
+	to, _ := moscowDay(f.To)
+	to = to.AddDate(0, 0, 1)
 	hits := all[:0]
 	for i := range all {
 		p := &all[i]

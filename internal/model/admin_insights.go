@@ -1,5 +1,7 @@
 package model
 
+import "errors"
+
 // Сведения веб-админки сверх настроек: обзор, активность пользователя,
 // итоги грейса, отборы списков.
 
@@ -172,7 +174,9 @@ type PaymentFilter struct {
 }
 
 // AdminAuditFilter — отбор журнала действий. UserID — действия над этим
-// пользователем; From и To — даты (ГГГГ-ММ-ДД, включительно, UTC).
+// пользователем. From и To приходят датами по Москве (ГГГГ-ММ-ДД,
+// включительно); в хранилище уходят моментами RFC3339 в UTC: From — начало
+// первого дня, To — начало дня после последнего (не включая).
 type AdminAuditFilter struct {
 	Source  string
 	ActorID int64
@@ -180,6 +184,10 @@ type AdminAuditFilter struct {
 	From    string
 	To      string
 }
+
+// ErrAdminBadQuery — негодный отбор или страница в запросе веб-админки:
+// ошибка запроса, а не сбой сервера.
+var ErrAdminBadQuery = errors.New("invalid query")
 
 // AdminUsersQuery — запрос списка пользователей: поиск, отбор по состоянию
 // (AdminUsers*), код тарифа (действующая подписка на нём), сортировка.

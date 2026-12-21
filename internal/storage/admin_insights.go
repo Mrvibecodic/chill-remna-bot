@@ -81,12 +81,12 @@ func (b *base) ListAdminAuditWhere(ctx context.Context, f model.AdminAuditFilter
 		add("target =", int64String(f.UserID))
 		where[len(where)-1] += " AND " + adminAuditUserActions
 	}
+	// Время в журнале — RFC3339 в UTC (nowStr), строки сравниваются как время.
 	if f.From != "" {
 		add("created_at >=", f.From)
 	}
 	if f.To != "" {
-		// Конец дня включительно: время в журнале — RFC3339, «T…» больше даты.
-		add("created_at <", f.To+"T99")
+		add("created_at <", f.To)
 	}
 	clause := ""
 	if len(where) > 0 {

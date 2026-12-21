@@ -371,9 +371,9 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	q := usersQuery(r)
 	q.Page = page
-	users, total, err := p.AdminWebUsersList(r.Context(), q)
+	users, total, err := p.AdminWebUsersList(adminLangCtx(r), q)
 	if err != nil {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		writeQueryError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": users, "total": total, "page": page})

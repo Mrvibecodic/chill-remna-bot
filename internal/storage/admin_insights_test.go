@@ -69,11 +69,14 @@ func TestAdminInsightReads(t *testing.T) {
 		if n := audit(model.AdminAuditFilter{Source: "telegram"}); n != 1 {
 			t.Fatalf("by source: %d", n)
 		}
-		if n := audit(model.AdminAuditFilter{ActorID: 10, From: "2000-01-01", To: "2999-12-31"}); n != 2 {
+		if n := audit(model.AdminAuditFilter{ActorID: 10, From: "2000-01-01T00:00:00Z", To: "2999-12-31T00:00:00Z"}); n != 2 {
 			t.Fatalf("by actor and dates: %d", n)
 		}
-		if n := audit(model.AdminAuditFilter{To: "2000-01-01"}); n != 0 {
+		if n := audit(model.AdminAuditFilter{To: "2000-01-01T00:00:00Z"}); n != 0 {
 			t.Fatalf("before: %d", n)
+		}
+		if n := audit(model.AdminAuditFilter{From: "2999-01-01T00:00:00Z"}); n != 0 {
+			t.Fatalf("after: %d", n)
 		}
 
 		for _, id := range []int64{2, 3} {

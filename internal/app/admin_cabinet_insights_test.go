@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -217,5 +218,50 @@ func TestAdminDashboardSignalsAndOrigins(t *testing.T) {
 	items, _, err := a.AdminWebAccessRequests(ctx, model.AdminAccessRequestCabinet, 0)
 	if err != nil || len(items) != 1 || items[0].Referrer == nil || items[0].Referrer.ID != "1" || items[0].JoinedAt == "" {
 		t.Fatalf("origins: %+v %v", items, err)
+	}
+}
+
+func TestAdminAuditFilterMoscowDays(t *testing.T) {
+	a, _, st := bkTestApp(t)
+	ctx := context.Background()
+	if err := st.AddAdminAudit(ctx, 7, "web", "POST /api/admin/users/{id}/extend", "1", 200); err != nil {
+		t.Fatal(err)
+	}
+	today := time.Now().In(displayTZ).Format(time.DateOnly)
+	yesterday := time.Now().In(displayTZ).AddDate(0, 0, -1).Format(time.DateOnly)
+	for _, tc := range []struct {
+		f    model.AdminAuditFilter
+		want int
+	}{
+		{model.AdminAuditFilter{From: today, To: today}, 1},
+		{model.AdminAuditFilter{To: yesterday}, 0},
+		{model.AdminAuditFilter{From: today, UserID: 1}, 1},
+		{model.AdminAuditFilter{ActorID: 8}, 0},
+	} {
+		_, total, err := a.AdminWebAuditFiltered(ctx, tc.f, 0)
+		if err != nil || total != tc.want {
+			t.Fatalf("%+v: %d %v", tc.f, total, err)
+		}
+	}
+	for _, bad := range []model.AdminAuditFilter{{Source: "x"}, {From: "2026-02-30"}, {From: today, To: yesterday}} {
+		if _, _, err := a.AdminWebAuditFiltered(ctx, bad, 0); !errors.Is(err, model.ErrAdminBadQuery) {
+			t.Fatalf("%+v: %v", bad, err)
+		}
+	}
+	if _, _, err := a.AdminWebUsersList(ctx, model.AdminUsersQuery{Sort: "x"}); !errors.Is(err, model.ErrAdminBadQuery) {
+		t.Fatalf("sort: %v", err)
+	}
+}
+
+func TestInviteNoteCountsLetters(t *testing.T) {
+	a, _, _ := bkTestApp(t)
+	ctx := context.Background()
+	note := strings.Repeat("я", 200)
+	inv, _, err := a.AdminWebCreateInvite(ctx, 0, 0, "  "+note+"  ")
+	if err != nil || inv.Note != note {
+		t.Fatalf("200 letters: %q %v", inv.Note, err)
+	}
+	if _, _, err := a.AdminWebCreateInvite(ctx, 0, 0, note+"я"); err == nil {
+		t.Fatal("201 letters accepted")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-telegram/bot/models"
 
@@ -719,7 +720,7 @@ func (a *App) createInviteCore(ctx context.Context, days, uses int) (*model.Invi
 // только админ.
 func (a *App) createInviteNote(ctx context.Context, days, uses int, note string) (*model.Invite, error) {
 	note = strings.TrimSpace(note)
-	if days < 0 || uses < 0 || len(note) > 200 {
+	if days < 0 || uses < 0 || utf8.RuneCountInString(note) > 200 {
 		return nil, errors.New("invalid invite")
 	}
 	st := a.storeRef()

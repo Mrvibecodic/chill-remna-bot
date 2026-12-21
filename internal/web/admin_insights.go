@@ -2,10 +2,12 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"remnabot/internal/i18n"
 	"remnabot/internal/model"
 )
 
@@ -39,6 +41,21 @@ type adminUserRefsProvider interface {
 	AdminWebUserRefs(context.Context, []int64) map[int64]model.AdminUserRef
 }
 
+// adminLangCtx — контекст с языком страницы: названия тарифов и подписи
+// приходят на нём.
+func adminLangCtx(r *http.Request) context.Context {
+	return i18n.WithLanguage(r.Context(), r.Header.Get("X-Admin-Language"))
+}
+
+// writeQueryError — негодный отбор (400) или сбой (503).
+func writeQueryError(w http.ResponseWriter, err error) {
+	if errors.Is(err, model.ErrAdminBadQuery) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	http.Error(w, "unavailable", http.StatusServiceUnavailable)
+}
+
 // queryPage — номер страницы из запроса; false — номер негодный.
 func queryPage(r *http.Request) (int, bool) {
 	raw := r.URL.Query().Get("page")
@@ -62,9 +79,9 @@ func (s *Server) handleAdminUsersExport(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	data, rows, total, err := p.AdminWebUsersCSV(r.Context(), usersQuery(r))
+	data, rows, total, err := p.AdminWebUsersCSV(adminLangCtx(r), usersQuery(r))
 	if err != nil {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		writeQueryError(w, err)
 		return
 	}
 	writeAdminPaymentLogFile(w, "users.csv", "text/csv; charset=utf-8", data, rows, int64(total))
@@ -107,7 +124,7 @@ func (s *Server) handleAdminUserReferrals(w http.ResponseWriter, r *http.Request
 	}
 	items, total, err := p.AdminWebUserReferrals(r.Context(), id, page)
 	if err != nil {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		writeQueryError(w, err)
 		return
 	}
 	if items == nil {
@@ -129,9 +146,9 @@ func (s *Server) handleAdminPaymentsFiltered(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	items, total, truncated, err := p.AdminWebPaymentsFiltered(r.Context(), f, page)
+	items, total, truncated, err := p.AdminWebPaymentsFiltered(adminLangCtx(r), f, page)
 	if err != nil {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		writeQueryError(w, err)
 		return
 	}
 	if items == nil {
@@ -167,7 +184,7 @@ func (s *Server) handleAdminAuditFiltered(w http.ResponseWriter, r *http.Request
 	}
 	items, total, err := p.AdminWebAuditFiltered(r.Context(), f, page)
 	if err != nil {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		writeQueryError(w, err)
 		return
 	}
 	if items == nil {
@@ -184,7 +201,7 @@ func (s *Server) handleAdminP2PHistory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, err := p.AdminWebP2PHistory(r.Context())
+	items, err := p.AdminWebP2PHistory(adminLangCtx(r))
 	if err != nil {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return

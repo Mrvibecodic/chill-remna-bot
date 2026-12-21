@@ -107,7 +107,8 @@ function paymentRow(payment, main, ...sub) {
   const payReset = button(t('Сбросить отбор'), null, 'btn sec sm');
   const payNote = h('p', {class: 'muted', hidden: true});
   const payFilters = h('details', {class: 'group pay-filters'}, text('summary', t('Отбор')),
-    h('div', {class: 'filters'}, payStatus, payMethod, payKind, field(t('С даты'), payFrom), field(t('По дату'), payTo), payReset));
+    h('div', {class: 'filters'}, payStatus, payMethod, payKind, field(t('С даты'), payFrom), field(t('По дату'), payTo), payReset),
+    muted(t('Даты — по московскому времени.')));
   const paymentCard = card(paymentSearch, payFilters, paymentMatches, payNote, paymentItems, payPages.el);
   const filterQuery = () => [['status', payStatus.value], ['method', payMethod.value], ['kind', payKind.value], ['from', payFrom.value], ['to', payTo.value]]
     .filter(([, value]) => value).map(([key, value]) => '&' + key + '=' + encodeURIComponent(value)).join('');
