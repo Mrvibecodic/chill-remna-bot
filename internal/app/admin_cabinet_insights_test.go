@@ -134,7 +134,9 @@ func TestAdminAnalyticsPeriodExtras(t *testing.T) {
 	a, _, st := bkTestApp(t)
 	ctx := context.Background()
 	insightUsers(t, st, 1, 2, 3, 4, 9)
-	day := time.Now().In(displayTZ).Format(time.DateOnly)
+	// События — до часа назад: сразу после полуночи это ещё вчера.
+	from := time.Now().Add(-time.Hour).In(displayTZ).Format(time.DateOnly)
+	to := time.Now().In(displayTZ).Format(time.DateOnly)
 	stamp := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
 	if err := st.SetReferredBy(ctx, 1, 9); err != nil {
 		t.Fatal(err)
@@ -161,7 +163,7 @@ func TestAdminAnalyticsPeriodExtras(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	d, err := a.AdminWebAnalyticsPeriod(ctx, day, day)
+	d, err := a.AdminWebAnalyticsPeriod(ctx, from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
