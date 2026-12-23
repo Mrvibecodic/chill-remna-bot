@@ -33,6 +33,12 @@ func addSubModeFromToken(tok string) string {
 	return model.NormalizeAddSubMode(tok)
 }
 
+var addSubModeIcons = map[string]string{
+	model.PlanAddSubInherit: "↩️",
+	model.PlanAddSubOn:      "➕",
+	model.PlanAddSubOff:     "⛔",
+}
+
 // addSubModeName — короткое имя режима для кнопок и карточки.
 func addSubModeName(lang, mode string) string {
 	switch model.NormalizeAddSubMode(mode) {
@@ -84,7 +90,7 @@ func (a *App) showPlanAddSub(ctx context.Context, chatID int64, code string) {
 	cur := model.NormalizeAddSubMode(p.AddSub)
 	var rows [][]models.InlineKeyboardButton
 	for _, m := range []string{model.PlanAddSubInherit, model.PlanAddSubOn, model.PlanAddSubOff} {
-		label := addSubModeName(lang, m)
+		label := addSubModeIcons[m] + " " + addSubModeName(lang, m)
 		if m == cur {
 			label = "✅ " + label
 		}

@@ -563,10 +563,11 @@ func (a *App) showPlanStrategy(ctx context.Context, chatID int64, code string) {
 	}
 	var rows [][]models.InlineKeyboardButton
 	for _, st := range []string{"MONTH", "MONTH_ROLLING", "WEEK", "DAY", "NO_RESET"} {
-		label := resetName(lang, st)
+		icon := resetIcons[st]
 		if st == p.Strategy {
-			label = "✅ " + label
+			icon = "✅"
 		}
+		label := icon + " " + resetName(lang, st)
 		rows = append(rows, []models.InlineKeyboardButton{btn(label, "pln:sts:"+st+":"+p.Code)})
 	}
 	rows = append(rows,

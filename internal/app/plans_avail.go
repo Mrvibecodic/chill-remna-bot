@@ -35,6 +35,14 @@ var availModes = []string{
 	model.PlanAvailList, model.PlanAvailLink,
 }
 
+var availModeIcons = map[string]string{
+	model.PlanAvailAll:      "🌍",
+	model.PlanAvailNew:      "🆕",
+	model.PlanAvailExisting: "👤",
+	model.PlanAvailList:     "🎟",
+	model.PlanAvailLink:     "🔗",
+}
+
 // availModeName — короткое имя режима.
 func availModeName(lang, mode string) string {
 	return i18n.T(lang, "plans.av_"+model.NormalizeAvailability(mode))
@@ -77,7 +85,7 @@ func (a *App) showPlanAvail(ctx context.Context, chatID int64, code string) {
 
 	var rows [][]models.InlineKeyboardButton
 	for _, m := range availModes {
-		label := availModeName(lang, m)
+		label := availModeIcons[m] + " " + availModeName(lang, m)
 		if m == mode {
 			label = "✅ " + label
 		}

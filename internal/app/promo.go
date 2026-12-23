@@ -242,6 +242,8 @@ func (a *App) showPromoAdmin(ctx context.Context, chatID int64) {
 		if p.Disabled {
 			line = i18n.T(lang, "promoadm.mark_off") + " " + line
 			label = i18n.T(lang, "promoadm.mark_off") + " " + label
+		} else {
+			label = "🏷 " + label
 		}
 		lines = append(lines, line)
 		rows = append(rows, []models.InlineKeyboardButton{btn(label, "pr:v:"+promoRef(p.Code)+":0")})
