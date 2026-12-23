@@ -307,7 +307,7 @@ func (a *App) showGrantTerms(ctx context.Context, chatID, uid int64, p *model.Pl
 	var rows [][]models.InlineKeyboardButton
 	var row []models.InlineKeyboardButton
 	for _, m := range a.grantTerms(p) {
-		row = append(row, btn(grantTermLabel(lang, m, 0), "usr:grt:"+id+":"+strconv.Itoa(m)))
+		row = append(row, btn("🗓 "+grantTermLabel(lang, m, 0), "usr:grt:"+id+":"+strconv.Itoa(m)))
 		if len(row) == 2 {
 			rows = append(rows, row)
 			row = nil

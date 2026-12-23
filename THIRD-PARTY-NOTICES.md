@@ -18,24 +18,24 @@
 | Unicode CLDR (названия стран) | 32 | Unicode-3.0 |
 | Twemoji Country Flags (флаги в веб-админке) | country-flag-emoji-polyfill 0.1.10 | графика CC-BY-4.0, код MIT |
 | github.com/dustin/go-humanize | v1.1.0 | MIT |
-| github.com/go-telegram/bot | v1.28.0 | MIT |
+| github.com/go-telegram/bot | v1.32.0 | MIT |
 | github.com/google/uuid | v1.6.0 | BSD-3-Clause |
 | github.com/heleket/go-sdk | v0.4.0 | MIT |
 | github.com/jackc/pgpassfile | v1.0.0 | MIT |
 | github.com/jackc/pgservicefile | v0.0.0-20240606120523-5a60cdf6a761 | MIT |
 | github.com/jackc/pgx/v5 | v5.13.0 | MIT |
-| github.com/jackc/puddle/v2 | v2.2.3 | MIT |
+| github.com/jackc/puddle/v2 | v2.2.4 | MIT |
 | github.com/remyoudompheng/bigfft | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause |
-| golang.org/x/crypto | v0.59.0 | BSD-3-Clause |
-| golang.org/x/net | v0.62.0 | BSD-3-Clause |
+| golang.org/x/crypto | v0.62.0 | BSD-3-Clause |
+| golang.org/x/net | v0.65.0 | BSD-3-Clause |
 | golang.org/x/sync | v0.25.0 | BSD-3-Clause |
-| golang.org/x/sys | v0.50.0 | BSD-3-Clause |
-| golang.org/x/text | v0.44.0 | BSD-3-Clause |
+| golang.org/x/sys | v0.51.0 | BSD-3-Clause |
+| golang.org/x/text | v0.45.0 | BSD-3-Clause |
 | gopkg.in/yaml.v3 | v3.0.1 | MIT AND Apache-2.0 |
 | modernc.org/libc | v1.80.1 | BSD-3-Clause + сторонние (MIT musl и др.) |
 | modernc.org/mathutil | v1.7.1 | BSD-3-Clause |
 | modernc.org/memory | v1.12.1 | BSD-3-Clause (+ LICENSE-GO, LICENSE-MMAP-GO) |
-| modernc.org/sqlite | v1.62.0 | BSD-3-Clause (код SQLite — public domain) |
+| modernc.org/sqlite | v1.64.0 | BSD-3-Clause (код SQLite — public domain) |
 
 ## Что НЕ входит в этот список
 
@@ -285,7 +285,7 @@ SOFTWARE.
 <http://www.opensource.org/licenses/mit-license.php>
 ```
 
-### github.com/go-telegram/bot v1.28.0
+### github.com/go-telegram/bot v1.32.0
 
 Лицензия: **MIT**
 
@@ -474,7 +474,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### github.com/jackc/puddle/v2 v2.2.3
+### github.com/jackc/puddle/v2 v2.2.4
 
 Лицензия: **MIT**
 
@@ -541,7 +541,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/crypto v0.59.0
+### golang.org/x/crypto v0.62.0
 
 Лицензия: **BSD-3-Clause**
 
@@ -604,7 +604,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 ```
 
-### golang.org/x/net v0.62.0
+### golang.org/x/net v0.65.0
 
 Лицензия: **BSD-3-Clause**
 
@@ -730,7 +730,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 ```
 
-### golang.org/x/sys v0.50.0
+### golang.org/x/sys v0.51.0
 
 Лицензия: **BSD-3-Clause**
 
@@ -793,7 +793,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 ```
 
-### golang.org/x/text v0.44.0
+### golang.org/x/text v0.45.0
 
 Лицензия: **BSD-3-Clause**
 
@@ -1411,7 +1411,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### modernc.org/sqlite v1.62.0
+### modernc.org/sqlite v1.64.0
 
 Лицензия: **BSD-3-Clause (код SQLite — public domain)**
 

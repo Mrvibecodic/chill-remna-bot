@@ -42,7 +42,7 @@ jobs:
           # the go1.27.2 standard library (export data version 5); v2.14+ works.
           # Pin the version so CI is deterministic and matches what we validate
           # against .golangci.yml.
-          version: v2.15.0
+          version: v2.16.0
           args: --timeout=5m
 
   # Informational: static security analysis; uploads SARIF to the Security tab.

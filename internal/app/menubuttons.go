@@ -376,13 +376,15 @@ func (a *App) showMenuButtonCard(ctx context.Context, chatID int64, id string, c
 	if _, ok := menuButtonInline(b, false); !ok {
 		body += i18n.T(lang, "mbt.card_broken")
 	}
+	kindIcon, kind, _ := strings.Cut(menuKindLabel(lang, b.Kind), " ")
+	styleIcon, style, _ := strings.Cut(menuStyleLabel(lang, b.Style), " ")
 	p := cbMenuButtons + ":"
 	rows := [][]models.InlineKeyboardButton{
 		{btn(i18n.T(lang, "mbt.btn_text"), p+"t:"+id), btn(i18n.T(lang, "mbt.btn_url"), p+"u:"+id)},
-		{btn(i18n.T(lang, "mbt.btn_kind", menuKindLabel(lang, b.Kind)), p+"k:"+id),
+		{btn(i18n.T(lang, "mbt.btn_kind", kindIcon, kind), p+"k:"+id),
 			btn(i18n.T(lang, "mbt.btn_aud", menuAudienceLabel(lang, b.Audience)), p+"a:"+id)},
 		{btn(i18n.T(lang, "mbt.btn_icon"), p+"i:"+id),
-			btn(i18n.T(lang, "mbt.btn_style", menuStyleLabel(lang, b.Style)), p+"s:"+id)},
+			btn(i18n.T(lang, "mbt.btn_style", styleIcon, style), p+"s:"+id)},
 	}
 	vis := []models.InlineKeyboardButton{btn(toggleLabel(i18n.T(lang, "mbt.btn_show"), !b.Hidden), p+"h:"+id)}
 	if i > 0 {

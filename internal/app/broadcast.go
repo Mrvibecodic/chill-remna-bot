@@ -126,10 +126,10 @@ func (a *App) previewBroadcast(ctx context.Context, chatID int64, text string) {
 		return "⬜ "
 	}
 	rows := [][]models.InlineKeyboardButton{
-		{btn(mark(len(segs) == 0)+i18n.T(lang, "bcast.seg_all"), "bc:sg:"+bcastSegAll)},
+		{btn(mark(len(segs) == 0)+"👥 "+i18n.T(lang, "bcast.seg_all"), "bc:sg:"+bcastSegAll)},
 		{
 			btn(mark(segs[bcastSegTrial])+i18n.T(lang, "bcast.seg_trial"), "bc:sg:"+bcastSegTrial),
-			btn(mark(segs[bcastSegNone])+i18n.T(lang, "bcast.seg_none"), "bc:sg:"+bcastSegNone),
+			btn(mark(segs[bcastSegNone])+"📭 "+i18n.T(lang, "bcast.seg_none"), "bc:sg:"+bcastSegNone),
 		},
 	}
 	for i := range plans {
