@@ -9,10 +9,10 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.42.11",
-    "@fontsource-variable/onest": "^5.3.1",
+    "@astrojs/starlight": "^0.43.4",
+    "@fontsource-variable/onest": "^5.3.2",
     "astro": "^7.4.11",
-    "sharp": "^0.35.5"
+    "sharp": "^0.35.6"
   },
   "overrides": {
     "css-select": "^7.0.0",
