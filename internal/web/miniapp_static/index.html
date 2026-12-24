@@ -182,6 +182,11 @@ input[type=file].field::file-selector-button:hover{background:var(--surface)}
 .frow.dev{display:block}
 .frow.dev .dn{font-size:14px;font-weight:600;line-height:1.35}
 .frow.dev .dm{font-size:12px;color:var(--muted);margin-top:3px;line-height:1.35}
+.geo .frow{align-items:flex-start}
+.geo .frow .flag,.geoh .flag,.plan .flag{vertical-align:-2px;margin-right:7px}
+.geo .st{font-size:13.5px;font-weight:600;text-align:right;color:var(--muted)}
+.geo .st.ok{color:var(--good)}.geo .st.warn{color:var(--warn)}.geo .st.bad{color:var(--bad)}
+.plan.on{border-color:var(--accent)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
 .chip2{max-width:100%;overflow-wrap:anywhere;display:inline-flex;align-items:center;gap:7px;font-size:13.5px;font-weight:600;padding:7px 12px;border-radius:999px;background:var(--surface);border:1px solid var(--stroke);backdrop-filter:blur(10px)}
 .flag{width:21px;height:15px;border-radius:3px;object-fit:cover;flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
@@ -390,6 +395,7 @@ const tg=window.Telegram&&window.Telegram.WebApp;
    THIRD-PARTY-NOTICES.md в корне репозитория. */
 const IC={
   wallet:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2"/><path d="M21 12h-6a2 2 0 0 0 0 4h6v-4Z"/></svg>',
+  globe:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z"/></svg>',
   device:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>',
   layers:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>',
   login:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/></svg>',
@@ -427,12 +433,12 @@ var DESKMQ=null;try{DESKMQ=WEB&&window.matchMedia?window.matchMedia('(min-width:
 var DESK=false;
 setDesk();
 if(DESKMQ){var onDeskMQ=function(){var was=DESK;setDesk();if(was===DESK||!TOKEN||!STATE.menu)return;
-  var re={plans:openPlans,wallet:openMore,connect:openConnect,account:openAccount}[PAGE];if(re)re();else boot();};
+  var re={plans:openPlans,wallet:openMore,connect:openConnect,geo:openGeo,account:openAccount}[PAGE];if(re)re();else boot();};
   try{if(DESKMQ.addEventListener)DESKMQ.addEventListener('change',onDeskMQ);else if(DESKMQ.addListener)DESKMQ.addListener(onDeskMQ);}catch(e){}}
 // PAGE — раздел меню, к которому относится открытый экран; null — меню нет
 // (вход, восстановление пароля, согласие с документами на входе).
 var PAGE=null;
-var PAGE_TITLES={home:'Главная',plans:'Тарифы',wallet:'Кошелёк',connect:'Подключение',account:'Аккаунт'};
+var PAGE_TITLES={home:'Главная',plans:'Тарифы',wallet:'Кошелёк',connect:'Подключение',geo:'Сервисы и страны',account:'Аккаунт'};
 
 /* ---- TG init + premium chrome ---- */
 if(tg){
@@ -499,6 +505,7 @@ function renderSide(){
   // иначе тот же раздел — «Ещё»: промокод, рефералка, документы.
   h+=walletShown()?item('wallet',IC.wallet,'Кошелёк','openMore()',esc(rub(STATE.balanceK))+' ₽'):item('wallet',IC.dots,'Ещё','openMore()');
   if(sub.sub_url)h+=item('connect',IC.download,'Подключение','openConnect()');
+  if(sub.geocheck)h+=item('geo',IC.globe,'Сервисы и страны','openGeo()');
   h+=item('account',IC.users,'Аккаунт','openAccount()');
   if(m.support_url||m.group_url){
     h+='<div class="ssep"></div>';
@@ -668,6 +675,7 @@ function render(me,menu,sub,plans){
     if(sub.sub_url){h+='<div class="btnrow"><button class="btn" onclick="openConnect()">'+IC.download+'Подключить</button>'+
       '<button class="btn sec" onclick="copy(\''+jsq(sub.sub_url)+'\')">'+IC.copy+'Скопировать ссылку</button></div>';}
     h+=devicesBlock(sub);
+    if(sub.geocheck)h+='<button class="btn sec" onclick="openGeo()">'+IC.globe+'Сервисы и страны</button>';
     h+='<button class="btn sec" onclick="askResetDevices(this)">'+IC.device+'Сбросить устройства</button>';
     h+=autoPayBlock();
     if(renewShown(menu))h+='<button class="btn sec" onclick="openRenew()">'+IC.reset+'Продлить подписку</button>';
@@ -1428,6 +1436,51 @@ async function openConnect(){
     CONNECT_KEY=(ps.some(function(p){return p.key===want;})?want:((ps[0]&&ps[0].key)||''));
     renderConnect();
   }catch(e){haptic('err');toast('Ошибка: '+e.message,'err');boot();}
+}
+/* ---- сервисы и страны ---- */
+// Отчёт держится до следующего входа в раздел: выбор сервера его не перечитывает.
+var GEO=null;
+async function openGeo(){
+  PAGE='geo';haptic('tap');skSimple();setBack(boot);
+  try{GEO=await api('/api/miniapp/geocheck');}catch(e){GEO={servers:[],error:'Ошибка: '+e.message};}
+  if(PAGE==='geo')renderGeo('');
+}
+function renderGeo(id){
+  var list=GEO.servers||[],s=geoServer(list,id),many=list.length>1;
+  if(DESK&&!s)s=list[0]||null;
+  // На широком экране заголовок раздела уже стоит над карточками.
+  var hint='Какую страну видят сайты и приложения на ваших серверах и что там работает.';
+  var top=DESK?'<div class="stagger"><div class="card"><div class="hint">'+hint+'</div></div>':'<div class="stagger"><div class="card hero glow"><div class="top"><span class="status">'+IC.globe+'Серверы</span></div><div class="title">Сервисы и страны</div>'+
+    '<div class="hint" style="margin-top:4px">'+hint+'</div></div>';
+  if(!list.length)top+='<div class="card"><div class="hint center">'+esc(GEO.error||'По вашим серверам данных пока нет. Загляните позже.')+'</div></div>';
+  var pick='';
+  if(many){
+    pick='<div class="sec-title">'+IC.layers+'Выберите сервер</div>';
+    list.forEach(function(x){
+      pick+='<div class="plan'+(DESK&&s===x?' on':'')+'" onclick="haptic(\'tap\');renderGeo(\''+jsq(x.id)+'\')"><div class="pl"><span class="pm">'+serverHTML(x.names[0])+'</span>'+
+        (x.names.length>1?'<span class="ps">'+x.names.slice(1).map(serverHTML).join(', ')+'</span>':'')+'</div></div>';
+    });
+  }
+  // На телефоне список и отчёт — два экрана, «Назад» с отчёта ведёт к списку.
+  var inner=many&&s&&!DESK;
+  var back='<button class="btn ghost back" style="margin-top:16px" onclick="'+(inner?'renderGeo(\'\')':'boot()')+'">← Назад</button>';
+  var h=DESK&&many?deskSplit(top+pick,geoReport(s)):inner?'<div class="stagger">'+geoReport(s):top+(s?geoReport(s):pick);
+  view(h+back+'</div>',inner?function(){renderGeo('');}:boot);
+  window.scrollTo(0,0);
+}
+function geoReport(s){
+  var h='<div class="geoh" style="margin:6px 4px 0"><b style="font-size:17px">'+s.names.map(serverHTML).join(', ')+'</b><div class="hint" style="margin-top:2px">Проверено '+esc(s.checked)+'</div></div>';
+  if(!s.blocks||!s.blocks.length)return h+'<div class="card" style="margin-top:14px"><div class="hint center">Данных по этому серверу пока нет.</div></div>';
+  s.blocks.forEach(function(b){
+    h+='<div class="sec-title">'+esc(b.title)+'</div><div class="feat geo">';
+    b.rows.forEach(function(r){
+      var name=flagHTML(r.country&&r.country.code)+esc(r.name);
+      if(geoGrouped(b)||b.id==='country')h+='<div class="frow dev"><div class="dn">'+name+'</div><div class="dm">'+esc(r.text)+'</div></div>';
+      else h+='<div class="frow"><span>'+name+'</span><span class="st '+(r.tone||'')+'">'+esc(r.text)+'</span></div>';
+    });
+    h+='</div>';
+  });
+  return h;
 }
 function setPlat(key){haptic('tap');CONNECT_KEY=key;renderConnect();}
 // Свежие ссылки экрана «Подключить» в фоне. Метка ставится сразу (второй

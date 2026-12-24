@@ -147,6 +147,7 @@ func (a *App) MiniSubscription(ctx context.Context, tgID int64) web.MiniSubDTO {
 	// и заблокированной там отдельный экран без него.
 	if !strings.EqualFold(snap.Status, remnawave.StatusDisabled) && subDeadKey(snap.Status, expireAt) == "" {
 		dto.PlanTitle = a.clientPlanTitle(ctx, a.lang(tgID), tgID)
+		dto.Geo = a.geoShown(ctx)
 	}
 	if remnawave.IsEternal(expireAt) {
 		dto.Eternal = true

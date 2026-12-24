@@ -4,6 +4,7 @@ import (
 	"context"
 	"html"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -123,52 +124,13 @@ func (a *App) squadGeo(ctx context.Context, squadIDs []string) (g planGeo) {
 		return g
 	}
 	squads, hosts := a.infra(ctx)
-	squadSet := map[string]bool{}
-	for _, id := range squadIDs {
-		squadSet[id] = true
-	}
-	// Инбаунды считаются ПО КАЖДОМУ скваду отдельно: панель отдаёт хост
-	// подписке, только если один и тот же сквад и содержит инбаунд хоста, и
-	// имеет к этому хосту доступ. Общий набор инбаундов всех сквадов тарифа
-	// давал бы страну, которой у человека на деле нет: инбаунд от одного
-	// сквада, разрешение — от другого.
-	inboundsBySquad := map[string]map[string]bool{}
 	for _, s := range squads {
-		if !squadSet[s.UUID] {
-			continue
+		if slices.Contains(squadIDs, s.UUID) {
+			g.inbounds += s.InboundsCount
 		}
-		g.inbounds += s.InboundsCount
-		set := make(map[string]bool, len(s.InboundUUIDs))
-		for _, ib := range s.InboundUUIDs {
-			set[ib] = true
-		}
-		inboundsBySquad[s.UUID] = set
-	}
-	if len(inboundsBySquad) == 0 {
-		return g
-	}
-	served := func(h remnawave.Host) bool {
-		one := map[string]bool{}
-		for uuid, set := range inboundsBySquad {
-			if !set[h.InboundUUID] {
-				continue
-			}
-			one[uuid] = true
-			if h.ServesAny(one) {
-				return true
-			}
-			delete(one, uuid)
-		}
-		return false
 	}
 	seen := map[string]bool{}
-	for _, h := range hosts {
-		if h.Disabled || h.Hidden {
-			continue
-		}
-		if !served(h) {
-			continue
-		}
+	for _, h := range servedHosts(squads, hosts, squadIDs) {
 		g.hosts++
 		flag, name := splitFlag(h.Remark)
 		if flag == "" || seen[flag] {
@@ -178,6 +140,30 @@ func (a *App) squadGeo(ctx context.Context, squadIDs []string) (g planGeo) {
 		g.countries = append(g.countries, country{Flag: flag, Code: flagToISO(flag), Name: name})
 	}
 	return g
+}
+
+// servedHosts — включённые и не скрытые хосты, которые получит подписка с
+// этими сквадами.
+//
+// Инбаунды считаются ПО КАЖДОМУ скваду отдельно: панель отдаёт хост подписке,
+// только если один и тот же сквад и содержит инбаунд хоста, и имеет к этому
+// хосту доступ. Общий набор инбаундов всех сквадов тарифа давал бы страну,
+// которой у человека на деле нет: инбаунд от одного сквада, разрешение — от
+// другого.
+func servedHosts(squads []remnawave.SquadFull, hosts []remnawave.Host, squadIDs []string) []remnawave.Host {
+	var out []remnawave.Host
+	for _, h := range hosts {
+		if h.Disabled || h.Hidden {
+			continue
+		}
+		for _, s := range squads {
+			if slices.Contains(squadIDs, s.UUID) && slices.Contains(s.InboundUUIDs, h.InboundUUID) && h.ServesAny(map[string]bool{s.UUID: true}) {
+				out = append(out, h)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // flagToISO converts a flag emoji (two regional-indicator runes) to its

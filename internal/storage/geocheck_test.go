@@ -1,0 +1,71 @@
+package storage
+
+import (
+	"context"
+	"os"
+	"testing"
+
+	"remnabot/internal/model"
+)
+
+func TestGeoReports(t *testing.T) {
+	check := func(t *testing.T, b *base) {
+		ctx := context.Background()
+		one := func() model.GeoReport {
+			t.Helper()
+			list, err := b.ListGeoReports(ctx)
+			if err != nil || len(list) != 1 {
+				t.Fatalf("отчёты: %+v %v", list, err)
+			}
+			return list[0]
+		}
+		// Первая же попытка не удалась: строка есть, отчёта нет.
+		if err := b.SaveGeoFailure(ctx, "n1", "2026-12-25T10:00:00Z", "нет связи"); err != nil {
+			t.Fatal(err)
+		}
+		if r := one(); r.CheckedAt != "" || r.Error != "нет связи" || r.TriedAt != "2026-12-25T10:00:00Z" || len(r.Blocks) != 0 {
+			t.Fatalf("сбой: %+v", r)
+		}
+		ok := &model.GeoReport{NodeUUID: "n1", CheckedAt: "2026-12-25T11:00:00Z",
+			Blocks: map[string][]model.GeoItem{model.GeoBlockServices: {{ID: "google", Name: "Google", Country: "nl"}}}}
+		if err := b.SaveGeoReport(ctx, ok); err != nil {
+			t.Fatal(err)
+		}
+		if r := one(); r.Error != "" || r.CheckedAt != ok.CheckedAt || r.TriedAt != ok.CheckedAt || r.Blocks[model.GeoBlockServices][0].Country != "nl" {
+			t.Fatalf("отчёт: %+v", r)
+		}
+		// Сбой следующей проверки прежний отчёт не стирает.
+		if err := b.SaveGeoFailure(ctx, "n1", "2027-01-01T10:00:00Z", "таймаут"); err != nil {
+			t.Fatal(err)
+		}
+		if r := one(); r.Error != "таймаут" || r.CheckedAt != ok.CheckedAt || len(r.Blocks) != 1 {
+			t.Fatalf("после сбоя: %+v", r)
+		}
+		if err := b.DeleteGeoReport(ctx, "n1"); err != nil {
+			t.Fatal(err)
+		}
+		if list, err := b.ListGeoReports(ctx); err != nil || len(list) != 0 {
+			t.Fatalf("после удаления: %+v %v", list, err)
+		}
+	}
+	t.Run("sqlite", func(t *testing.T) { check(t, baseOf(t, openSQLiteTest(t))) })
+	t.Run("postgres", func(t *testing.T) {
+		dsn := os.Getenv("TEST_POSTGRES_DSN")
+		if dsn == "" {
+			t.Skip("TEST_POSTGRES_DSN не задан")
+		}
+		st, err := Open(model.DBPostgres, dsn, testCrypter(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		if err := st.Migrate(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		b := baseOf(t, st)
+		if _, err := b.db.Exec("DELETE FROM geo_reports"); err != nil {
+			t.Fatal(err)
+		}
+		check(t, b)
+	})
+}

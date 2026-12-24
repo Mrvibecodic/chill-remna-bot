@@ -141,7 +141,7 @@ window.addEventListener('hashchange', () => {
 const SECTION_ORDER = ['overview', 'users', 'requests', 'access', 'invites', 'whitelist',
   'payments', 'p2p', 'analytics', 'plans', 'trial', 'grace', 'addsub', 'gateways', 'pay-access', 'wallet', 'tax',
   'promos', 'broadcast', 'referral', 'reminders',
-  'web-style', 'texts', 'welcome', 'menu-buttons', 'banners', 'emoji', 'contacts', 'devices', 'legal', 'preview',
+  'web-style', 'texts', 'welcome', 'menu-buttons', 'banners', 'emoji', 'contacts', 'devices', 'geocheck', 'legal', 'preview',
   'panel', 'webhook', 'panel-log', 'audit', 'updates', 'backup', 'database', 'mail', 'client-apps', 'rsimport', 'torrent'];
 function sectionRank(s) {
   const i = SECTION_ORDER.indexOf(s.id);

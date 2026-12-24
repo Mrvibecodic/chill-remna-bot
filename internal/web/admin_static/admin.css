@@ -256,6 +256,11 @@ details.group > summary::-webkit-details-marker { display: none; }
 details.group > summary::after { content: ''; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); margin-left: auto; transition: transform .15s; }
 details.group[open] > summary::after { transform: rotate(-135deg); }
 details.group[open] { padding-bottom: 12px; }
+.geo-node { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.geo-node h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.geo-node .pill { margin-left: auto; }
+.geo-error { color: var(--bad); overflow-wrap: anywhere; }
+.geo-error:empty { display: none; }
 details:not(.group) > summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; color: var(--accent); font-weight: 600; font-size: 14px; }
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; color: var(--muted); font-size: 14px; flex-wrap: wrap; }
 .pager-buttons { display: flex; gap: 8px; }

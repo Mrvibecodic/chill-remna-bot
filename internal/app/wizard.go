@@ -107,6 +107,8 @@ const (
 	cbContacts  = "ctc"
 	cbTrial     = "trial"
 	cbGrace     = "grace"
+	cbGeo       = "geo"
+	cbGeoAdmin  = "gadm"
 	cbSquads    = "sqd"
 	cbTerms     = "terms"
 	cbLegal     = "leg"
@@ -393,6 +395,12 @@ func (a *App) handleCallback(ctx context.Context, cq *models.CallbackQuery) {
 		}
 	case cbDevices:
 		a.onDevices(ctx, chatID, val)
+	case cbGeo:
+		a.onGeo(ctx, chatID, val)
+	case cbGeoAdmin:
+		if isAdmin {
+			a.onGeoAdmin(ctx, chatID, val)
+		}
 	case cbDevAdmin:
 		if isAdmin {
 			a.onDevicesAdmin(ctx, chatID, val)
@@ -796,6 +804,7 @@ func (a *App) verify(ctx context.Context, chatID int64, w *wizard) {
 	cfg.NormalizePricing()
 	cfg.NormalizeReminders()
 	cfg.NormalizeGrace()
+	cfg.NormalizeGeoCheck()
 	// Обзор устройств включён по умолчанию, и свежая установка обязана
 	// получить его сразу, а не после первого перезапуска.
 	cfg.NormalizeDevices()

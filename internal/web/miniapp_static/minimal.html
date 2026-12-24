@@ -196,6 +196,14 @@ input[type=file].field{padding:12px;height:auto}
 .ava img{width:100%;height:100%;border-radius:50%;object-fit:cover;display:block}
 .tgw{display:flex;justify-content:center;min-height:48px;margin-top:12px}
 
+/* сервисы и страны */
+.item .flag,.kv .flag,.geob .flag,.geoh .flag{vertical-align:-1px;margin-right:6px}
+.geob{padding:12px 16px}
+.geob+.geob{border-top:1px solid var(--line)}
+.geob .t{font-weight:600;font-size:14.5px}
+.geob .s{font-size:13.5px;color:var(--muted);margin-top:2px}
+.item.on{background:var(--acc-soft)}
+
 /* скелетоны, всплывашки, диалог */
 .sk{background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin-top:12px;position:relative;overflow:hidden}
 .sk::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--shimmer),transparent);transform:translateX(-100%);animation:sh 1.3s infinite}
@@ -317,6 +325,7 @@ var IC={
   logout:sv('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>'),
   palette:sv('<circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2a10 10 0 0 0 0 20c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a6 6 0 0 0 6-6c0-4.4-4.5-8.6-10-8.6Z"/>'),
   refresh:sv('<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/><path d="M3 12A9 9 0 0 1 18.5 5.8L21 8"/><path d="M21 3v5h-5"/>'),
+  globe:sv('<circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z"/>'),
   link:sv('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'),
   upload:sv('<path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 21h14"/>'),
   repeat:sv('<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>')
@@ -370,6 +379,7 @@ var L={ru:{
  ref_count:'Приглашено',ref_earned:'Заработано',share:'Поделиться',ref_share_text:'Подключайся по моей ссылке — будет бонус 🎁',days_short:'дн.',
  devices_title:'Устройства',devices_reset:'Сбросить устройства',devices_ask:'Сбросить все устройства?\n\nОни отключатся, а ключи доступа обновятся. Чтобы снова подключиться, обновите подписку на каждом нужном устройстве.',
  devices_done:'Готово. Обновите подписку на устройствах',devices_none:'Подключённых устройств пока нет',dev_hint:'Устройство появляется здесь после первого подключения по ссылке подписки. Сброс отключает все устройства и меняет ключи доступа.',dev_empty_hint:'Установите приложение и добавьте подписку — устройство появится здесь.',ref_link:'Ваша ссылка',ref_site:'Ссылка на сайт — для друзей без Telegram',ref_tg:'Ссылка на бота в Telegram',ref_qr_site:'Покажите QR-код другу — он откроет сайт по вашей ссылке.',ref_qr:'Покажите QR-код другу — он откроет бота по вашей ссылке.',devices_fail:'Не удалось сбросить устройства',
+ geo_title:'Сервисы и страны',geo_hint:'Какую страну видят сайты и приложения на ваших серверах и что там работает.',geo_none:'По вашим серверам данных пока нет. Загляните позже.',geo_empty:'Данных по этому серверу пока нет.',geo_checked:'Проверено %s',geo_pick:'Выберите сервер',
  cancel:'Отмена',do_reset:'Сбросить',
  conn_title:'Подключение',conn_text:'Установите приложение и нажмите «Добавить подписку» — она импортируется сама.',conn_qr:'Наведите камеру другого устройства, чтобы перенести подписку',
  conn_empty:'Список приложений недоступен. Скопируйте ссылку и добавьте её в приложение вручную.',add_sub:'Добавить подписку',install:'Установить',recommended:'Рекомендуем',
@@ -425,6 +435,7 @@ var L={ru:{
  ref_count:'Invited',ref_earned:'Earned',share:'Share',ref_share_text:'Join with my link — you get a bonus 🎁',days_short:'d',
  devices_title:'Devices',devices_reset:'Reset devices',devices_ask:'Reset all devices?\n\nThey will be disconnected and access keys will change. To reconnect, update the subscription on each device you need.',
  devices_done:'Done. Update the subscription on your devices',devices_none:'No connected devices yet',dev_hint:'A device shows up here after it first connects with your subscription link. Reset disconnects every device and changes the access keys.',dev_empty_hint:'Install an app and add the subscription — the device will show up here.',ref_link:'Your link',ref_site:'Website link — for friends without Telegram',ref_tg:'Bot link in Telegram',ref_qr_site:'Show this QR code to a friend — it opens the website with your link.',ref_qr:'Show this QR code to a friend — it opens the bot with your link.',devices_fail:'Could not reset devices',
+ geo_title:'Services and countries',geo_hint:'Which country sites and apps see on your servers and what works there.',geo_none:'There is no data for your servers yet. Check back later.',geo_empty:'There is no data for this server yet.',geo_checked:'Checked %s',geo_pick:'Choose a server',
  cancel:'Cancel',do_reset:'Reset',
  conn_title:'Connect',conn_text:'Install an app and tap “Add subscription” — it imports itself.',conn_qr:'Scan with another device to move the subscription',
  conn_empty:'The app list is unavailable. Copy the link and add it to an app manually.',add_sub:'Add subscription',install:'Install',recommended:'Recommended',
@@ -587,7 +598,7 @@ function rerender(){if(CUR)SCREENS[CUR.name](CUR.arg);}
 function startGate(x){return x&&x.name==='legalgate'&&!x.arg;}
 function sideOn(){if(DESK&&TOKEN&&BOOTING&&!STATE.me)return true;return !!(DESK&&TOKEN&&STATE.me&&CUR&&CUR.name!=='login'&&CUR.name!=='forgot'&&!startGate(CUR)&&!STACK.some(startGate));}
 // Раздел меню для открытого экрана; экран без своего раздела оставляет прежний.
-var SECTS={traffic:'home',packpay:'home',home:'home',plans:'plans',plan:'plans',checkout:'plans',wallet:'wallet',promo:'wallet',connect:'connect',devices:'devices',ref:'ref',account:'account',docs:'docs',doc:'docs',theme:'account'};
+var SECTS={traffic:'home',packpay:'home',home:'home',plans:'plans',plan:'plans',checkout:'plans',wallet:'wallet',promo:'wallet',connect:'connect',devices:'devices',geo:'geo',ref:'ref',account:'account',docs:'docs',doc:'docs',theme:'account'};
 // К списку тарифов с экрана тарифа: пришли из списка — просто назад, иначе
 // список встаёт на место тарифа, и «Назад» в нём ведёт туда же, куда вёл бы.
 function toPlans(){var t=STACK[STACK.length-1];if(t&&t.name==='plans'){goBack();return;}go('plans',undefined,{replace:true});}
@@ -614,6 +625,7 @@ function renderSide(on){
   else h+=it('wallet',IC.tag,T('promo'),'navTo(\'promo\')');
   if(s.sub_url)h+=it('connect',IC.download,T('conn_title'),'navTo(\'connect\')');
   if(s.active)h+=it('devices',IC.device,T('devices_title'),'navTo(\'devices\')',s.devices_ok?(s.has_limit?(s.devices_used+' / '+s.device_limit):String(s.devices_used)):'');
+  if(s.geocheck)h+=it('geo',IC.globe,T('geo_title'),'navTo(\'geo\')');
   if(m.referral_on)h+=it('ref',IC.gift,T('ref'),'navTo(\'ref\')');
   h+=it('account',IC.user,T('acct'),'navTo(\'account\')');
   var ext='';
@@ -727,6 +739,7 @@ function homeList(){
   if(m.referral_on)h+=item(IC.gift,T('ref'),'','','go(\'ref\')');
   h+=item(IC.tag,T('promo'),'','','go(\'promo\')');
   if(s.active)h+=item(IC.device,T('devices_title'),'',s.devices_ok?(s.has_limit?(s.devices_used+' / '+s.device_limit):String(s.devices_used)):'','go(\'devices\')');
+  if(s.geocheck)h+=item(IC.globe,T('geo_title'),'','','go(\'geo\')');
   h+='</div><div class="list">';
   if(legalDocs().length&&m.legal_in_menu)h+=item(IC.doc,T('docs'),'','','go(\'docs\')');
   if(m.support_url)h+=item(IC.life,T('support'),'','','openSmart(\''+jsq(m.support_url)+'\')');
@@ -1179,6 +1192,40 @@ function devicesDesk(){
     '<div class="h2" style="margin-top:14px;font-size:17px">'+esc(T('devices_none'))+'</div><div class="hint">'+esc(T('dev_empty_hint'))+'</div>'+
     (s.sub_url?'<button class="btn" style="margin-top:16px" onclick="navTo(\'connect\')">'+IC.download+esc(T('connect'))+'</button>':'')+'</div>';}
   view(dsplit(left,right));
+}
+/* ---------- сервисы и страны ---------- */
+SCREENS.geo=async function(a){
+  a=a||{};CUR.arg=a;
+  if(!a.r){view(backBtn()+'<div class="sk" style="height:240px"></div>');try{a.r=await api('/api/miniapp/geocheck');}catch(e){a.r={servers:[],error:e.message||T('error')};}if(!CUR||CUR.arg!==a)return;}
+  var list=a.r.servers||[],s=geoServer(list,a.id);
+  var head=backBtn()+'<div class="h1" style="margin-top:8px">'+esc(T('geo_title'))+'</div>';
+  if(!list.length){view(head+'<div class="card empty">'+esc(a.r.error||T('geo_none'))+'</div>');return;}
+  if(DESK&&!s)s=list[0];
+  var pick='';
+  if(list.length>1){
+    pick='<div class="list">';
+    list.forEach(function(x){pick+='<button class="item'+(DESK&&s===x?' on':'')+'" onclick="geoPick(\''+jsq(x.id)+'\')"><span class="ic">'+IC.globe+'</span><span class="tx"><div class="t">'+serverHTML(x.names[0])+'</div>'+
+      (x.names.length>1?'<div class="s">'+x.names.slice(1).map(serverHTML).join(', ')+'</div>':'')+'</span>'+CHEV+'</button>';});
+    pick+='</div>';
+  }
+  head+='<div class="hint">'+esc(T('geo_hint'))+'</div>';
+  if(DESK){view(pick?dsplit(head+pick,geoReport(s)):head+geoReport(s));return;}
+  view(s?(list.length>1?backBtn():head)+geoReport(s):head+pick);
+};
+function geoPick(id){var a=CUR.arg;if(DESK){haptic();a.id=id;rerender();return;}go('geo',{r:a.r,id:id});}
+function geoReport(s){
+  var h='<div class="geoh" style="margin-top:14px"><div class="h2">'+s.names.map(serverHTML).join(', ')+'</div><div class="muted small" style="margin-top:2px">'+esc(T('geo_checked',s.checked))+'</div></div>';
+  if(!s.blocks||!s.blocks.length)return h+'<div class="card empty">'+esc(T('geo_empty'))+'</div>';
+  s.blocks.forEach(function(b){
+    h+='<div class="sect">'+esc(b.title)+'</div><div class="list" style="margin-top:0">';
+    b.rows.forEach(function(r){
+      var name=flagHTML(r.country&&r.country.code)+esc(r.name);
+      if(geoGrouped(b)||b.id==='country')h+='<div class="geob"><div class="t">'+name+'</div><div class="s">'+esc(r.text)+'</div></div>';
+      else h+='<div class="kv" style="align-items:center"><span class="k" style="color:var(--text)">'+name+'</span><span class="v">'+(r.tone?'<span class="badge '+r.tone+'">'+esc(r.text)+'</span>':'<span class="muted">'+esc(r.text)+'</span>')+'</span></div>';
+    });
+    h+='</div>';
+  });
+  return h;
 }
 function askReset(el){if(needLegal())return;confirmAsk(T('devices_ask'),T('do_reset'),function(ok){if(ok)doReset(el);});}
 async function doReset(el){

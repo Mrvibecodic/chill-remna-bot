@@ -43,6 +43,8 @@ type MiniProvider interface {
 	MiniMenu(ctx context.Context, tgID int64, web bool) MiniMenuDTO
 	MiniSubscription(ctx context.Context, tgID int64) MiniSubDTO
 	MiniPlans(ctx context.Context, tgID int64) MiniPlansDTO
+	// MiniGeo — что видят сервисы на серверах человека (геочек нод).
+	MiniGeo(ctx context.Context, tgID int64) MiniGeoDTO
 
 	// MiniTrial activates the free trial (mirrors the chat trial flow).
 	MiniTrial(ctx context.Context, tgID int64) MiniActionDTO
@@ -381,6 +383,9 @@ type MiniSubDTO struct {
 	TrafficLimit int64 `json:"traffic_limit"`
 	// TrafficResetTS — когда панель обнулит трафик (unix); 0 — не обнулит.
 	TrafficResetTS int64 `json:"traffic_reset_ts,omitempty"`
+	// Geo — есть экран «Сервисы и страны» (подписка действует, раздел включён
+	// и ноды проверены).
+	Geo bool `json:"geocheck,omitempty"`
 	// Devices — сами устройства, если владелец бота разрешил их показывать.
 	// Пусто — на экране остаётся только счётчик.
 	Devices []MiniDeviceDTO `json:"devices,omitempty"`
@@ -502,6 +507,42 @@ type MiniCountryDTO struct {
 	Flag string `json:"flag,omitempty"`
 	Code string `json:"code,omitempty"`
 	Name string `json:"name,omitempty"`
+}
+
+// Тон строки геочека: по нему фронт выбирает цвет.
+const (
+	GeoToneOK   = "ok"
+	GeoToneWarn = "warn"
+	GeoToneBad  = "bad"
+)
+
+// MiniGeoDTO — экран «Сервисы и страны»: серверы человека и что видят на них
+// сервисы. Error — панель не ответила.
+type MiniGeoDTO struct {
+	Servers []MiniGeoServerDTO `json:"servers"`
+	Error   string             `json:"error,omitempty"`
+}
+
+// MiniGeoServerDTO — серверы подписки с одним выходом (их сервисы видят
+// одинаково).
+type MiniGeoServerDTO struct {
+	ID      string            `json:"id"`
+	Names   []string          `json:"names"`
+	Checked string            `json:"checked"`
+	Blocks  []MiniGeoBlockDTO `json:"blocks"`
+}
+
+type MiniGeoBlockDTO struct {
+	ID    string          `json:"id"`
+	Title string          `json:"title"`
+	Rows  []MiniGeoRowDTO `json:"rows"`
+}
+
+type MiniGeoRowDTO struct {
+	Name    string          `json:"name"`
+	Text    string          `json:"text"`
+	Tone    string          `json:"tone,omitempty"`
+	Country *MiniCountryDTO `json:"country,omitempty"`
 }
 
 type MiniPlansDTO struct {
@@ -784,6 +825,16 @@ func (s *Server) handleMiniSubscription(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	writeJSON(w, http.StatusOK, s.mini.MiniSubscription(ctx, id))
+}
+
+func (s *Server) handleMiniGeo(w http.ResponseWriter, r *http.Request) {
+	id, _, ok := s.miniGuard(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, s.mini.MiniGeo(ctx, id))
 }
 
 func (s *Server) handleMiniPlans(w http.ResponseWriter, r *http.Request) {

@@ -1919,6 +1919,9 @@ func (a *App) handleAdminText(ctx context.Context, chatID int64, text string) {
 	if a.graceInput(ctx, chatID, ui, text) {
 		return
 	}
+	if a.geoInput(ctx, chatID, ui, text) {
+		return
+	}
 
 	switch ui.adminInput {
 	case "adminweb_login", "adminweb_pass":

@@ -283,6 +283,8 @@ type App struct {
 	// который там ещё не истёк (tg id → time.Time), и о ручной правке срока
 	// у идущего грейса (graceCheckKey → time.Time).
 	graceNext sync.Map
+	// geo — геочек нод (geocheck.go).
+	geo geoState
 	// recentBuy — когда по этому ключу только что прошла покупка. Замок
 	// защищает от одновременности, а это — от двойного тапа с паузой:
 	// после выдачи конец срока уже другой, и ключ сделки не совпадёт.
@@ -508,6 +510,7 @@ func (a *App) loadConfigIfStore(ctx context.Context) error {
 		cfg.NormalizePricing()
 		cfg.NormalizeReminders()
 		cfg.NormalizeGrace()
+		cfg.NormalizeGeoCheck()
 		cfg.NormalizeTorrent()
 		cfg.NormalizeReferral()
 		cfg.NormalizeUpdateCheck()

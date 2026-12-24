@@ -62,6 +62,21 @@ function onAppReturn(fn){
   document.addEventListener('visibilitychange',function(){if(!document.hidden)fn();});
   try{if(tg&&tg.onEvent)tg.onEvent('activated',fn);}catch(e){}
 }
+// Флаг страны картинкой: Windows флаги-эмодзи не рисует.
+function flagHTML(code){return /^[a-z]{2}$/.test(String(code||''))?'<img class="flag" loading="lazy" alt="" src="/flags/'+code+'.svg" onerror="this.remove()">':'';}
+// Название сервера: флаги внутри него — тоже картинками.
+function serverHTML(name){
+  return esc(name).replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu,function(f){
+    var code='';Array.from(f).forEach(function(c){code+=String.fromCharCode(97+c.codePointAt(0)-0x1F1E6);});
+    return flagHTML(code);
+  });
+}
+// Экран «Сервисы и страны»: выбранный сервер, а без выбора — единственный.
+function geoServer(list,id){
+  var s=null;(list||[]).forEach(function(x){if(x.id===id)s=x;});
+  return s||((list||[]).length===1?list[0]:null);
+}
+function geoGrouped(b){return b.id==='services'||b.id==='geoip';}
 function isTgLink(u){return /^(https:\/\/t\.me\/|tg:\/\/)/i.test(String(u||''));}
 function planTitle(p){return (p.icon?p.icon+' ':'')+(p.name||p.code);}
 function daysLeft(ts){var d=Math.ceil((ts*1000-Date.now())/86400000);return d>0?d:0;}

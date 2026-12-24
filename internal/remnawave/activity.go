@@ -15,11 +15,22 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-// Node — нода панели: для подписи «последняя нода» в карточке пользователя.
+// Node — нода панели.
 type Node struct {
 	UUID        string
 	Name        string
 	CountryCode string
+	Address     string
+	Disabled    bool
+	Connected   bool
+	// Inbounds — инбаунды, включённые на ноде.
+	Inbounds []NodeInbound
+}
+
+// NodeInbound — инбаунд профиля, включённый на ноде.
+type NodeInbound struct {
+	UUID string
+	Tag  string
 }
 
 // ListNodes — ноды панели.
@@ -37,6 +48,15 @@ func (c *Client) ListNodes(ctx context.Context) ([]Node, error) {
 			UUID        string `json:"uuid"`
 			Name        string `json:"name"`
 			CountryCode string `json:"countryCode"`
+			Address     string `json:"address"`
+			IsDisabled  bool   `json:"isDisabled"`
+			IsConnected bool   `json:"isConnected"`
+			Profile     struct {
+				Inbounds []struct {
+					UUID string `json:"uuid"`
+					Tag  string `json:"tag"`
+				} `json:"activeInbounds"`
+			} `json:"configProfile"`
 		} `json:"response"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
@@ -44,7 +64,11 @@ func (c *Client) ListNodes(ctx context.Context) ([]Node, error) {
 	}
 	out := make([]Node, 0, len(env.Response))
 	for _, n := range env.Response {
-		out = append(out, Node{UUID: n.UUID, Name: n.Name, CountryCode: n.CountryCode})
+		node := Node{UUID: n.UUID, Name: n.Name, CountryCode: n.CountryCode, Address: n.Address, Disabled: n.IsDisabled, Connected: n.IsConnected}
+		for _, ib := range n.Profile.Inbounds {
+			node.Inbounds = append(node.Inbounds, NodeInbound{UUID: ib.UUID, Tag: ib.Tag})
+		}
+		out = append(out, node)
 	}
 	return out, nil
 }

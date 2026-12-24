@@ -79,6 +79,7 @@ var backupTables = []string{
 	"screen_state",
 	"grace_users",
 	"grace_log",
+	"geo_reports",
 	"admin_audit",
 }
 

@@ -261,31 +261,39 @@ func (c *Client) setHeaders(req *http.Request) {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body any) (*http.Response, error) {
+	resp, ev, err := c.send(ctx, method, path, body)
+	if ev != nil {
+		c.appendLog(*ev)
+	}
+	return resp, err
+}
+
+// send — запрос к панели и его строка для журнала; nil — запрос не ушёл.
+func (c *Client) send(ctx context.Context, method, path string, body any) (*http.Response, *APIEvent, error) {
 	var r io.Reader
 	if body != nil {
 		buf, err := json.Marshal(body)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		r = bytes.NewReader(buf)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, r)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	c.setHeaders(req)
 
 	start := time.Now()
 	resp, err := c.http.Do(req)
-	ev := APIEvent{Time: start, Method: method, Path: path, DurationMs: time.Since(start).Milliseconds()}
+	ev := &APIEvent{Time: start, Method: method, Path: path, DurationMs: time.Since(start).Milliseconds()}
 	if err != nil {
 		ev.Err = err.Error()
 		ev.ErrorKind = apiTransportErrorKind(err)
 	} else {
 		ev.Status = resp.StatusCode
 	}
-	c.appendLog(ev)
-	return resp, err
+	return resp, ev, err
 }
 
 func apiTransportErrorKind(err error) APIErrorKind {
@@ -1161,6 +1169,8 @@ type AddSubInfo struct {
 	// ExpireAt и URL — срок и ссылка доп-подписки (для карточки в веб-админке).
 	ExpireAt string
 	URL      string
+	// InternalSquads — внутренние сквады доп-подписки.
+	InternalSquads []string
 }
 
 // AddSubStatus returns B's traffic/status snapshot. ok=false when the user has
@@ -1179,6 +1189,8 @@ func (c *Client) AddSubStatus(ctx context.Context, telegramID int64, suffix stri
 		Used:     u.TrafficUsed,
 		ExpireAt: u.ExpireAt,
 		URL:      u.SubscriptionURL,
+
+		InternalSquads: u.InternalSquads,
 	}
 	info.Exhausted = info.Limit > 0 && info.Used >= info.Limit
 	return info, true
@@ -1491,6 +1503,10 @@ type Host struct {
 	Squads     []string
 	Disabled   bool
 	Hidden     bool
+	// Address — адрес, по которому подключается клиент; Nodes — ноды, на
+	// которые хост указывает (админ отмечает их в панели сам, бывает пусто).
+	Address string
+	Nodes   []string
 }
 
 // Режимы доступа хоста к внутренним сквадам (панель 3.4.0+).
@@ -1563,8 +1579,10 @@ func (c *Client) ListHosts(ctx context.Context) ([]Host, error) {
 				Mode   string   `json:"mode"`
 				Squads []string `json:"squads"`
 			} `json:"internalSquads"`
-			IsDisabled bool `json:"isDisabled"`
-			IsHidden   bool `json:"isHidden"`
+			IsDisabled bool     `json:"isDisabled"`
+			IsHidden   bool     `json:"isHidden"`
+			Address    string   `json:"address"`
+			Nodes      []string `json:"nodes"`
 		} `json:"response"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
@@ -1580,6 +1598,8 @@ func (c *Client) ListHosts(ctx context.Context) ([]Host, error) {
 			Squads:         h.InternalSquads.Squads,
 			Disabled:       h.IsDisabled,
 			Hidden:         h.IsHidden,
+			Address:        h.Address,
+			Nodes:          h.Nodes,
 		})
 	}
 	return out, nil
@@ -1950,6 +1970,8 @@ type SubSnapshot struct {
 	TrafficUsed  int64
 	TrafficLimit int64
 	NextReset    time.Time
+	// InternalSquads — внутренние сквады учётки.
+	InternalSquads []string
 }
 
 // SubscriptionSnapshot — как SubscriptionState, но с трафиком; запрос к
@@ -1968,6 +1990,9 @@ func (c *Client) SubscriptionSnapshot(ctx context.Context, telegramID int64) (Su
 		Status:       u.Status,
 		TrafficUsed:  u.usedBytes(),
 		TrafficLimit: u.TrafficLimitBytes,
+	}
+	if pu := toPanelUser(u); pu != nil {
+		snap.InternalSquads = pu.InternalSquads
 	}
 	if u.TrafficLimitBytes > 0 {
 		created, _ := time.Parse(time.RFC3339, u.CreatedAt)

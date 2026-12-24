@@ -83,6 +83,11 @@ type uiState struct {
 	mbtID    string
 	mbtDraft *model.MenuButton
 
+	// Геочек: geoNode — открытая нода, geoInbound — её инбаунд, которому
+	// выбирают выход. Два UUID в callback-данные не влезают.
+	geoNode    string
+	geoInbound string
+
 	broadcastText string
 	// bcastSegs — кому уйдёт рассылка; пусто — всем.
 	bcastSegs bcastSegs

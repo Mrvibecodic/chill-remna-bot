@@ -188,6 +188,8 @@ type BotConfig struct {
 
 	// Grace — грейс после окончания оплаченного срока.
 	Grace GraceConfig `json:"grace"`
+	// GeoCheck — что видят сервисы на нодах: раздел для пользователя.
+	GeoCheck GeoCheckConfig `json:"geocheck"`
 
 	UpdateCheck UpdateCheckConfig `json:"update_check"`
 

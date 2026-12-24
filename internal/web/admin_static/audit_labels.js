@@ -85,6 +85,8 @@ const AUDIT_ACTIONS = [
   ['Баннеры', 'изменены', 'banners/{key}/image banners/{key}/reset sec:reset input:banner'],
   ['Emoji', 'изменены', 'emojis input:emoji'],
   ['Контакты', 'изменены', 'contacts ctc:clear input:ctc_group input:ctc_support'],
+  ['Геочек', 'изменены настройки', 'geocheck gadm:toggle gadm:b gadm:i gadm:set input:geo_days'],
+  ['Геочек', 'запущена проверка нод', 'geocheck/run gadm:run'],
   ['Устройства', 'изменены настройки', 'devices devadm:list devadm:platform devadm:model devadm:ua devadm:hwid devadm:dates'],
   ['Правовые тексты', 'изменены', 'legal leg:menu leg:buy leg:start leg:pay input:leg_terms_text input:leg_terms_url input:leg_privacy_text input:leg_privacy_url'],
   ['Правовые тексты', 'сброшены согласия', 'legal/reset-consent leg:resetok'],

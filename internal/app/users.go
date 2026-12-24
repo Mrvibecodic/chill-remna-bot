@@ -1261,6 +1261,9 @@ func (a *App) showMySubs(ctx context.Context, chatID int64) {
 	if devList {
 		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "dev.btn_list"), "dev:list")})
 	}
+	if a.geoShown(ctx) {
+		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "btn.geocheck"), cbGeo+":list")})
+	}
 	rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "dev.btn_reset"), "dev:reset")})
 	if row := a.autoPayRow(ctx, chatID, lang); row != nil {
 		rows = append(rows, row)
