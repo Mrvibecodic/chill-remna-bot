@@ -63,7 +63,9 @@ func (c *Client) GeoCheckResult(ctx context.Context, jobID string) (blocks map[s
 	}
 	defer resp.Body.Close()
 	if err := geoCheckHTTP(resp); err != nil {
-		return nil, true, err
+		// Панель или прокси перед ней могли моргнуть — проверка при этом идёт.
+		retry := resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests
+		return nil, !retry, err
 	}
 	var env struct {
 		Response struct {
@@ -77,7 +79,9 @@ func (c *Client) GeoCheckResult(ctx context.Context, jobID string) (blocks map[s
 		} `json:"response"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
-		return nil, false, fmt.Errorf("разбор ответа панели: %w", err)
+		// Оборванный ответ стоит запросить снова, отчёт незнакомого вида — нет.
+		var typeErr *json.UnmarshalTypeError
+		return nil, errors.As(err, &typeErr), fmt.Errorf("разбор ответа панели: %w", err)
 	}
 	r := env.Response
 	switch {
@@ -95,7 +99,21 @@ func (c *Client) GeoCheckResult(ctx context.Context, jobID string) (blocks map[s
 		}
 		return nil, true, errors.New(msg)
 	}
-	return r.Result.Report.blocks(), true, nil
+	blocks = r.Result.Report.blocks()
+	if !geoConclusive(blocks) {
+		return nil, true, errors.New("нода не смогла проверить ни одного сервиса")
+	}
+	return blocks, true, nil
+}
+
+// geoConclusive — отчёт что-то говорит о сервисах. Нода без сети присылает
+// отчёт из одних ошибок: он не должен заменить прежний.
+func geoConclusive(blocks map[string][]model.GeoItem) bool {
+	if len(blocks[model.GeoBlockCountry])+len(blocks[model.GeoBlockServices]) > 0 {
+		return true
+	}
+	known := func(it model.GeoItem) bool { return it.State != model.GeoStateUnknown }
+	return slices.ContainsFunc(blocks[model.GeoBlockAI], known) || slices.ContainsFunc(blocks[model.GeoBlockAccess], known)
 }
 
 func geoCheckHTTP(resp *http.Response) error {

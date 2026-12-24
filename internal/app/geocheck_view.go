@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"html"
+	"net"
 	"regexp"
 	"slices"
 	"strconv"
@@ -66,14 +67,14 @@ func geoServers(cfg model.GeoCheckConfig, topo *geoTopo, reports map[string]mode
 	var out []geoServer
 	at := map[string]int{}
 	for _, h := range servedHosts(topo.squads, topo.hosts, squads) {
-		name := geoHostName(h.Remark)
+		name := geoHostName(h)
 		if name == "" {
 			continue
 		}
-		for _, n := range geoHostNodes(h, topo.nodes) {
-			exit := cfg.ExitOf(n.UUID, h.InboundUUID)
+		exits, _ := geoHostExits(cfg, topo, h)
+		for _, exit := range exits {
 			r, ok := reports[exit]
-			if exit == "" || !ok || r.CheckedAt == "" {
+			if !ok || r.CheckedAt == "" {
 				continue
 			}
 			i, seen := at[exit]
@@ -90,13 +91,16 @@ func geoServers(cfg model.GeoCheckConfig, topo *geoTopo, reports map[string]mode
 	return out
 }
 
-// geoHostNodes — ноды, на которые попадает клиент этого хоста. Инбаунд
-// профиля бывает включён на нескольких нодах, а связь хоста с нодами в панели
-// — необязательная пометка, поэтому: ноды с этим инбаундом, из них —
-// отмеченные у хоста, иначе — с тем же адресом, иначе — все.
-func geoHostNodes(h remnawave.Host, nodes []remnawave.Node) []remnawave.Node {
+// hostNodes — ноды, на которые попадает клиент этого хоста. Инбаунд профиля
+// бывает включён на нескольких нодах, а связь хоста с нодами в панели —
+// необязательная пометка, поэтому: единственная нода с этим инбаундом, иначе —
+// отмеченные у хоста, иначе — с тем же адресом (как написан или по DNS).
+// ok=false — выбрать не по чему, возвращаются все ноды с инбаундом.
+func (t *geoTopo) hostNodes(h remnawave.Host) (nodes []remnawave.Node, ok bool) {
 	var active, marked, same []remnawave.Node
-	for _, n := range nodes {
+	addrs := geoHostAddrs(h)
+	ips := t.addrIPs(addrs)
+	for _, n := range t.nodes {
 		if n.Disabled || !slices.ContainsFunc(n.Inbounds, func(ib remnawave.NodeInbound) bool { return ib.UUID == h.InboundUUID }) {
 			continue
 		}
@@ -104,30 +108,92 @@ func geoHostNodes(h remnawave.Host, nodes []remnawave.Node) []remnawave.Node {
 		if slices.Contains(h.Nodes, n.UUID) {
 			marked = append(marked, n)
 		}
-		// В адресе хоста может быть несколько адресов через запятую.
-		for addr := range strings.SplitSeq(h.Address, ",") {
-			if addr = strings.TrimSpace(addr); addr != "" && strings.EqualFold(addr, n.Address) {
-				same = append(same, n)
-				break
-			}
+		own := strings.ToLower(n.Address)
+		known := append(t.addrIPs([]string{own}), n.IPs...)
+		if slices.Contains(addrs, own) || slices.ContainsFunc(ips, func(ip string) bool { return slices.Contains(known, ip) }) {
+			same = append(same, n)
 		}
 	}
 	switch {
+	case len(active) < 2:
+		return active, true
 	case len(marked) > 0:
-		return marked
+		return marked, true
 	case len(same) > 0:
-		return same
+		return same, true
 	}
-	return active
+	return active, false
+}
+
+// addrIPs — IP адресов: сами IP и то, что отдал DNS по доменам.
+func (t *geoTopo) addrIPs(addrs []string) []string {
+	var out []string
+	for _, addr := range addrs {
+		if net.ParseIP(addr) != nil {
+			out = append(out, addr)
+		}
+		out = append(out, t.ips[addr]...)
+	}
+	return out
+}
+
+// geoHostAddrs — адреса хоста: их бывает несколько через запятую, а звёздочку
+// панель заменяет случайной строкой.
+func geoHostAddrs(h remnawave.Host) []string {
+	var out []string
+	for addr := range strings.SplitSeq(h.Address, ",") {
+		addr = strings.ToLower(strings.Trim(strings.TrimSpace(addr), "[]"))
+		if addr = strings.ReplaceAll(addr, "*", "a"); addr != "" {
+			out = append(out, addr)
+		}
+	}
+	return out
+}
+
+// geoHostExits — выходные ноды хоста. Если ноду хоста не определить, а выходы
+// у возможных нод разные, ok=false: чужой отчёт хуже, чем никакого.
+func geoHostExits(cfg model.GeoCheckConfig, topo *geoTopo, h remnawave.Host) (exits []string, ok bool) {
+	nodes, sure := topo.hostNodes(h)
+	hidden := false
+	for _, n := range nodes {
+		exit := cfg.ExitOf(n.UUID, h.InboundUUID)
+		if exit == "" {
+			hidden = true
+		} else if !slices.Contains(exits, exit) {
+			exits = append(exits, exit)
+		}
+	}
+	if !sure && (len(exits) > 1 || (hidden && len(exits) > 0)) {
+		return nil, false
+	}
+	return exits, true
+}
+
+// geoUnlinked — хосты, которые не показываются, потому что неизвестна их нода.
+func geoUnlinked(cfg model.GeoCheckConfig, topo *geoTopo) []string {
+	out := []string{}
+	for _, h := range topo.hosts {
+		name := geoHostName(h)
+		if h.Disabled || h.Hidden || name == "" || slices.Contains(out, name) {
+			continue
+		}
+		if _, ok := geoHostExits(cfg, topo, h); !ok {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 var geoHostVar = regexp.MustCompile(`\{\{[^}]*\}\}`)
 
-// geoHostName — название хоста, как его видит человек в приложении. Хосты с
-// переменными панели и без флага — служебные строки («Осталось дней: …»), а не
-// серверы.
-func geoHostName(remark string) string {
-	remark = strings.TrimSpace(remark)
+// geoHostName — название хоста, как его видит человек в приложении. Хосты без
+// настоящего адреса, а также с переменными панели и без флага — служебные
+// строки («Осталось дней: …»), а не серверы.
+func geoHostName(h remnawave.Host) string {
+	remark := strings.TrimSpace(h.Remark)
+	if !slices.ContainsFunc(geoHostAddrs(h), geoRealAddr) {
+		return ""
+	}
 	if !strings.Contains(remark, "{{") {
 		return remark
 	}
@@ -135,6 +201,14 @@ func geoHostName(remark string) string {
 		return ""
 	}
 	return strings.Join(strings.Fields(geoHostVar.ReplaceAllString(remark, "")), " ")
+}
+
+// geoRealAddr — по адресу можно подключиться, это не заглушка вроде 0.0.0.0.
+func geoRealAddr(addr string) bool {
+	if ip := net.ParseIP(addr); ip != nil {
+		return !ip.IsUnspecified() && !ip.IsLoopback()
+	}
+	return addr != "localhost"
 }
 
 // geoNames — названия проверок, которые в отчёте звучат непонятно: [русское,
@@ -398,8 +472,23 @@ func (a *App) showGeo(ctx context.Context, chatID int64, exit string) {
 	a.sendKBSection(ctx, chatID, assets.SectionMySubscription, i18n.T(lang, "geo.list"), append(rows, toSub...))
 }
 
+// geoTitle — названия серверов для заголовка сообщения: всех сразу у большой
+// подписки столько, что сообщение не влезло бы в предел Telegram.
+func geoTitle(names []string) string {
+	const limit = 8
+	short := make([]string, 0, limit)
+	for _, n := range names[:min(len(names), limit)] {
+		short = append(short, truncRunes(n, 60))
+	}
+	title := strings.Join(short, ", ")
+	if rest := len(names) - limit; rest > 0 {
+		title += " +" + strconv.Itoa(rest)
+	}
+	return title
+}
+
 func (a *App) geoServerText(lang string, s geoServer) string {
-	parts := []string{i18n.T(lang, "geo.server", html.EscapeString(strings.Join(s.names, ", ")), geoDate(s.report.CheckedAt))}
+	parts := []string{i18n.T(lang, "geo.server", html.EscapeString(geoTitle(s.names)), geoDate(s.report.CheckedAt))}
 	blocks := geoBlocks(lang, a.geoCfg(), s.report)
 	if len(blocks) == 0 {
 		parts = append(parts, i18n.T(lang, "geo.empty"))

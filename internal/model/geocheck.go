@@ -163,6 +163,8 @@ type AdminWebGeoCheck struct {
 	Nodes   []AdminGeoNode  `json:"nodes"`
 	// NodesError — панель не отдала список нод.
 	NodesError string `json:"nodes_error,omitempty"`
+	// Unlinked — хосты, которые не показываются: их ноду не определить.
+	Unlinked []string `json:"unlinked"`
 	// Running — идёт проверка: Done нод из Total.
 	Running bool `json:"running"`
 	Done    int  `json:"done"`

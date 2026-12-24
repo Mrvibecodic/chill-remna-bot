@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -33,9 +34,13 @@ const (
 	// остальное — запас на очередь панели.
 	geoNodeBudget = 3 * time.Minute
 	// geoTopoTTL — сколько держать сквады, хосты и ноды панели.
-	geoTopoTTL    = 10 * time.Minute
-	geoReportsTTL = time.Minute
-	geoErrMax     = 300
+	geoTopoTTL = 10 * time.Minute
+	// geoDNSBudget и geoDNSParallel — сколько ждать DNS и сколько имён
+	// спрашивать сразу.
+	geoDNSBudget   = 3 * time.Second
+	geoDNSParallel = 8
+	geoReportsTTL  = time.Minute
+	geoErrMax      = 300
 )
 
 type geoState struct {
@@ -49,8 +54,12 @@ type geoState struct {
 	running     bool
 	done, total int
 	kick        chan struct{}
-	// poll — пауза между опросами результата (тесты ставят свою).
-	poll time.Duration
+	// lastErr — почему последний проход не начался (панель не ответила).
+	lastErr string
+	// poll и lookup — пауза между опросами результата и DNS (тесты ставят
+	// свои).
+	poll   time.Duration
+	lookup func(ctx context.Context, host string) ([]string, error)
 }
 
 // geoTopo — как в панели связаны сквады, хосты и ноды.
@@ -58,7 +67,11 @@ type geoTopo struct {
 	squads []remnawave.SquadFull
 	hosts  []remnawave.Host
 	nodes  []remnawave.Node
-	at     time.Time
+	// ips — IP доменов, по которым хосты сопоставляются с нодами.
+	ips map[string][]string
+	at  time.Time
+	// panel — чьи это данные: после смены подключения они не годятся.
+	panel *remnawave.Client
 }
 
 // geoStore — хранилище отчётов.
@@ -148,18 +161,32 @@ func (a *App) geoProgress() (running bool, done, total int) {
 	return a.geo.running || a.geo.forced, a.geo.done, a.geo.total
 }
 
+// geoNodesErr — почему ноды не проверяются: сбой этого запроса или последнего
+// прохода.
+func (a *App) geoNodesErr(err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	a.geo.mu.Lock()
+	defer a.geo.mu.Unlock()
+	return a.geo.lastErr
+}
+
 // geoTopology — сквады, хосты и ноды панели. При сбое панели — последние
 // известные вместе с ошибкой.
 func (a *App) geoTopology(ctx context.Context, fresh bool) (*geoTopo, error) {
+	panel := a.panelClient()
+	if panel == nil {
+		return nil, errors.New("панель не подключена")
+	}
 	a.geo.mu.Lock()
 	cur := a.geo.topo
 	a.geo.mu.Unlock()
+	if cur != nil && cur.panel != panel {
+		cur = nil
+	}
 	if cur != nil && !fresh && time.Since(cur.at) < geoTopoTTL {
 		return cur, nil
-	}
-	panel := a.panelClient()
-	if panel == nil {
-		return cur, errors.New("панель не подключена")
 	}
 	squads, err1 := panel.ListSquadsFull(ctx)
 	hosts, err2 := panel.ListHosts(ctx)
@@ -167,11 +194,65 @@ func (a *App) geoTopology(ctx context.Context, fresh bool) (*geoTopo, error) {
 	if err := errors.Join(err1, err2, err3); err != nil {
 		return cur, err
 	}
-	t := &geoTopo{squads: squads, hosts: hosts, nodes: nodes, at: time.Now()}
+	t := &geoTopo{squads: squads, hosts: hosts, nodes: nodes, at: time.Now(), panel: panel}
+	t.ips = a.geoResolve(ctx, t, cur)
 	a.geo.mu.Lock()
 	a.geo.topo = t
 	a.geo.mu.Unlock()
 	return t, nil
+}
+
+// geoResolve узнаёт IP доменов хостов, чью ноду по отметке и адресу не
+// определить, и доменов нод, из которых приходится выбирать. Домен, который
+// DNS сейчас не отдал, остаётся с прежними IP.
+func (a *App) geoResolve(ctx context.Context, t, prev *geoTopo) map[string][]string {
+	names := map[string]bool{}
+	for _, h := range t.hosts {
+		nodes, ok := t.hostNodes(h)
+		if ok || h.Disabled || h.Hidden {
+			continue
+		}
+		for _, addr := range geoHostAddrs(h) {
+			names[addr] = true
+		}
+		for _, n := range nodes {
+			names[strings.ToLower(n.Address)] = true
+		}
+	}
+	a.geo.mu.Lock()
+	lookup := a.geo.lookup
+	a.geo.mu.Unlock()
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupHost
+	}
+	ctx, cancel := context.WithTimeout(ctx, geoDNSBudget)
+	defer cancel()
+	var (
+		mu   sync.Mutex
+		wg   sync.WaitGroup
+		out  = map[string][]string{}
+		slot = make(chan struct{}, geoDNSParallel)
+	)
+	for name := range names {
+		if name == "" || net.ParseIP(name) != nil {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slot <- struct{}{}
+			defer func() { <-slot }()
+			ips, err := lookup(ctx, name)
+			if err != nil && prev != nil {
+				ips = prev.ips[name]
+			}
+			mu.Lock()
+			out[name] = ips
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return out
 }
 
 // geoReports — последние отчёты по нодам.
@@ -271,6 +352,12 @@ func (a *App) geoOnce(ctx context.Context) {
 		return
 	}
 	topo, err := a.geoTopology(ctx, true)
+	a.geo.mu.Lock()
+	a.geo.lastErr = ""
+	if err != nil {
+		a.geo.lastErr = err.Error()
+	}
+	a.geo.mu.Unlock()
 	if err != nil {
 		a.log.Warn("геочек: список нод", "err", err)
 		return

@@ -128,26 +128,26 @@ func (a *App) editGeoLocked(ctx context.Context, edit func(*model.GeoCheckConfig
 	return nil
 }
 
-// geoCleanExits убирает из настроек выхода лишнее: удалённые ноды и инбаунды,
-// «сама нода» там, где это и так по умолчанию.
-func geoCleanExits(exits map[string]string, nodes []remnawave.Node) (map[string]string, error) {
+// geoCleanExits убирает из настроек выхода лишнее: удалённые ноды и «сама
+// нода» там, где это и так по умолчанию. Инбаунд, выключенный на ноде,
+// остаётся: его могут включить снова. Выход через неизвестную ноду — отказ,
+// кроме уже сохранённого (cur): ноду удалили в панели, и это не повод не
+// сохранять остальное.
+func geoCleanExits(exits, cur map[string]string, nodes []remnawave.Node) (map[string]string, error) {
 	known := map[string]bool{}
 	for _, n := range nodes {
 		known[n.UUID] = true
-		for _, ib := range n.Inbounds {
-			known[n.UUID+"/"+ib.UUID] = true
-		}
 	}
 	out := map[string]string{}
 	for key, exit := range exits {
-		if !known[key] {
+		node, _, inbound := strings.Cut(key, "/")
+		if !known[node] {
 			continue
 		}
-		node, _, inbound := strings.Cut(key, "/")
 		if exit == node {
 			exit = model.GeoExitSelf
 		}
-		if exit != model.GeoExitSelf && exit != model.GeoExitHide && (!known[exit] || strings.Contains(exit, "/")) {
+		if exit != model.GeoExitSelf && exit != model.GeoExitHide && !known[exit] && cur[key] != exit {
 			return nil, errGeoInvalid
 		}
 		// У ноды «сама» — умолчание; у инбаунда — только если нода не
@@ -166,12 +166,11 @@ func (a *App) AdminWebGeoCheck(ctx context.Context) model.AdminWebGeoCheck {
 	out := model.AdminWebGeoCheck{GeoCheckConfig: a.geoCfg(), Catalog: geoCatalog(lang, reports), Nodes: []model.AdminGeoNode{}}
 	out.Running, out.Done, out.Total = a.geoProgress()
 	topo, err := a.geoTopology(ctx, false)
-	if err != nil {
-		out.NodesError = err.Error()
-	}
+	out.NodesError, out.Unlinked = a.geoNodesErr(err), []string{}
 	if topo == nil {
 		return out
 	}
+	out.Unlinked = geoUnlinked(out.GeoCheckConfig, topo)
 	need := geoNeeded(out.GeoCheckConfig, topo.nodes)
 	for _, n := range topo.nodes {
 		r := reports[n.UUID]
@@ -196,7 +195,7 @@ func (a *App) AdminWebSetGeoCheck(ctx context.Context, g model.GeoCheckConfig) e
 		if topo == nil {
 			g.Exits = cur.Exits
 		} else {
-			exits, err := geoCleanExits(g.Exits, topo.nodes)
+			exits, err := geoCleanExits(g.Exits, cur.Exits, topo.nodes)
 			if err != nil {
 				return err
 			}

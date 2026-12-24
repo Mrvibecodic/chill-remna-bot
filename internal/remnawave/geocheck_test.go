@@ -115,11 +115,22 @@ func TestGeoCheckRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, body, want string }{
 		{"старая нода", `{"response":{"isCompleted":true,"isFailed":false,"result":{"success":false,"image":null,"rawReport":null,"message":"Request failed with status code 404"}}}`, "3.3.0"},
 		{"уже идёт", `{"response":{"isCompleted":true,"isFailed":false,"result":{"success":false,"image":null,"rawReport":null,"message":"Geocheck: a run is already in progress."}}}`, "already in progress"},
+		{"нода без сети", `{"response":{"isCompleted":true,"isFailed":false,"result":{"success":true,"rawReport":{"stash_checks":[{"id":"claude_access","name":"Claude","state":"error"}],"ai_endpoints":[{"id":"openai","name":"OpenAI","state":"error"}],"connectivity":{"targets":[{"id":"google","verdict":"unreachable"}]}}}}}`, "ни одного сервиса"},
+		{"незнакомый отчёт", `{"response":{"isCompleted":true,"isFailed":false,"result":{"success":true,"rawReport":{"stash_checks":"нет"}}}}`, "разбор ответа"},
 		{"задача упала", `{"response":{"isCompleted":false,"isFailed":true,"result":null}}`, "не смогла"},
 	} {
 		c := geoClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tc.body)) })
 		if _, done, err := c.GeoCheckResult(ctx, "1"); !done || err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: done=%v err=%v", tc.name, done, err)
+		}
+	}
+	// Сбой прокси и оборванный ответ опрос не прекращают.
+	for name, h := range map[string]http.HandlerFunc{
+		"502":                  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) },
+		"оборван на полуслове": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"response":{"isComp`)) },
+	} {
+		if _, done, err := geoClient(t, h).GeoCheckResult(ctx, "1"); done || err == nil {
+			t.Errorf("%s: done=%v err=%v", name, done, err)
 		}
 	}
 }

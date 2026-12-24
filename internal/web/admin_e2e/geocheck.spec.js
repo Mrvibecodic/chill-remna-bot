@@ -35,6 +35,18 @@ test('карточки сохраняются по отдельности', asyn
   expect(api.errors).toEqual([]);
 });
 
+test('причина сбоя панели, пропущенные хосты и выход скрытого инбаунда', async ({page}) => {
+  const api = await start(page, {routes: {'GET /api/admin/geocheck': {json: {enabled: false, days: 7, blocks: [], hidden: [], exits: {ru: 'gone', 'ru/off': 'de'}, catalog: [],
+    nodes: [{id: 'ru', name: 'bridge', connected: true, needed: true, inbounds: []}], nodes_error: 'HTTP 403', unlinked: ['Германия'], running: false, done: 0, total: 0}}}});
+  const pane = await open(page, 'geocheck');
+  await expect(pane.getByText('Панель не отдала список нод: HTTP 403 Не показываются: Германия.')).toBeVisible();
+  await expect(pane.getByLabel('Чей результат показывать')).toHaveValue('gone');
+  await pane.locator('.card', {has: page.locator('h2', {hasText: 'Ноды'})}).getByRole('button', {name: 'Сохранить'}).click();
+  await expect.poll(() => api.posts('/api/admin/geocheck').length).toBe(1);
+  expect(api.posts('/api/admin/geocheck')[0].body.exits).toEqual({ru: 'gone', 'ru/off': 'de'});
+  expect(api.errors).toEqual([]);
+});
+
 test('ход проверки и сбой ноды', async ({page}) => {
   let polls = -1;
   const node = done => ({id: 'nl', name: 'nl-1', flag: '🇳🇱', connected: true, needed: true, inbounds: [], error: done ? '' : 'timeout', checked_at: done ? '2026-12-25T10:00:00Z' : ''});

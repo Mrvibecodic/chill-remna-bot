@@ -21,8 +21,10 @@ type Node struct {
 	Name        string
 	CountryCode string
 	Address     string
-	Disabled    bool
-	Connected   bool
+	// IPs — известные панели адреса ноды (новые панели).
+	IPs       []string
+	Disabled  bool
+	Connected bool
 	// Inbounds — инбаунды, включённые на ноде.
 	Inbounds []NodeInbound
 }
@@ -49,8 +51,11 @@ func (c *Client) ListNodes(ctx context.Context) ([]Node, error) {
 			Name        string `json:"name"`
 			CountryCode string `json:"countryCode"`
 			Address     string `json:"address"`
-			IsDisabled  bool   `json:"isDisabled"`
-			IsConnected bool   `json:"isConnected"`
+			IPs         []struct {
+				IP string `json:"ip"`
+			} `json:"ips"`
+			IsDisabled  bool `json:"isDisabled"`
+			IsConnected bool `json:"isConnected"`
 			Profile     struct {
 				Inbounds []struct {
 					UUID string `json:"uuid"`
@@ -65,6 +70,9 @@ func (c *Client) ListNodes(ctx context.Context) ([]Node, error) {
 	out := make([]Node, 0, len(env.Response))
 	for _, n := range env.Response {
 		node := Node{UUID: n.UUID, Name: n.Name, CountryCode: n.CountryCode, Address: n.Address, Disabled: n.IsDisabled, Connected: n.IsConnected}
+		for _, ip := range n.IPs {
+			node.IPs = append(node.IPs, ip.IP)
+		}
 		for _, ib := range n.Profile.Inbounds {
 			node.Inbounds = append(node.Inbounds, NodeInbound{UUID: ib.UUID, Tag: ib.Tag})
 		}

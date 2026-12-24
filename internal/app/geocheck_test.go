@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -34,6 +35,8 @@ type geoPanel struct {
 	reply  map[string]string
 	refuse int
 	user   string
+	// deAddr — адрес хоста «Германия».
+	deAddr string
 	report string
 }
 
@@ -64,7 +67,7 @@ func (p *geoPanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		all := `{"mode":"EXCLUDE","squads":[]}`
 		_, _ = w.Write([]byte(`{"response":[` + strings.Join([]string{
 			host("Осталось: {{DAYS_LEFT}}", "ib-main", "0.0.0.0", all),
-			host("🇩🇪 Германия", "ib-main", "de.example.com", all),
+			host("🇩🇪 Германия", "ib-main", p.deAddr, all),
 			host("🇳🇱 Нидерланды", "ib-main", "nl.example.com", `{"mode":"EXCLUDE","squads":["sq-de"]}`),
 			host("🇷🇺 → 🇩🇪 Мост <1>", "ib-ru-de", "ru.example.com", all),
 			host("🇷🇺 → 🇳🇱 Мост", "ib-ru-nl", "ru.example.com", all),
@@ -114,7 +117,7 @@ func geoApp(t *testing.T) (*App, *fakeMsg, *geoPanel) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &geoPanel{report: string(raw), reply: map[string]string{}}
+	p := &geoPanel{deAddr: "de.example.com", report: string(raw), reply: map[string]string{}}
 	p.setUser(geoActive, "sq-all")
 	srv := httptest.NewServer(p)
 	t.Cleanup(srv.Close)
@@ -273,39 +276,140 @@ func TestGeoServersFollowSquadsAndExits(t *testing.T) {
 
 func TestGeoHostNodes(t *testing.T) {
 	ib := []remnawave.NodeInbound{{UUID: "ib"}}
-	nodes := []remnawave.Node{
-		{UUID: "a", Address: "a.example.com", Inbounds: ib},
-		{UUID: "b", Address: "b.example.com", Inbounds: ib},
-		{UUID: "off", Address: "c.example.com", Inbounds: ib, Disabled: true},
-		{UUID: "other", Address: "d.example.com", Inbounds: []remnawave.NodeInbound{{UUID: "x"}}},
+	topo := &geoTopo{
+		nodes: []remnawave.Node{
+			{UUID: "a", Address: "a.example.com", IPs: []string{"198.51.100.1"}, Inbounds: append([]remnawave.NodeInbound{{UUID: "one"}}, ib...)},
+			{UUID: "b", Address: "198.51.100.2", Inbounds: ib},
+			{UUID: "off", Address: "c.example.com", Inbounds: ib, Disabled: true},
+			{UUID: "other", Address: "d.example.com", Inbounds: []remnawave.NodeInbound{{UUID: "x"}}},
+		},
+		ips: map[string][]string{"de.example.com": {"198.51.100.1"}, "both.example.com": {"198.51.100.2", "198.51.100.1"}, "cdn.example.com": {"203.0.113.9"}, "a.wild.example.com": {"198.51.100.2"}},
 	}
 	for _, tc := range []struct {
 		name string
 		h    remnawave.Host
 		want []string
+		ok   bool
 	}{
-		{"отметка в панели", remnawave.Host{InboundUUID: "ib", Address: "a.example.com", Nodes: []string{"b"}}, []string{"b"}},
-		{"отмечена нода без инбаунда", remnawave.Host{InboundUUID: "ib", Address: "a.example.com", Nodes: []string{"other"}}, []string{"a"}},
-		{"адреса через запятую", remnawave.Host{InboundUUID: "ib", Address: "z.example.com, B.example.com"}, []string{"b"}},
-		{"адрес неизвестен", remnawave.Host{InboundUUID: "ib", Address: "cdn.example.com"}, []string{"a", "b"}},
-		{"только выключенная", remnawave.Host{InboundUUID: "ib", Address: "c.example.com", Nodes: []string{"off"}}, []string{"a", "b"}},
+		{"отметка в панели", remnawave.Host{InboundUUID: "ib", Address: "a.example.com", Nodes: []string{"b"}}, []string{"b"}, true},
+		{"отмечена нода без инбаунда", remnawave.Host{InboundUUID: "ib", Address: "a.example.com", Nodes: []string{"other"}}, []string{"a"}, true},
+		{"адреса через запятую", remnawave.Host{InboundUUID: "ib", Address: "z.example.com, A.example.com"}, []string{"a"}, true},
+		{"домен хоста, IP ноды", remnawave.Host{InboundUUID: "ib", Address: "de.example.com"}, []string{"a"}, true},
+		{"звёздочка в домене", remnawave.Host{InboundUUID: "ib", Address: "*.wild.example.com"}, []string{"b"}, true},
+		{"домен на две ноды", remnawave.Host{InboundUUID: "ib", Address: "both.example.com"}, []string{"a", "b"}, true},
+		{"адрес CDN", remnawave.Host{InboundUUID: "ib", Address: "cdn.example.com"}, []string{"a", "b"}, false},
+		{"адрес CDN, нода одна", remnawave.Host{InboundUUID: "one", Address: "cdn.example.com"}, []string{"a"}, true},
 	} {
+		nodes, ok := topo.hostNodes(tc.h)
 		var got []string
-		for _, n := range geoHostNodes(tc.h, nodes) {
+		for _, n := range nodes {
 			got = append(got, n.UUID)
 		}
-		if !slices.Equal(got, tc.want) {
-			t.Errorf("%s: %v, ожидалось %v", tc.name, got, tc.want)
+		if ok != tc.ok || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v %v, ожидалось %v %v", tc.name, got, ok, tc.want, tc.ok)
 		}
 	}
-	for remark, want := range map[string]string{
-		"🇩🇪 Германия":              "🇩🇪 Германия",
-		"Осталось: {{DAYS_LEFT}}":  "",
-		"🇩🇪 {{USERNAME}} Германия": "🇩🇪 Германия",
+	// Ноду не определить, но выход у всех один — сомнений нет.
+	cdn := remnawave.Host{InboundUUID: "ib", Address: "cdn.example.com"}
+	if exits, ok := geoHostExits(model.GeoCheckConfig{Exits: map[string]string{"b": "a"}}, topo, cdn); !ok || !slices.Equal(exits, []string{"a"}) {
+		t.Errorf("общий выход: %v %v", exits, ok)
+	}
+	if exits, ok := geoHostExits(model.GeoCheckConfig{Exits: map[string]string{"b": model.GeoExitHide}}, topo, cdn); ok {
+		t.Errorf("одна из нод скрыта: %v", exits)
+	}
+
+	for _, tc := range []struct{ remark, addr, want string }{
+		{"🇩🇪 Германия", "de.example.com", "🇩🇪 Германия"},
+		{"Осталось: {{DAYS_LEFT}}", "de.example.com", ""},
+		{"🇩🇪 {{USERNAME}} Германия", "de.example.com", "🇩🇪 Германия"},
+		{"⬇️ Обновите подписку", "0.0.0.0", ""},
+		{"Поддержка", "127.0.0.1", ""},
 	} {
-		if got := geoHostName(remark); got != want {
-			t.Errorf("%q → %q, ожидалось %q", remark, got, want)
+		if got := geoHostName(remnawave.Host{Remark: tc.remark, Address: tc.addr}); got != tc.want {
+			t.Errorf("%q → %q, ожидалось %q", tc.remark, got, tc.want)
 		}
+	}
+	if got := geoTitle(strings.Split(strings.Repeat("я ", 11)+"я", " ")); got != "я, я, я, я, я, я, я, я +4" {
+		t.Errorf("заголовок: %q", got)
+	}
+}
+
+// Нода хоста неизвестна: чужой отчёт не показывается, а админ видит, какой хост
+// пропущен. DNS снимает вопрос.
+func TestGeoUnknownHostNode(t *testing.T) {
+	a, fm, p := geoApp(t)
+	ctx := context.Background()
+	p.mu.Lock()
+	p.deAddr = "germany.example.com"
+	p.mu.Unlock()
+	ips := map[string][]string{}
+	a.geo.lookup = func(_ context.Context, host string) ([]string, error) {
+		if ip := ips[host]; ip != nil {
+			return ip, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	p.setUser(geoActive, "sq-de")
+	a.geoOnce(ctx)
+	if servers, _, _ := a.geoUserServers(ctx, geoUser); len(servers) != 0 {
+		t.Fatalf("показан отчёт наугад: %v", geoServerNames(servers))
+	}
+	if got := a.AdminWebGeoCheck(ctx).Unlinked; !slices.Equal(got, []string{"🇩🇪 Германия"}) {
+		t.Fatalf("пропущенные хосты: %v", got)
+	}
+	a.handleCallback(ctx, cb(100, "gadm:nodes:0"))
+	if !strings.Contains(fm.last(), "Не показываются: 🇩🇪 Германия.") {
+		t.Fatalf("экран нод: %s", fm.last())
+	}
+	ips["germany.example.com"], ips["de.example.com"], ips["nl.example.com"] = []string{"198.51.100.1"}, []string{"198.51.100.1"}, []string{"198.51.100.2"}
+	a.geoOnce(ctx)
+	want := map[string][]string{geoDE: {"🇩🇪 Германия"}}
+	check := func(step string) {
+		t.Helper()
+		if servers, _, _ := a.geoUserServers(ctx, geoUser); !maps.EqualFunc(geoServerNames(servers), want, slices.Equal[[]string]) {
+			t.Fatalf("%s: %v", step, geoServerNames(servers))
+		}
+	}
+	check("DNS ответил")
+	clear(ips)
+	a.geoOnce(ctx)
+	check("DNS моргнул")
+}
+
+// Выходную ноду удалили в панели: остальные настройки сохраняются, выход
+// выключенного инбаунда не теряется, причина сбоя панели видна.
+func TestGeoSettingsSurvivePanelChanges(t *testing.T) {
+	a, fm, _ := geoApp(t)
+	ctx := context.Background()
+	exits := map[string]string{geoRU: "deleted-node", geoRU + "/ib-off": geoDE}
+	a.botCfg.GeoCheck.Exits = maps.Clone(exits)
+	g := a.geoCfg()
+	g.Days = 3
+	if err := a.AdminWebSetGeoCheck(ctx, g); err != nil || a.geoCfg().Days != 3 || !maps.Equal(a.geoCfg().Exits, exits) {
+		t.Fatalf("период: %v %+v", err, a.geoCfg())
+	}
+	a.handleCallback(ctx, cb(100, "gadm:n:"+geoRU))
+	a.handleCallback(ctx, cb(100, "gadm:ib:ib-ru-nl"))
+	a.handleCallback(ctx, cb(100, "gadm:set:"+geoNL))
+	if a.geoCfg().Exits[geoRU+"/ib-ru-nl"] != geoNL {
+		t.Fatalf("выход из бота не сохранился: %v", a.geoCfg().Exits)
+	}
+
+	// Другая панель: прежние ноды не показываются, причина сбоя названа.
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"Forbidden"}`))
+	}))
+	t.Cleanup(down.Close)
+	a.panel = remnawave.New(model.PanelConfig{Mode: model.ModeRemote, BaseURL: down.URL, APIToken: "t"})
+	a.geoCheckNow()
+	a.geoOnce(ctx)
+	if d := a.AdminWebGeoCheck(ctx); len(d.Nodes) != 0 || !strings.Contains(d.NodesError, "HTTP 403") {
+		t.Fatalf("после смены панели: %d нод, %q", len(d.Nodes), d.NodesError)
+	}
+	a.handleCallback(ctx, cb(100, "menu:geo"))
+	if !strings.Contains(fm.last(), "HTTP 403") {
+		t.Fatalf("в боте нет причины: %s", fm.last())
 	}
 }
 

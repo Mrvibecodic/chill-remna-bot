@@ -59,9 +59,13 @@ func (a *App) geoNodesState(ctx context.Context, lang string, cfg model.GeoCheck
 	if running, done, total := a.geoProgress(); running {
 		return i18n.T(lang, "geoadm.running", done, total)
 	}
-	topo, _ := a.geoTopology(ctx, false)
+	topo, err := a.geoTopology(ctx, false)
+	reason := ""
+	if e := a.geoNodesErr(err); e != "" {
+		reason = "\n" + i18n.T(lang, "geoadm.no_nodes", html.EscapeString(truncRunes(e, geoErrMax)))
+	}
 	if topo == nil {
-		return i18n.T(lang, "geoadm.no_nodes")
+		return strings.TrimSpace(reason)
 	}
 	need, reports := geoNeeded(cfg, topo.nodes), a.geoReports(ctx)
 	total, ok, failed := 0, 0, 0
@@ -81,7 +85,7 @@ func (a *App) geoNodesState(ctx context.Context, lang string, cfg model.GeoCheck
 	if failed > 0 {
 		text += i18n.T(lang, "geoadm.failed", failed)
 	}
-	return text
+	return text + reason
 }
 
 // geoEdited показывает экран после правки, а при сбое записи — сообщает.
@@ -214,10 +218,14 @@ func geoNodeLabel(lang string, n remnawave.Node) string {
 }
 
 func (a *App) geoNodesOrBack(ctx context.Context, chatID int64) []remnawave.Node {
-	topo, _ := a.geoTopology(ctx, false)
+	topo, err := a.geoTopology(ctx, false)
 	if topo == nil || len(topo.nodes) == 0 {
 		lang := a.lang(chatID)
-		a.sendIfaceKB(ctx, chatID, i18n.T(lang, "geoadm.no_nodes"), [][]models.InlineKeyboardButton{geoBack(lang, "menu:geo")})
+		text := i18n.T(lang, "geoadm.empty")
+		if e := a.geoNodesErr(err); e != "" {
+			text = i18n.T(lang, "geoadm.no_nodes", html.EscapeString(truncRunes(e, geoErrMax)))
+		}
+		a.sendIfaceKB(ctx, chatID, text, [][]models.InlineKeyboardButton{geoBack(lang, "menu:geo")})
 		return nil
 	}
 	return topo.nodes
@@ -249,7 +257,13 @@ func (a *App) showGeoNodes(ctx context.Context, chatID int64, page int) {
 	if nav := paginationRow("gadm:nodes:", page, pages, i18n.T(lang, "btn.prev"), i18n.T(lang, "btn.next")); len(nav) > 0 {
 		rows = append(rows, nav)
 	}
-	a.sendIfaceKB(ctx, chatID, i18n.T(lang, "geoadm.nodes_title"), append(rows, geoBack(lang, "menu:geo")))
+	text := i18n.T(lang, "geoadm.nodes_title")
+	if topo, _ := a.geoTopology(ctx, false); topo != nil {
+		if hosts := geoUnlinked(cfg, topo); len(hosts) > 0 {
+			text += "\n\n" + i18n.T(lang, "geoadm.unlinked", html.EscapeString(geoTitle(hosts)))
+		}
+	}
+	a.sendIfaceKB(ctx, chatID, text, append(rows, geoBack(lang, "menu:geo")))
 }
 
 func geoFindNode(nodes []remnawave.Node, id string) *remnawave.Node {
@@ -371,7 +385,7 @@ func (a *App) setGeoExit(ctx context.Context, chatID int64, exit string) {
 		} else {
 			exits[key] = exit
 		}
-		clean, err := geoCleanExits(exits, nodes)
+		clean, err := geoCleanExits(exits, g.Exits, nodes)
 		g.Exits = clean
 		return err
 	})

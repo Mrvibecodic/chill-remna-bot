@@ -57,12 +57,13 @@
 
   // Ноды: ход проверки и чей результат показывается.
   const nodesBox = h('div');
+  const nodesNote = h('p', {class: 'geo-error'});
   const nodesStatus = statusLine();
   const nodesSave = button(t('Сохранить'), null, 'btn');
   const nodesRun = button(t('Проверить сейчас'), null, 'btn sec sm');
   const nodesCard = toolGroup(t('Ноды'),
     t('Проверка идёт с самой ноды, мимо маршрутов Xray. Если трафик выходит через другую ноду (мост, каскад), выберите её — пользователь увидит её результат. Выхода нет в панели — выберите «Не показывать».'),
-    [nodesRun], nodesBox, nodesStatus, h('div', {class: 'actions'}, nodesSave));
+    [nodesRun], nodesNote, nodesBox, nodesStatus, h('div', {class: 'actions'}, nodesSave));
   let nodeRows = new Map();
   const label = n => (n.flag && !n.name.includes(n.flag) ? n.flag + ' ' : '') + n.name;
   function exitSelect(nodes, own, value, inherit) {
@@ -107,14 +108,17 @@
       showNodeState(row, n);
       return h('div', {class: 'sub'}, h('div', {class: 'geo-node'}, text('h3', label(n)), row.pill), row.when, row.error, fields(...selects), row.report);
     }));
-    if (!nodes.length) nodesBox.append(muted(d.nodes_error ? t('Панель не отдала список нод: ') + d.nodes_error : t('В панели нет нод.')));
+    if (!nodes.length && !d.nodes_error) nodesBox.append(muted(t('В панели нет нод.')));
   }
   function showRun(d) {
+    nodesNote.textContent = [d.nodes_error ? t('Панель не отдала список нод: ') + d.nodes_error : '',
+      (d.unlinked || []).length ? t('Не показываются: ') + d.unlinked.join(', ') + t('. Инбаунд включён на нескольких нодах, и непонятно, какая из них у хоста. Отметьте ноду у хоста в панели.') : ''].filter(Boolean).join(' ');
     nodesRun.disabled = !!d.running;
     nodesRun.textContent = !d.running ? t('Проверить сейчас') : d.total ? t('Проверка: ') + d.done + ' / ' + d.total : t('Проверка…');
   }
 
-  // Пока ноды проверяются, состояние перечитывается само.
+  // Пока ноды проверяются, состояние перечитывается само. После сохранения
+  // проверка начинается не сразу, поэтому первый опрос идёт в любом случае.
   let watching = false;
   async function watch() {
     if (watching) return;
@@ -153,7 +157,7 @@
   geoSave.onclick = () => {
     if (!filledNumbers(days)) return;
     return saveThenReload({button: geoSave, status: geoStatus, save: () => post({enabled: enabled.input.checked, days: Number(days.value)}),
-      reload: async () => { const d = await read(); showSettings(); showRun(d); if (d.running) watch(); }, fail: t('Не удалось сохранить. Период — от 1 до 90 дней.')});
+      reload: async () => { const d = await read(); showSettings(); showRun(d); watch(); }, fail: t('Не удалось сохранить. Период — от 1 до 90 дней.')});
   };
   blocksSave.onclick = () => {
     const blocks = blockInputs.filter(b => b.on.checked).map(b => b.id);
@@ -165,19 +169,23 @@
   };
   nodesSave.onclick = () => {
     const exits = {};
+    // Выход инбаунда, которого сейчас нет в списке, остаётся прежним.
+    const shown = new Set([...nodeRows.values()].flatMap(row => row.exits.map(([key]) => key)));
+    for (const [key, exit] of Object.entries(saved.exits)) if (!shown.has(key)) exits[key] = exit;
     for (const row of nodeRows.values()) for (const [key, select] of row.exits) if (select.value) exits[key] = select.value;
     return saveThenReload({button: nodesSave, status: nodesStatus, save: () => post({exits}),
-      reload: async () => { const d = await read(); showNodes(d); showRun(d); if (d.running) watch(); }, fail: t('Не удалось сохранить.')});
+      reload: async () => { const d = await read(); showNodes(d); showRun(d); watch(); }, fail: t('Не удалось сохранить.')});
   };
   nodesRun.onclick = async () => {
     nodesRun.disabled = true;
     nodesStatus.textContent = '';
     try {
       await request('/api/admin/geocheck/run', {});
-      showRun({running: true});
+      nodesRun.disabled = true;
+      nodesRun.textContent = t('Проверка…');
       watch();
     } catch (_) {
-      showRun({});
+      nodesRun.disabled = false;
       nodesStatus.textContent = t('Не удалось запустить проверку: панель недоступна.');
     }
   };
