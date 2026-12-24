@@ -38,7 +38,7 @@ const DEFAULTS = {
   'GET /api/admin/grace': {json: {enabled: true, days: 7, traffic_gb: 5, strategy: 'NO_RESET', device_limit: 0, internal_squad: 'sq1', external_squad: '', reset_traffic_exit: true, active: 2}},
   'GET /api/admin/geocheck': {json: {enabled: true, days: 7, blocks: ['ai'], hidden: ['ai:api_openai', 'ai:gone'], exits: {ru: 'de'}, running: false, done: 0, total: 0,
     catalog: [{id: 'country', title: '🗺 Country', items: [{id: 'consensus', name: 'Server country'}]}, {id: 'ai', title: '🤖 AI', items: [{id: 'claude_access', name: 'Claude'}, {id: 'api_openai', name: 'OpenAI API'}]}],
-    nodes: [{id: 'de', name: 'de-1', flag: '🇩🇪', connected: true, needed: true, inbounds: [{id: 'main', name: 'VLESS'}], checked_at: '2026-12-25T10:00:00Z', report: [{title: '🤖 AI', lines: ['✅ Claude']}]},
+    nodes: [{id: 'de', name: 'de-1', flag: '🇩🇪', connected: true, needed: true, inbounds: [{id: 'main', name: 'VLESS'}], checked_at: '2026-12-25T10:00:00Z'},
       {id: 'nl', name: 'nl-1', flag: '🇳🇱', connected: true, needed: true, inbounds: [{id: 'main', name: 'VLESS'}], error: 'timeout'},
       {id: 'ru', name: 'bridge', connected: true, needed: false, inbounds: [{id: 'a', name: 'RU-DE'}, {id: 'b', name: 'RU-NL'}]}]}},
   'GET /api/admin/trial': {json: {enabled: true, days: 3, traffic_gb: 0, device_limit: 0, reset_unused_pct: 0, reset_unused_max: 0, strategy: '', internal_squads: [], external_squad_uuid: ''}},

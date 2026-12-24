@@ -26,7 +26,7 @@ func TestGeoReports(t *testing.T) {
 		if r := one(); r.CheckedAt != "" || r.Error != "нет связи" || r.TriedAt != "2026-12-25T10:00:00Z" || len(r.Blocks) != 0 {
 			t.Fatalf("сбой: %+v", r)
 		}
-		ok := &model.GeoReport{NodeUUID: "n1", CheckedAt: "2026-12-25T11:00:00Z",
+		ok := &model.GeoReport{NodeUUID: "n1", CheckedAt: "2026-12-25T11:00:00Z", Detail: []byte(`{"tool":"0.3.0"}`),
 			Blocks: map[string][]model.GeoItem{model.GeoBlockServices: {{ID: "google", Name: "Google", Country: "nl"}}}}
 		if err := b.SaveGeoReport(ctx, ok); err != nil {
 			t.Fatal(err)
@@ -40,6 +40,12 @@ func TestGeoReports(t *testing.T) {
 		}
 		if r := one(); r.Error != "таймаут" || r.CheckedAt != ok.CheckedAt || len(r.Blocks) != 1 {
 			t.Fatalf("после сбоя: %+v", r)
+		}
+		if d, err := b.GeoReportDetail(ctx, "n1"); err != nil || string(d) != `{"tool":"0.3.0"}` {
+			t.Fatalf("полный отчёт после сбоя: %s %v", d, err)
+		}
+		if d, err := b.GeoReportDetail(ctx, "нет"); err != nil || d != nil {
+			t.Fatalf("полный отчёт неизвестной ноды: %s %v", d, err)
 		}
 		if err := b.DeleteGeoReport(ctx, "n1"); err != nil {
 			t.Fatal(err)

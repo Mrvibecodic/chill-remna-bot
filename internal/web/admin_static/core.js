@@ -75,10 +75,9 @@ async function upload(path, body, type = 'application/octet-stream') {
   const r = await apiFetch(path, body, body instanceof FormData ? '' : type);
   return r.json().catch(() => ({}));
 }
-// Скачивание файла, который сервер отдаёт на POST с CSRF.
-async function downloadPost(path, filename) {
-  const response = await apiFetch(path, null);
-  const url = URL.createObjectURL(await response.blob());
+// Сохранение готового файла из памяти страницы.
+function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
   const link = h('a', {href: url, download: filename});
   document.body.append(link);
   try {
@@ -87,6 +86,11 @@ async function downloadPost(path, filename) {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
+}
+// Скачивание файла, который сервер отдаёт на POST с CSRF.
+async function downloadPost(path, filename) {
+  const response = await apiFetch(path, null);
+  saveBlob(await response.blob(), filename);
   return response;
 }
 // Номер запроса: ответ, пришедший после более нового запроса того же списка,
@@ -180,15 +184,7 @@ function downloadCSV(filename, rows) {
     return /[";\n,]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
   };
   const blob = new Blob(['\ufeff' + rows.map(row => row.map(cell).join(',')).join('\r\n')], {type: 'text/csv;charset=utf-8'});
-  const url = URL.createObjectURL(blob);
-  const link = h('a', {href: url, download: filename});
-  document.body.append(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  }
+  saveBlob(blob, filename);
 }
 // Пользователь {id, name, username, email}: как назвать и чем дополнить.
 const personName = u => u.name || (u.username ? '@' + u.username : '') || u.email || u.id;

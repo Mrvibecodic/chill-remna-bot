@@ -1,5 +1,7 @@
 // Раздел «Геочек»: каждая карточка сохраняет свою часть, выход моста задаётся
 // по инбаундам, ход проверки обновляется сам.
+const fs = require('fs');
+const path = require('path');
 const {test} = require('@playwright/test');
 const {MODE, start, open, expect} = require('./harness');
 
@@ -46,6 +48,40 @@ test('причина сбоя панели, пропущенные хосты и
   expect(api.posts('/api/admin/geocheck')[0].body.exits).toEqual({ru: 'gone', 'ru/off': 'de'});
   expect(api.errors).toEqual([]);
 });
+
+const DETAIL = {...JSON.parse(fs.readFileSync(path.join(__dirname, '../../remnawave/testdata/geocheck.json'), 'utf8')),
+  findings: [{id: 'x', title: '<img src=x onerror=alert(1)>', severity: 'warn', detail: 'detail'}]};
+DETAIL.connectivity.targets[0].hops = [{ttl: 1, addr: '192.0.2.1', asn: 64500, as_name: 'EXAMPLE', avg_ms: 1.2, loss: 0.4}];
+
+for (const lang of ['ru', 'en']) {
+  test('подробный отчёт и вид пользователя · ' + lang, async ({page}) => {
+    const ru = lang === 'ru';
+    const api = await start(page, {lang, routes: {'GET /api/admin/geocheck/nodes/de': {json: {checked_at: '2026-12-25T10:00:00Z', hosts: ['DE 1', 'Bridge'],
+      user: [{title: 'AI', lines: ['✅ Claude']}], detail: DETAIL}}}});
+    const pane = await open(page, 'geocheck');
+    await expect(pane.getByRole('button', {name: ru ? 'Подробный отчёт' : 'Detailed report'})).toHaveCount(1);
+    await pane.getByRole('button', {name: ru ? 'Подробный отчёт' : 'Detailed report'}).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('198.51.100.34');
+    await expect(dialog).toContainText(ru ? 'Нидерланды' : 'Netherlands');
+    await expect(dialog.getByText('<img src=x onerror=alert(1)>')).toBeVisible();
+    await dialog.getByText(ru ? 'Узлов: 1' : 'Hops: 1').click();
+    await expect(dialog.getByRole('cell', {name: '192.0.2.1'})).toBeVisible();
+    await expect(dialog.getByRole('cell', {name: '40%'})).toBeVisible();
+    if (!ru) expect(await dialog.innerText()).not.toMatch(/[А-Яа-я]/);
+    const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', {name: ru ? 'Скачать JSON' : 'Download JSON'}).click()]);
+    expect(download.suggestedFilename()).toBe('geocheck.json');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (process.env.SHOT) await page.screenshot({path: '/tmp/rep-' + lang + '-' + test.info().project.name + '.png'});
+    await dialog.getByRole('tab', {name: ru ? 'Как у пользователя' : 'As users see it'}).click();
+    await expect(dialog.getByText('DE 1, Bridge')).toBeVisible();
+    await expect(dialog.getByText('✅ Claude')).toBeVisible();
+    await expect(dialog.getByText('198.51.100.34', {exact: true})).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    expect(api.errors).toEqual([]);
+  });
+}
 
 test('ход проверки и сбой ноды', async ({page}) => {
   let polls = -1;

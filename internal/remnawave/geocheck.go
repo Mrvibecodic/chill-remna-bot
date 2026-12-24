@@ -1,6 +1,7 @@
 package remnawave
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,7 +54,7 @@ func (c *Client) StartGeoCheck(ctx context.Context, nodeUUID string) (string, er
 
 // GeoCheckResult — итог проверки. done=false — нода ещё проверяет. Опрос идёт
 // раз в несколько секунд, поэтому в журнал запросов попадают только сбои.
-func (c *Client) GeoCheckResult(ctx context.Context, jobID string) (blocks map[string][]model.GeoItem, done bool, err error) {
+func (c *Client) GeoCheckResult(ctx context.Context, jobID string) (report *model.GeoReport, done bool, err error) {
 	resp, ev, err := c.send(ctx, http.MethodGet, "/api/connections/geocheck/"+url.PathEscape(jobID), nil)
 	if ev != nil && (err != nil || resp.StatusCode != http.StatusOK) {
 		c.appendLog(*ev)
@@ -72,9 +73,9 @@ func (c *Client) GeoCheckResult(ctx context.Context, jobID string) (blocks map[s
 			IsCompleted bool `json:"isCompleted"`
 			IsFailed    bool `json:"isFailed"`
 			Result      *struct {
-				Success bool       `json:"success"`
-				Message string     `json:"message"`
-				Report  *geoReport `json:"rawReport"`
+				Success bool            `json:"success"`
+				Message string          `json:"message"`
+				Report  json.RawMessage `json:"rawReport"`
 			} `json:"result"`
 		} `json:"response"`
 	}
@@ -91,7 +92,7 @@ func (c *Client) GeoCheckResult(ctx context.Context, jobID string) (blocks map[s
 		return nil, false, nil
 	case r.Result == nil:
 		return nil, true, errors.New("панель вернула пустой результат")
-	case !r.Result.Success || r.Result.Report == nil:
+	case !r.Result.Success || len(r.Result.Report) == 0 || string(r.Result.Report) == "null":
 		msg := strings.TrimSpace(r.Result.Message)
 		// Нода старее 3.3.0 отвечает панели «404»: маршрута у неё нет.
 		if msg == "" || strings.Contains(msg, "404") {
@@ -99,11 +100,28 @@ func (c *Client) GeoCheckResult(ctx context.Context, jobID string) (blocks map[s
 		}
 		return nil, true, errors.New(msg)
 	}
-	blocks = r.Result.Report.blocks()
+	var full geoReport
+	if err := json.Unmarshal(r.Result.Report, &full); err != nil {
+		return nil, true, fmt.Errorf("разбор ответа панели: %w", err)
+	}
+	blocks := full.blocks()
 	if !geoConclusive(blocks) {
 		return nil, true, errors.New("нода не смогла проверить ни одного сервиса")
 	}
-	return blocks, true, nil
+	return &model.GeoReport{Blocks: blocks, Detail: geoDetail(r.Result.Report)}, true, nil
+}
+
+// geoDetailMax — предел полного отчёта; обычный — около 40 КБ.
+const geoDetailMax = 1 << 20
+
+// geoDetail — отчёт для хранения; nil — слишком велик, тогда у администратора
+// остаются только строки пользователя.
+func geoDetail(raw json.RawMessage) json.RawMessage {
+	var b bytes.Buffer
+	if json.Compact(&b, raw) != nil || b.Len() > geoDetailMax {
+		return nil
+	}
+	return bytes.ToValidUTF8(b.Bytes(), []byte("?"))
 }
 
 // geoConclusive — отчёт что-то говорит о сервисах. Нода без сети присылает

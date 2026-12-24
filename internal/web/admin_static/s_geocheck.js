@@ -87,15 +87,14 @@
     row.pill.textContent = state;
     row.when.textContent = n.checked_at ? t('Последний отчёт: ') + dateTime(n.checked_at) : '';
     row.error.textContent = n.error && !n.disabled ? n.error : '';
-    row.report.hidden = !(n.report || []).length;
-    row.lines.replaceChildren(...(n.report || []).map(b => h('div', {class: 'sub'}, text('h3', b.title), ...b.lines.map(line => text('p', line)))));
+    row.report.hidden = !n.checked_at;
   }
   function showNodes(d) {
     nodeRows = new Map();
     const nodes = d.nodes || [];
     nodesBox.replaceChildren(...nodes.map(n => {
-      const row = {pill: h('span'), when: muted(''), error: h('p', {class: 'geo-error'}), lines: h('div'), exits: []};
-      row.report = h('details', {}, text('summary', t('Отчёт ноды')), row.lines);
+      const row = {pill: h('span'), when: muted(''), error: h('p', {class: 'geo-error'}), exits: []};
+      row.report = button(t('Подробный отчёт'), () => showGeoReport(n.id, label(n), row.report), 'btn sec sm');
       const add = (key, title, inherit) => {
         const select = exitSelect(nodes, n.id, saved.exits[key], inherit);
         row.exits.push([key, select]);
@@ -106,7 +105,7 @@
       if (n.inbounds.length > 1) for (const ib of n.inbounds) selects.push(add(n.id + '/' + ib.id, t('Инбаунд ') + ib.name, true));
       nodeRows.set(n.id, row);
       showNodeState(row, n);
-      return h('div', {class: 'sub'}, h('div', {class: 'geo-node'}, text('h3', label(n)), row.pill), row.when, row.error, fields(...selects), row.report);
+      return h('div', {class: 'sub'}, h('div', {class: 'geo-node'}, text('h3', label(n)), row.pill), row.when, row.error, fields(...selects), h('div', {class: 'actions'}, row.report));
     }));
     if (!nodes.length && !d.nodes_error) nodesBox.append(muted(t('В панели нет нод.')));
   }

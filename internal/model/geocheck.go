@@ -1,6 +1,8 @@
 package model
 
 import (
+	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 )
@@ -71,8 +73,7 @@ type GeoItem struct {
 	Value string `json:"v,omitempty"`
 }
 
-// GeoReport — последний отчёт ноды. IP-адресов в нём нет: пользователю они не
-// показываются, а в базе не нужны.
+// GeoReport — последний отчёт ноды.
 type GeoReport struct {
 	NodeUUID string `json:"-"`
 	// CheckedAt — когда отчёт получен; пусто — ни одной удачной проверки.
@@ -81,8 +82,15 @@ type GeoReport struct {
 	TriedAt string `json:"-"`
 	Error   string `json:"-"`
 
+	// Blocks — строки для пользователя, IP-адресов в них нет.
 	Blocks map[string][]GeoItem `json:"blocks,omitempty"`
+	// Detail — полный отчёт утилиты geocheck для администратора; заполнен
+	// только при записи, читается отдельно.
+	Detail json.RawMessage `json:"-"`
 }
+
+// ErrGeoNoReport — у ноды ещё нет отчёта.
+var ErrGeoNoReport = errors.New("no geocheck report")
 
 // GeoItemKey — ключ строки блока в Hidden.
 func GeoItemKey(block, item string) string { return block + ":" + item }
@@ -195,7 +203,17 @@ type AdminGeoNode struct {
 	Inbounds  []AdminGeoInbound `json:"inbounds"`
 	CheckedAt string            `json:"checked_at,omitempty"`
 	Error     string            `json:"error,omitempty"`
-	Report    []AdminGeoRow     `json:"report,omitempty"`
+}
+
+// AdminGeoReport — окно отчёта ноды.
+type AdminGeoReport struct {
+	CheckedAt string `json:"checked_at"`
+	// Hosts и User — как отчёт видит пользователь: серверы с этим выходом и
+	// строки с учётом сохранённых настроек.
+	Hosts []string      `json:"hosts"`
+	User  []AdminGeoRow `json:"user"`
+	// Detail — полный отчёт утилиты geocheck.
+	Detail json.RawMessage `json:"detail,omitempty"`
 }
 
 type AdminGeoInbound struct {

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"net"
@@ -79,6 +80,7 @@ type geoStore interface {
 	ListGeoReports(ctx context.Context) ([]model.GeoReport, error)
 	SaveGeoReport(ctx context.Context, r *model.GeoReport) error
 	SaveGeoFailure(ctx context.Context, nodeUUID, at, reason string) error
+	GeoReportDetail(ctx context.Context, nodeUUID string) (json.RawMessage, error)
 	DeleteGeoReport(ctx context.Context, nodeUUID string) error
 }
 
@@ -403,9 +405,9 @@ func (a *App) geoOnce(ctx context.Context) {
 			mu.Lock()
 			err := refused
 			mu.Unlock()
-			var blocks map[string][]model.GeoItem
+			var report *model.GeoReport
 			if err == nil {
-				blocks, err = a.geoCheckNode(ctx, panel, n)
+				report, err = a.geoCheckNode(ctx, panel, n)
 			}
 			if ctx.Err() != nil {
 				return
@@ -415,14 +417,14 @@ func (a *App) geoOnce(ctx context.Context) {
 				refused = err
 				mu.Unlock()
 			}
-			a.geoSave(ctx, st, n, blocks, err)
+			a.geoSave(ctx, st, n, report, err)
 		}()
 	}
 	wg.Wait()
 }
 
 // geoCheckNode проверяет одну ноду и ждёт отчёта.
-func (a *App) geoCheckNode(ctx context.Context, panel *remnawave.Client, n remnawave.Node) (map[string][]model.GeoItem, error) {
+func (a *App) geoCheckNode(ctx context.Context, panel *remnawave.Client, n remnawave.Node) (*model.GeoReport, error) {
 	if !n.Connected {
 		return nil, errors.New("нода не на связи с панелью")
 	}
@@ -445,26 +447,22 @@ func (a *App) geoCheckNode(ctx context.Context, panel *remnawave.Client, n remna
 		case <-time.After(poll):
 		}
 		// Сбой одного опроса проверку не отменяет: она идёт в панели.
-		blocks, done, err := panel.GeoCheckResult(ctx, job)
-		if !done {
-			continue
+		if report, done, err := panel.GeoCheckResult(ctx, job); done {
+			return report, err
 		}
-		if err == nil && len(blocks) == 0 {
-			err = errors.New("нода вернула пустой отчёт")
-		}
-		return blocks, err
 	}
 }
 
 // geoSave записывает итог проверки ноды.
-func (a *App) geoSave(ctx context.Context, st geoStore, n remnawave.Node, blocks map[string][]model.GeoItem, cause error) {
+func (a *App) geoSave(ctx context.Context, st geoStore, n remnawave.Node, report *model.GeoReport, cause error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	a.geoWrite(func() error {
 		if cause != nil {
 			a.log.Warn("геочек: нода не проверена", "node", n.Name, "err", cause)
 			return st.SaveGeoFailure(ctx, n.UUID, now, truncRunes(strings.TrimSpace(cause.Error()), geoErrMax))
 		}
-		return st.SaveGeoReport(ctx, &model.GeoReport{NodeUUID: n.UUID, CheckedAt: now, Blocks: blocks})
+		report.NodeUUID, report.CheckedAt = n.UUID, now
+		return st.SaveGeoReport(ctx, report)
 	})
 	a.geo.mu.Lock()
 	a.geo.done++

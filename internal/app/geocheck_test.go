@@ -334,6 +334,31 @@ func TestGeoHostNodes(t *testing.T) {
 	}
 }
 
+// Окно отчёта в веб-админке: полный отчёт с адресом ноды и вид пользователя —
+// только включённые строки и серверы с этим выходом.
+func TestGeoAdminReport(t *testing.T) {
+	a, _, _ := geoApp(t)
+	ctx := context.Background()
+	if _, err := a.AdminWebGeoReport(ctx, geoDE); !errors.Is(err, model.ErrGeoNoReport) {
+		t.Fatalf("до проверки: %v", err)
+	}
+	a.geoOnce(ctx)
+	a.botCfg.GeoCheck.Exits = map[string]string{geoRU: geoDE}
+	r, err := a.AdminWebGeoReport(ctx, geoDE)
+	if err != nil || !strings.Contains(string(r.Detail), "198.51.100.34") || r.CheckedAt == "" {
+		t.Fatalf("отчёт: %v %.100s", err, r.Detail)
+	}
+	if want := []string{"🇩🇪 Германия", "🇷🇺 → 🇩🇪 Мост <1>", "🇷🇺 → 🇳🇱 Мост"}; !slices.Equal(r.Hosts, want) {
+		t.Fatalf("серверы: %v", r.Hosts)
+	}
+	if len(r.User) != 4 || strings.Contains(strings.Join(r.User[1].Lines, "\n"), "OpenAI API") || !slices.Contains(r.User[1].Lines, "🚫 Claude — недоступно") {
+		t.Fatalf("вид пользователя: %+v", r.User)
+	}
+	if r, err := a.AdminWebGeoReport(ctx, geoRU); err != nil || len(r.Hosts) != 0 {
+		t.Fatalf("мост: %v %v", r.Hosts, err)
+	}
+}
+
 // Нода хоста неизвестна: чужой отчёт не показывается, а админ видит, какой хост
 // пропущен. DNS снимает вопрос.
 func TestGeoUnknownHostNode(t *testing.T) {

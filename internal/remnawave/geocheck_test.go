@@ -2,6 +2,7 @@ package remnawave
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -59,9 +60,13 @@ func TestGeoCheckReportBlocks(t *testing.T) {
 	if _, done, err := c.GeoCheckResult(ctx, job); done || err != nil {
 		t.Fatalf("идущая проверка: done=%v err=%v", done, err)
 	}
-	b, done, err := c.GeoCheckResult(ctx, job)
+	r, done, err := c.GeoCheckResult(ctx, job)
 	if err != nil || !done {
 		t.Fatalf("итог: done=%v err=%v", done, err)
+	}
+	b := r.Blocks
+	if !json.Valid(r.Detail) || !strings.Contains(string(r.Detail), `"ipv4":"198.51.100.34"`) {
+		t.Errorf("полный отчёт: %.200s", r.Detail)
 	}
 	for _, tc := range []struct {
 		block string

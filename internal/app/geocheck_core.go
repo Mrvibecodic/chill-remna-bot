@@ -70,11 +70,10 @@ func geoCatalog(lang string, reports map[string]model.GeoReport) []model.AdminGe
 	return out
 }
 
-// geoFullReport — весь отчёт ноды, без настроек показа: по нему админ решает,
-// что показывать.
-func geoFullReport(lang string, r model.GeoReport) []model.AdminGeoRow {
-	var out []model.AdminGeoRow
-	for _, b := range geoBlocks(lang, model.GeoCheckConfig{Blocks: model.GeoBlocks}, r) {
+// geoReportRows — отчёт ноды готовыми строками, как в сообщении бота.
+func geoReportRows(lang string, cfg model.GeoCheckConfig, r model.GeoReport) []model.AdminGeoRow {
+	out := []model.AdminGeoRow{}
+	for _, b := range geoBlocks(lang, cfg, r) {
 		row := model.AdminGeoRow{Title: b.Title}
 		for _, x := range b.Rows {
 			row.Lines = append(row.Lines, html.UnescapeString(stripHTMLTags(geoLine(b.ID, x))))
@@ -82,6 +81,43 @@ func geoFullReport(lang string, r model.GeoReport) []model.AdminGeoRow {
 		out = append(out, row)
 	}
 	return out
+}
+
+// geoFullReport — весь отчёт ноды, без настроек показа: по нему админ решает,
+// что показывать.
+func geoFullReport(lang string, r model.GeoReport) []model.AdminGeoRow {
+	return geoReportRows(lang, model.GeoCheckConfig{Blocks: model.GeoBlocks}, r)
+}
+
+// AdminWebGeoReport — окно отчёта ноды: полный отчёт и вид пользователя.
+func (a *App) AdminWebGeoReport(ctx context.Context, node string) (model.AdminGeoReport, error) {
+	r, ok := a.geoReports(ctx)[node]
+	if !ok || r.CheckedAt == "" {
+		return model.AdminGeoReport{}, model.ErrGeoNoReport
+	}
+	st, ok := a.geoStore()
+	if !ok {
+		return model.AdminGeoReport{}, errStorageUnavailable
+	}
+	detail, err := st.GeoReportDetail(ctx, node)
+	if err != nil {
+		return model.AdminGeoReport{}, err
+	}
+	cfg := a.geoCfg()
+	out := model.AdminGeoReport{CheckedAt: r.CheckedAt, Hosts: []string{}, Detail: detail,
+		User: geoReportRows(i18n.ContextLanguage(ctx, a.botLang()), cfg, r)}
+	if topo, _ := a.geoTopology(ctx, false); topo != nil {
+		for _, h := range topo.hosts {
+			name := geoHostName(h)
+			if h.Disabled || h.Hidden || name == "" || slices.Contains(out.Hosts, name) {
+				continue
+			}
+			if exits, _ := geoHostExits(cfg, topo, h); slices.Contains(exits, node) {
+				out.Hosts = append(out.Hosts, name)
+			}
+		}
+	}
+	return out, nil
 }
 
 // editGeo меняет настройки на копии конфига; в памяти они появляются только
@@ -175,7 +211,7 @@ func (a *App) AdminWebGeoCheck(ctx context.Context) model.AdminWebGeoCheck {
 	for _, n := range topo.nodes {
 		r := reports[n.UUID]
 		node := model.AdminGeoNode{ID: n.UUID, Name: n.Name, Disabled: n.Disabled, Connected: n.Connected, Needed: need[n.UUID],
-			Inbounds: []model.AdminGeoInbound{}, CheckedAt: r.CheckedAt, Error: r.Error, Report: geoFullReport(lang, r)}
+			Inbounds: []model.AdminGeoInbound{}, CheckedAt: r.CheckedAt, Error: r.Error}
 		if c := geoCountry(lang, strings.ToLower(n.CountryCode)); c != nil && c.Code != "xx" {
 			node.Flag = c.Flag
 		}
