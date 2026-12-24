@@ -144,6 +144,10 @@ test('способы оплаты: поля из таблицы, Heleket отп�
   expect(api.posts('/api/admin/gateways/yookassa')[0].body).toEqual({enabled: true, identifier: 'shop', return_url: 'https://r', currency: 'RUB', autopay: true, autopay_days: 3});
   expect(api.posts('/api/admin/gateways/platega')[0].body).toEqual({enabled: true, identifier: 'm1', return_url: 'https://p', method: 11});
   expect(api.posts('/api/admin/gateways/heleket')[0].body).toEqual({enabled: true, identifier: 'h1', return_url: 'https://h', subtract: 5, lifetime: 60});
+  await pane.locator('details.fold', {hasText: 'Platega'}).getByLabel('Метод оплаты').selectOption('Выбор на странице Platega');
+  await save('Platega').click();
+  await expect.poll(() => api.posts('/api/admin/gateways/platega').length).toBe(2);
+  expect(api.posts('/api/admin/gateways/platega')[1].body).toMatchObject({method: -1});
   await pane.locator('details.fold', {hasText: 'Heleket'}).getByLabel('Валюта получения').fill('BTC');
   await save('Heleket').click();
   await expect.poll(() => api.posts('/api/admin/gateways/heleket').length).toBe(2);

@@ -65,7 +65,7 @@ func (a *App) AdminWebSetGateway(ctx context.Context, kind string, q model.Admin
 	if q.AutoPayDays != nil && (*q.AutoPayDays < 0 || *q.AutoPayDays > 14) {
 		return errors.New("invalid auto pay days")
 	}
-	if q.Method != nil && *q.Method != platega.MethodCards && *q.Method != platega.MethodSBP {
+	if q.Method != nil && *q.Method != platega.MethodCards && *q.Method != platega.MethodSBP && *q.Method != platega.MethodChoice {
 		return errors.New("invalid method")
 	}
 	if q.Subtract != nil && (*q.Subtract < 0 || *q.Subtract > 100) {

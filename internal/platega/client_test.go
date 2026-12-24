@@ -77,3 +77,29 @@ func TestCreateTransactionMetadata(t *testing.T) {
 		t.Fatalf("пустой покупатель не должен давать metadata: %v", got[1])
 	}
 }
+
+// Счёт без заданного способа: свой адрес API, без paymentMethod, ссылка — в url.
+func TestCreateTransactionChoice(t *testing.T) {
+	var path string
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewEncoder(w).Encode(map[string]any{"transactionId": "tx2", "url": "https://pay/choice", "status": "PENDING"})
+	}))
+	defer srv.Close()
+	prev := BaseURL
+	BaseURL = srv.URL
+	defer func() { BaseURL = prev }()
+
+	tx, err := New("m1", "s1").CreateTransaction(context.Background(), MethodChoice, 150, "RUB", "VPN", "https://t.me", "p", Buyer{UserID: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != "/v2/transaction/process" || tx.ID != "tx2" || tx.Redirect != "https://pay/choice" {
+		t.Fatalf("path=%q tx=%+v", path, tx)
+	}
+	if _, ok := body["paymentMethod"]; ok || body["payload"] != "p" {
+		t.Fatalf("тело запроса: %v", body)
+	}
+}
