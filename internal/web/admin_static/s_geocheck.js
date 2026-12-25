@@ -46,11 +46,15 @@
   const showNo = checkbox(t('Показывать серверы, где сервис недоступен'));
   const showUnknown = checkbox(t('Показывать серверы, где сервис не проверен'));
   const columnsCount = h('select', {}, ...['1', '2', '3'].map(n => option(n, n)));
+  // Подсказки: в настройках хранится «выключено», поэтому поля обратные.
+  const hints = {hide_advice: checkbox(t('Советовать, какой сервер включить')), hide_plans: checkbox(t('Писать в карточке тарифа, что работает (видно до покупки)')),
+    hide_watch: checkbox(t('Уведомления «Мои сервисы»: сервис пропал или вернулся')), hide_table: checkbox(t('Таблица сервисов и серверов на широком экране'))};
   const lookStatus = statusLine();
   const lookSave = button(t('Сохранить'), null, 'btn');
   const lookCard = group(t('Вид для пользователя'), t('Если включены оба вида, пользователь переключается между ними.'),
     switches(modeChecks.services.wrap, modeChecks.servers.wrap), fields(field(t('Открывать первым'), firstMode), field(t('Серверы сервиса'), groupMode), field(t('Сервисов в ряду (бот)'), columnsCount)),
-    switches(showNo.wrap, showUnknown.wrap), lookStatus, h('div', {class: 'actions'}, lookSave));
+    switches(showNo.wrap, showUnknown.wrap), text('h3', t('Подсказки')), switches(...Object.values(hints).map(c => c.wrap)),
+    muted(t('Чтобы уведомления приходили вовремя, проверяйте ноды раз в 1 день.')), lookStatus, h('div', {class: 'actions'}, lookSave));
   function showLook() {
     const v = saved.view, modes = v.modes || [];
     for (const [id, c] of Object.entries(modeChecks)) c.input.checked = modes.includes(id);
@@ -59,6 +63,7 @@
     columnsCount.value = String(v.columns || 2);
     showNo.input.checked = !v.hide_no;
     showUnknown.input.checked = !v.hide_unknown;
+    for (const [key, c] of Object.entries(hints)) c.input.checked = !v[key];
   }
 
   // Кнопка, которая ведёт в раздел.
@@ -99,6 +104,51 @@
       return row;
     }));
   }
+
+  // Подборки: сервисы одной задачи, эмодзи названия — метка сервера.
+  const maxSets = 8;
+  const setsBox = h('div');
+  const setsStatus = statusLine();
+  const setsSave = button(t('Сохранить'), null, 'btn');
+  const setsAdd = button(t('Добавить'), null, 'btn sec sm');
+  const setsCard = toolGroup(t('Подборки'), t('Кнопка подборки показывает серверы, где работают все её сервисы. Эмодзи в начале названия — метка у таких серверов. Доступны сервисы, чей доступ проверяется.'),
+    [setsAdd], setsBox, setsStatus, h('div', {class: 'actions'}, setsSave));
+  let setChoices = {ids: [], names: {}, standard: {}};
+  function setRow(s) {
+    const standard = setChoices.standard[s.id] || '';
+    const name = h('input', {class: 'geo-name', value: s.name || '', maxLength: 40, placeholder: standard || t('🎮 Игры'), 'aria-label': t('Название подборки')});
+    const row = h('div', {class: 'geo-block'});
+    const checks = setChoices.ids.map(id => [id, checkbox(setChoices.names[id] || id, s.services.includes(id))]);
+    const count = h('span');
+    const recount = () => { count.textContent = t('Сервисов: ') + checks.filter(([, c]) => c.input.checked).length; };
+    const list = h('details', {class: 'geo-items'}, h('summary', {}, count), ...checks.map(([, c]) => h('div', {class: 'geo-line'}, c.wrap)));
+    list.addEventListener('change', recount);
+    recount();
+    row.append(h('div', {class: 'geo-line'}, name, movers(row, s.name || standard || t('Новая подборка')), button(t('Удалить'), () => { row.remove(); setsAdd.disabled = false; }, 'btn sec sm')), list);
+    row.read = () => {
+      const own = cleanName(name);
+      // Сервис, которого сейчас нет в списке, остаётся в подборке.
+      const services = [...s.services.filter(id => !setChoices.ids.includes(id)), ...checks.filter(([, c]) => c.input.checked).map(([id]) => id)];
+      return {id: s.id, ...(own ? {name: own} : {}), services};
+    };
+    row.unnamed = () => !cleanName(name) && !standard;
+    return row;
+  }
+  function showSets(d) {
+    setChoices = {ids: d.checkable || [], names: Object.fromEntries((d.services || []).map(s => [s.id, s.name])), standard: d.set_names || {}};
+    setsBox.replaceChildren(...(saved.view.sets || []).map(setRow));
+    setsAdd.disabled = setsBox.children.length >= maxSets;
+  }
+  setsAdd.onclick = () => {
+    const used = [...setsBox.children].map(row => row.read().id);
+    let n = 1;
+    while (used.includes('s' + n)) n++;
+    const row = setRow({id: 's' + n, services: []});
+    setsBox.append(row);
+    setsAdd.disabled = setsBox.children.length >= maxSets;
+    row.querySelector('details').open = true;
+    row.querySelector('input').focus();
+  };
 
   // Тексты раздела.
   const textsList = h('div', {class: 'texts'});
@@ -142,11 +192,12 @@
     const p = d.page, x = p.texts;
     const line = (name, note) => h('div', {class: 'row'}, h('span', {text: name}), note ? h('span', {class: 'muted', text: note}) : null);
     const country = c => (c ? c.flag + ' ' + c.name : '');
+    const service = s => h('details', {class: 'group'}, text('summary', [[s.icon, s.name].filter(Boolean).join(' '), s.count].filter(Boolean).join(' · ')),
+      s.advice ? text('p', s.advice) : null, ...s.groups.flatMap(g => [text('h3', g.title || country(g.country)), ...g.rows.map(r => line(r.name, [country(r.country), r.text].filter(Boolean).join(' · ')))]),
+      s.groups.length ? null : muted(x.service_empty));
     const views = {
-      services: () => p.services.map(s => h('details', {class: 'group'}, text('summary', [[s.icon, s.name].filter(Boolean).join(' '), s.count].filter(Boolean).join(' · ')),
-        ...s.groups.flatMap(g => [text('h3', g.title || country(g.country)), ...g.rows.map(r => line(r.name, [country(r.country), r.text].filter(Boolean).join(' · ')))]),
-        s.groups.length ? null : muted(x.service_empty))),
-      servers: () => p.servers.map(s => h('details', {class: 'group'}, text('summary', s.names.join(', ')),
+      services: () => [...(p.sets || []), ...p.services].map(service),
+      servers: () => p.servers.map(s => h('details', {class: 'group'}, text('summary', [s.names.join(', '), s.marks].filter(Boolean).join(' · ')),
         ...(s.blocks || []).flatMap(b => [text('h3', b.title), ...b.rows.map(r => line([r.country?.flag, r.name].filter(Boolean).join(' '), r.text))]))),
     };
     previewBox.replaceChildren(h('div', {class: 'tg-buttons'}, h('span', {class: 'tg-btn geo-' + (d.style || 'plain'), text: d.button})), text('h3', x.title),
@@ -288,13 +339,14 @@
     showLook();
     showButton();
     showServices(d.services);
+    showSets(d);
     showNodes(d);
     showRun(d);
     showPreview();
     loadGeoTexts();
     if (d.running) watch();
   });
-  needsLoad('loadGeo', geoSave, blocksSave, lookSave, buttonSave, servicesSave, servicesReset, nodesSave, nodesRun);
+  needsLoad('loadGeo', geoSave, blocksSave, lookSave, buttonSave, servicesSave, servicesReset, setsSave, setsAdd, nodesSave, nodesRun);
 
   geoSave.onclick = () => {
     if (!filledNumbers(days)) return;
@@ -319,7 +371,8 @@
       return;
     }
     return saveThenReload({button: lookSave, status: lookStatus,
-      save: () => postView({modes, group: groupMode.value, columns: Number(columnsCount.value), hide_no: !showNo.input.checked, hide_unknown: !showUnknown.input.checked}),
+      save: () => postView({modes, group: groupMode.value, columns: Number(columnsCount.value), hide_no: !showNo.input.checked, hide_unknown: !showUnknown.input.checked,
+        ...Object.fromEntries(Object.entries(hints).map(([key, c]) => [key, !c.input.checked]))}),
       reload: async () => { await read(); showLook(); showPreview(); }, fail: t('Не удалось сохранить.')});
   };
   buttonSave.onclick = () => saveThenReload({button: buttonSave, status: buttonStatus,
@@ -351,6 +404,15 @@
   servicesReset.onclick = async () => {
     if (await uiConfirm(t('Вернуть стандартные порядок и названия сервисов и показать скрытые?'))) await saveServices(servicesReset, []);
   };
+  setsSave.onclick = () => {
+    const rows = [...setsBox.children];
+    if (rows.some(row => row.unnamed())) {
+      setsStatus.textContent = t('Назовите подборку.');
+      return;
+    }
+    return saveThenReload({button: setsSave, status: setsStatus, save: () => postView({sets: rows.map(row => row.read())}),
+      reload: async () => { showSets(await read()); showPreview(); }, fail: t('Не удалось сохранить.')});
+  };
   nodesSave.onclick = () => {
     const exits = {};
     // Выход инбаунда, которого сейчас нет в списке, остаётся прежним.
@@ -373,7 +435,7 @@
       nodesStatus.textContent = t('Не удалось запустить проверку: панель недоступна.');
     }
   };
-  const geoSection = section({id: 'geocheck', group: 'appearance', title: 'Геочек', icon: 'globe', cards: [columns([geoCard, lookCard, buttonCard, servicesCard, blocksCard], [previewCard, nodesCard, textsCard])],
+  const geoSection = section({id: 'geocheck', group: 'appearance', title: 'Геочек', icon: 'globe', cards: [columns([geoCard, lookCard, buttonCard, setsCard, servicesCard, blocksCard], [previewCard, nodesCard, textsCard])],
     load: () => loadGeo().catch(() => { geoStatus.textContent = t('Не удалось загрузить настройки.'); })});
   on('bot-language-changed', () => { if (geoSection.loaded) { loadGeoTexts(); showPreview(); } });
 }

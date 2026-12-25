@@ -12,7 +12,8 @@ test('карточки сохраняются по отдельности', asyn
   const pane = await open(page, 'geocheck');
   const save = title => pane.locator('.card', {has: page.locator('h2', {hasText: title})}).getByRole('button', {name: 'Сохранить'});
   const last = () => api.posts('/api/admin/geocheck').at(-1).body;
-  const view = {modes: ['services', 'servers'], group: 'country', columns: 2, services: [{id: 'spotify', name: '🎧 Music'}, {id: 'gone', hidden: true}], names: {'ai:gone': 'x'}};
+  const view = {modes: ['services', 'servers'], group: 'country', columns: 2, services: [{id: 'spotify', name: '🎧 Music'}, {id: 'gone', hidden: true}], names: {'ai:gone': 'x'},
+    sets: [{id: 'ai', services: ['chatgpt', 'gone']}, {id: 's1', name: '🎧 Audio', services: ['spotify']}], hide_table: true};
   const base = {enabled: true, days: 7, blocks: ['ai'], hidden: ['ai:api_openai', 'ai:gone'], exits: {ru: 'de'}, view};
 
   // Несохранённый период чужая карточка не пишет.
@@ -87,6 +88,48 @@ test('вид, кнопка и сервисы', async ({page}) => {
   await expect(card('Тексты раздела').getByText('btn.geocheck', {exact: true})).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   if (process.env.SHOT) await page.screenshot({path: '/tmp/look-' + test.info().project.name + '.png', fullPage: true});
+  expect(api.errors).toEqual([]);
+});
+
+test('подборки и подсказки', async ({page}) => {
+  const api = await start(page);
+  const pane = await open(page, 'geocheck');
+  const card = title => pane.locator('.card', {has: page.getByRole('heading', {name: title, exact: true})});
+  const sets = card('Подборки');
+  const posted = async n => {
+    await expect.poll(() => api.posts('/api/admin/geocheck').length).toBe(n);
+    return api.posts('/api/admin/geocheck').at(-1).body.view;
+  };
+  await expect(sets.getByLabel('Название подборки').first()).toHaveAttribute('placeholder', '🤖 AI set');
+  await sets.getByText('Сервисов: 1').first().click();
+  await sets.getByRole('checkbox', {name: 'Claude'}).first().check();
+  await expect(sets.getByText('Сервисов: 2')).toBeVisible();
+  await sets.getByRole('button', {name: 'Добавить'}).click();
+  await sets.getByRole('button', {name: 'Сохранить'}).click();
+  await expect(sets.getByText('Назовите подборку.')).toBeVisible();
+  expect(api.posts('/api/admin/geocheck')).toHaveLength(0);
+  await sets.getByLabel('Название подборки').last().fill('  🎮  Игры ');
+  await sets.getByRole('checkbox', {name: 'Spotify'}).last().check();
+  await sets.getByRole('button', {name: 'Вверх: 🎧 Audio'}).click();
+  await sets.getByRole('button', {name: 'Сохранить'}).click();
+  expect((await posted(1)).sets).toEqual([{id: 's1', name: '🎧 Audio', services: ['spotify']}, {id: 'ai', services: ['gone', 'chatgpt', 'claude']}, {id: 's2', name: '🎮 Игры', services: ['spotify']}]);
+
+  await sets.getByRole('button', {name: 'Удалить'}).first().click();
+  await sets.getByRole('button', {name: 'Сохранить'}).click();
+  expect((await posted(2)).sets.map(s => s.id)).toEqual(['s1']);
+
+  const look = card('Вид для пользователя');
+  await expect(look.getByLabel('Таблица сервисов и серверов на широком экране')).not.toBeChecked();
+  await look.getByLabel('Советовать, какой сервер включить').uncheck();
+  await look.getByRole('button', {name: 'Сохранить'}).click();
+  expect(await posted(3)).toMatchObject({hide_advice: true, hide_plans: false, hide_watch: false, hide_table: true, sets: [{id: 'ai'}, {id: 's1'}]});
+
+  const preview = card('Как у пользователя');
+  await preview.getByText('🤖 AI set · 1 / 2').click();
+  await expect(preview.getByText('Switch to: DE')).toBeVisible();
+  await expect(preview.getByText('DE <1> · 🤖')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (process.env.SHOT) await card('Подборки').screenshot({path: '/tmp/sets-' + test.info().project.name + '.png'});
   expect(api.errors).toEqual([]);
 });
 
