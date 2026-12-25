@@ -1276,6 +1276,10 @@ func (a *App) handleMessage(ctx context.Context, m *models.Message) {
 		a.setEmojiFor(ctx, chatID, m)
 		return
 	}
+	if ui.adminInput == "geo_icon" {
+		a.setGeoIcon(ctx, chatID, m)
+		return
+	}
 	if ui.adminInput == "mbt_icon" {
 		// Иконка — это id премиум-эмодзи из entities, а не текст.
 		a.setMenuButtonIcon(ctx, chatID, m)
@@ -1914,6 +1918,9 @@ func (a *App) sendKBText(ctx context.Context, chatID int64, text string, rows []
 	pctx := withProtect(ctx, prot)
 	a.emit(ctx, chatID, func() int {
 		id := a.msg.SendKB(pctx, chatID, t, rows)
+		if bare, had := bareIconRows(rows); id == 0 && had {
+			id = a.msg.SendKB(pctx, chatID, t, bare)
+		}
 		if id != 0 {
 			a.noteScreen(ctx, chatID, prot)
 		}
@@ -2192,6 +2199,9 @@ func (a *App) sendKBSection(ctx context.Context, chatID int64, section, caption 
 	pctx := withProtect(ctx, prot)
 	a.emit(ctx, chatID, func() int {
 		id, nf := a.msg.SendPhotoCacheable(pctx, chatID, cached, embed, t, rows)
+		if bare, had := bareIconRows(rows); id == 0 && had {
+			id, nf = a.msg.SendPhotoCacheable(pctx, chatID, cached, embed, t, bare)
+		}
 		newFileID = nf
 		if id != 0 {
 			a.noteScreen(ctx, chatID, prot)

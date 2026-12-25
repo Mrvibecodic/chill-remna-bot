@@ -87,6 +87,8 @@ type uiState struct {
 	// выбирают выход. Два UUID в callback-данные не влезают.
 	geoNode    string
 	geoInbound string
+	// geoName — чему вводят название: «service:код» или «item:блок:строка».
+	geoName string
 
 	broadcastText string
 	// bcastSegs — кому уйдёт рассылка; пусто — всем.

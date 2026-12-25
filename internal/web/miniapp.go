@@ -386,6 +386,10 @@ type MiniSubDTO struct {
 	// Geo — есть экран «Сервисы и страны» (подписка действует, раздел включён
 	// и ноды проверены).
 	Geo bool `json:"geocheck,omitempty"`
+	// GeoLabel и GeoIcon — подпись кнопки раздела и эмодзи вместо
+	// стандартного значка.
+	GeoLabel string `json:"geo_label,omitempty"`
+	GeoIcon  string `json:"geo_icon,omitempty"`
 	// Devices — сами устройства, если владелец бота разрешил их показывать.
 	// Пусто — на экране остаётся только счётчик.
 	Devices []MiniDeviceDTO `json:"devices,omitempty"`
@@ -519,8 +523,51 @@ const (
 // MiniGeoDTO — экран «Сервисы и страны»: серверы человека и что видят на них
 // сервисы. Error — панель не ответила.
 type MiniGeoDTO struct {
-	Servers []MiniGeoServerDTO `json:"servers"`
-	Error   string             `json:"error,omitempty"`
+	// Modes — виды раздела в порядке показа: model.GeoMode*.
+	Modes    []string            `json:"modes"`
+	Servers  []MiniGeoServerDTO  `json:"servers"`
+	Services []MiniGeoServiceDTO `json:"services"`
+	Texts    MiniGeoTextsDTO     `json:"texts"`
+	Error    string              `json:"error,omitempty"`
+}
+
+// MiniGeoTextsDTO — слова страницы: их меняет админ в «Текстах бота».
+type MiniGeoTextsDTO struct {
+	Title        string `json:"title"`
+	HintServers  string `json:"hint_servers"`
+	HintServices string `json:"hint_services"`
+	PickServer   string `json:"pick_server"`
+	PickService  string `json:"pick_service"`
+	TabServers   string `json:"tab_servers"`
+	TabServices  string `json:"tab_services"`
+	None         string `json:"none"`
+	Empty        string `json:"empty"`
+	ServiceEmpty string `json:"service_empty"`
+}
+
+// MiniGeoServiceDTO — сервис и серверы, разложенные по группам. Title — всё
+// название, Icon и Name — оно же по частям: эмодзи и остальное.
+type MiniGeoServiceDTO struct {
+	ID    string `json:"id"`
+	Title string `json:"-"`
+	Icon  string `json:"icon,omitempty"`
+	Name  string `json:"name"`
+	// Count — «работает на 3 из 5»; пусто — доступ у сервиса не проверяется.
+	Count   string            `json:"count,omitempty"`
+	Checks  bool              `json:"-"`
+	Works   int               `json:"works"`
+	Total   int               `json:"total"`
+	Checked string            `json:"checked"`
+	Groups  []MiniGeoGroupDTO `json:"groups"`
+}
+
+// MiniGeoGroupDTO — серверы, где сервис видит одну страну (Country) или
+// отвечает одинаково (Title).
+type MiniGeoGroupDTO struct {
+	Title   string          `json:"title,omitempty"`
+	Tone    string          `json:"tone,omitempty"`
+	Country *MiniCountryDTO `json:"country,omitempty"`
+	Rows    []MiniGeoRowDTO `json:"rows"`
 }
 
 // MiniGeoServerDTO — серверы подписки с одним выходом (их сервисы видят

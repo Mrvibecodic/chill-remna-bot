@@ -291,6 +291,8 @@ func (s *Server) mux() *http.ServeMux {
 	mux.HandleFunc("GET /api/admin/trial/squads", s.handleAdminTrialSquads)
 	mux.HandleFunc("POST /api/admin/trial/squads", s.handleAdminTrialSquadsSave)
 	mux.HandleFunc("GET /api/admin/geocheck", s.handleAdminGeoCheck)
+	mux.HandleFunc("GET /api/admin/geocheck/preview", s.handleAdminGeoPreview)
+	mux.HandleFunc("GET /api/admin/geocheck/texts", s.handleAdminGeoTexts)
 	mux.HandleFunc("GET /api/admin/geocheck/nodes/{node}", s.handleAdminGeoReport)
 	mux.HandleFunc("POST /api/admin/geocheck", s.handleAdminGeoCheckSave)
 	mux.HandleFunc("POST /api/admin/geocheck/run", s.handleAdminGeoCheckRun)

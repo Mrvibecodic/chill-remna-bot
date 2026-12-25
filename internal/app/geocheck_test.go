@@ -458,6 +458,10 @@ func TestGeoUserScreen(t *testing.T) {
 	}
 
 	a.handleCallback(ctx, cb(geoUser, list))
+	if !hasCallback(fm, "geo:s:spotify") || !hasCallback(fm, "geo:m:servers") {
+		t.Fatalf("список сервисов: %v", kbLabels(fm.lastKB))
+	}
+	a.handleCallback(ctx, cb(geoUser, "geo:m:servers"))
 	if !hasCallback(fm, "geo:v:"+geoDE) || !hasCallback(fm, "geo:v:"+geoRU) || !hasCallback(fm, "menu:mysubs") {
 		t.Fatalf("список серверов: %v", kbLabels(fm.lastKB))
 	}

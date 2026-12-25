@@ -76,7 +76,7 @@ func geoReportRows(lang string, cfg model.GeoCheckConfig, r model.GeoReport) []m
 	for _, b := range geoBlocks(lang, cfg, r) {
 		row := model.AdminGeoRow{Title: b.Title}
 		for _, x := range b.Rows {
-			row.Lines = append(row.Lines, html.UnescapeString(stripHTMLTags(geoLine(b.ID, x))))
+			row.Lines = append(row.Lines, html.UnescapeString(stripHTMLTags(geoLine(lang, b.ID, x))))
 		}
 		out = append(out, row)
 	}
@@ -200,6 +200,7 @@ func (a *App) AdminWebGeoCheck(ctx context.Context) model.AdminWebGeoCheck {
 	lang := i18n.ContextLanguage(ctx, a.botLang())
 	reports := a.geoReports(ctx)
 	out := model.AdminWebGeoCheck{GeoCheckConfig: a.geoCfg(), Catalog: geoCatalog(lang, reports), Nodes: []model.AdminGeoNode{}}
+	out.Services = geoServiceCatalog(lang, out.GeoCheckConfig, reports)
 	out.Running, out.Done, out.Total = a.geoProgress()
 	topo, err := a.geoTopology(ctx, false)
 	out.NodesError, out.Unlinked = a.geoNodesErr(err), []string{}
@@ -227,6 +228,9 @@ func (a *App) AdminWebGeoCheck(ctx context.Context) model.AdminWebGeoCheck {
 // без него выходы проверить нечем, и они остаются прежними.
 func (a *App) AdminWebSetGeoCheck(ctx context.Context, g model.GeoCheckConfig) error {
 	topo, _ := a.geoTopology(ctx, false)
+	if icon := g.View.ButtonIcon; icon != "" && icon != a.geoCfg().View.ButtonIcon && (a.cfg == nil || !a.probeGeoIcon(ctx, a.cfg.AdminID, icon)) {
+		return model.ErrGeoIconRejected
+	}
 	return a.editGeo(ctx, func(cur *model.GeoCheckConfig) error {
 		if topo == nil {
 			g.Exits = cur.Exits

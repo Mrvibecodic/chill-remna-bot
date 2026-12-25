@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // GeoCheckConfig — раздел «Геочек»: панель проверяет ноды, а человек видит,
@@ -15,7 +16,8 @@ type GeoCheckConfig struct {
 	Enabled bool `json:"enabled"`
 	// Days — раз в сколько дней перепроверять ноды.
 	Days int `json:"days"`
-	// Blocks — включённые блоки экрана пользователя (GeoBlock*).
+	// Blocks — включённые блоки экрана пользователя (GeoBlock*) в порядке
+	// показа.
 	Blocks []string `json:"blocks"`
 	// Hidden — выключенные строки блоков, «блок:строка».
 	Hidden []string `json:"hidden,omitempty"`
@@ -25,8 +27,59 @@ type GeoCheckConfig struct {
 	// ноды (у инбаунда, когда у ноды задано другое). Нет записи — у ноды её
 	// собственный результат, у инбаунда — как у ноды.
 	Exits map[string]string `json:"exits,omitempty"`
+	View  GeoView           `json:"view"`
 	Init  bool              `json:"init"`
 }
+
+// GeoView — внешний вид раздела для пользователя. Слова экрана лежат отдельно,
+// в «Текстах бота».
+type GeoView struct {
+	// Modes — включённые виды (GeoMode*) в порядке показа, первый открывается
+	// при входе.
+	Modes []string `json:"modes"`
+	// Group — как разложены серверы сервиса: GeoGroup*.
+	Group string `json:"group"`
+	// HideNo и HideUnknown — не показывать серверы, где сервис недоступен или
+	// не проверен.
+	HideNo      bool `json:"hide_no,omitempty"`
+	HideUnknown bool `json:"hide_unknown,omitempty"`
+	// Columns — сколько сервисов в ряду у бота.
+	Columns int `json:"columns"`
+	// ButtonIcon и ButtonStyle — премиум-эмодзи и цвет кнопки раздела в боте
+	// (MenuStyle*).
+	ButtonIcon  string `json:"button_icon,omitempty"`
+	ButtonStyle string `json:"button_style,omitempty"`
+	// Services — порядок сервисов, свои названия и скрытые. Сервис, которого в
+	// списке нет, встаёт в конец.
+	Services []GeoServiceView `json:"services,omitempty"`
+	// Names — свои названия строк отчёта, ключ — «блок:строка».
+	Names map[string]string `json:"names,omitempty"`
+}
+
+type GeoServiceView struct {
+	ID     string `json:"id"`
+	Name   string `json:"name,omitempty"`
+	Hidden bool   `json:"hidden,omitempty"`
+}
+
+const (
+	// GeoModeServices — сервис → страны и серверы.
+	GeoModeServices = "services"
+	// GeoModeServers — сервер → сервисы и страны.
+	GeoModeServers = "servers"
+
+	GeoGroupCountry = "country"
+	GeoGroupState   = "state"
+
+	GeoMaxColumns = 3
+	GeoNameMax    = 40
+)
+
+// GeoModes — все виды раздела.
+var GeoModes = []string{GeoModeServices, GeoModeServers}
+
+// geoServiceBlocks — блоки, из которых складывается вид «по сервисам».
+var geoServiceBlocks = []string{GeoBlockAI, GeoBlockAccess, GeoBlockServices}
 
 const (
 	GeoDefaultDays = 7
@@ -92,11 +145,19 @@ type GeoReport struct {
 // ErrGeoNoReport — у ноды ещё нет отчёта.
 var ErrGeoNoReport = errors.New("no geocheck report")
 
+// ErrGeoIconRejected — Telegram не принял премиум-эмодзи кнопки раздела.
+var ErrGeoIconRejected = errors.New("geocheck button icon rejected")
+
 // GeoItemKey — ключ строки блока в Hidden.
 func GeoItemKey(block, item string) string { return block + ":" + item }
 
 func (c *BotConfig) NormalizeGeoCheck() {
 	g := &c.GeoCheck
+	if len(g.View.Modes) == 0 {
+		g.View = GeoView{Modes: slices.Clone(GeoModes), Group: GeoGroupCountry, Columns: 2}
+		// Прежде порядок в настройках ничего не значил, показ шёл по GeoBlocks.
+		slices.SortStableFunc(g.Blocks, func(x, y string) int { return slices.Index(GeoBlocks, x) - slices.Index(GeoBlocks, y) })
+	}
 	if g.Init {
 		return
 	}
@@ -118,14 +179,11 @@ func (g GeoCheckConfig) Valid() bool {
 	if g.Days < 1 || g.Days > GeoMaxDays || len(g.Hidden) > 500 || len(g.Exits) > 5000 {
 		return false
 	}
-	for _, b := range g.Blocks {
-		if !slices.Contains(GeoBlocks, b) {
-			return false
-		}
+	if !uniqueOf(g.Blocks, GeoBlocks) || !g.View.valid() {
+		return false
 	}
 	for _, k := range g.Hidden {
-		block, item, ok := strings.Cut(k, ":")
-		if !ok || item == "" || len(item) > 64 || !slices.Contains(GeoBlocks, block) {
+		if !geoItemKeyValid(k) {
 			return false
 		}
 	}
@@ -135,6 +193,68 @@ func (g GeoCheckConfig) Valid() bool {
 		}
 	}
 	return true
+}
+
+func (v GeoView) valid() bool {
+	if len(v.Modes) == 0 || !uniqueOf(v.Modes, GeoModes) || (v.Group != GeoGroupCountry && v.Group != GeoGroupState) ||
+		v.Columns < 1 || v.Columns > GeoMaxColumns || len(v.Services) > 500 || len(v.Names) > 500 {
+		return false
+	}
+	if len(v.ButtonIcon) > 32 || strings.Trim(v.ButtonIcon, "0123456789") != "" {
+		return false
+	}
+	switch v.ButtonStyle {
+	case MenuStyleDefault, MenuStylePrimary, MenuStyleSuccess, MenuStyleDanger:
+	default:
+		return false
+	}
+	seen := map[string]bool{}
+	for _, s := range v.Services {
+		if s.ID == "" || len(s.ID) > 64 || seen[s.ID] || (s.Name != "" && !GeoNameValid(s.Name)) {
+			return false
+		}
+		seen[s.ID] = true
+	}
+	for k, name := range v.Names {
+		if !geoItemKeyValid(k) || !GeoNameValid(name) {
+			return false
+		}
+	}
+	return true
+}
+
+// GeoNameValid — своё название: непустая строка в пределах GeoNameMax.
+func GeoNameValid(name string) bool {
+	return name != "" && name == strings.Join(strings.Fields(name), " ") && utf8.RuneCountInString(name) <= GeoNameMax
+}
+
+func geoItemKeyValid(key string) bool {
+	block, item, ok := strings.Cut(key, ":")
+	return ok && item != "" && len(item) <= 64 && slices.Contains(GeoBlocks, block)
+}
+
+// uniqueOf — в list только значения из known и без повторов.
+func uniqueOf(list, known []string) bool {
+	for i, v := range list {
+		if !slices.Contains(known, v) || slices.Contains(list[:i], v) {
+			return false
+		}
+	}
+	return true
+}
+
+// ShownModes — виды, которым есть что показать при включённых блоках.
+func (g GeoCheckConfig) ShownModes() []string {
+	var out []string
+	for _, m := range g.View.Modes {
+		if m == GeoModeServices && !slices.ContainsFunc(geoServiceBlocks, g.BlockOn) {
+			continue
+		}
+		if len(g.Blocks) > 0 {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // BlockOn — блок включён.
@@ -168,7 +288,10 @@ func (g GeoCheckConfig) ExitOf(node, inbound string) string {
 type AdminWebGeoCheck struct {
 	GeoCheckConfig
 	Catalog []AdminGeoBlock `json:"catalog"`
-	Nodes   []AdminGeoNode  `json:"nodes"`
+	// Services — сервисы вида «по сервисам» в порядке показа, со стандартными
+	// названиями.
+	Services []AdminGeoItem `json:"services"`
+	Nodes    []AdminGeoNode `json:"nodes"`
 	// NodesError — панель не отдала список нод.
 	NodesError string `json:"nodes_error,omitempty"`
 	// Unlinked — хосты, которые не показываются: их ноду не определить.

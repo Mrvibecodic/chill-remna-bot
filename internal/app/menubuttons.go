@@ -135,6 +135,13 @@ func stripButtonIcons(rm models.ReplyMarkup) (models.ReplyMarkup, bool) {
 	return models.InlineKeyboardMarkup{InlineKeyboard: out}, true
 }
 
+// bareIconRows — ряды без премиум-эмодзи: без Premium у владельца бота
+// Telegram отвергает с ними весь экран.
+func bareIconRows(rows [][]models.InlineKeyboardButton) ([][]models.InlineKeyboardButton, bool) {
+	rm, had := stripButtonIcons(models.InlineKeyboardMarkup{InlineKeyboard: rows})
+	return rm.(models.InlineKeyboardMarkup).InlineKeyboard, had
+}
+
 // isBadRequest — Telegram отверг запрос по содержимому (400), а не сеть или
 // лимиты подвели.
 func isBadRequest(err error) bool {
@@ -675,6 +682,19 @@ func (a *App) menuRetryPrompt(lang, field string, ui *uiState) string {
 	return a.menuURLPrompt(lang, a.menuButtonKind(ui.mbtID))
 }
 
+// customEmojiID — премиум-эмодзи из сообщения; clear — прислали «-».
+func customEmojiID(m *models.Message) (id string, clear bool) {
+	if t := strings.TrimSpace(m.Text); t == "-" || t == "—" {
+		return "", true
+	}
+	for _, e := range m.Entities {
+		if e.Type == models.MessageEntityTypeCustomEmoji && e.CustomEmojiID != "" {
+			return e.CustomEmojiID, false
+		}
+	}
+	return "", false
+}
+
 // setMenuButtonIcon — ответ на вопрос об иконке: премиум-эмодзи из
 // сообщения или «-», чтобы убрать.
 //
@@ -693,14 +713,8 @@ func (a *App) setMenuButtonIcon(ctx context.Context, chatID int64, m *models.Mes
 		a.showMenuButtonsNote(ctx, chatID, i18n.T(lang, "mbt.gone"))
 		return
 	}
-	var icon string
-	if t := strings.TrimSpace(m.Text); t != "-" && t != "—" {
-		for _, e := range m.Entities {
-			if e.Type == models.MessageEntityTypeCustomEmoji && e.CustomEmojiID != "" {
-				icon = e.CustomEmojiID
-				break
-			}
-		}
+	icon, clear := customEmojiID(m)
+	if !clear {
 		if icon == "" {
 			a.askInput(ctx, chatID, i18n.T(lang, "mbt.bad_icon")+"\n\n"+i18n.T(lang, "mbt.ask_icon"), back)
 			return

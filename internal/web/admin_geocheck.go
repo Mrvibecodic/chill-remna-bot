@@ -13,6 +13,15 @@ type adminGeoCheckProvider interface {
 	AdminWebSetGeoCheck(context.Context, model.GeoCheckConfig) error
 	AdminWebRunGeoCheck(context.Context) error
 	AdminWebGeoReport(ctx context.Context, node string) (model.AdminGeoReport, error)
+	AdminWebGeoPreview(context.Context) (AdminGeoPreview, error)
+	AdminWebGeoTexts(page int) ([]model.AdminWebTextItem, int, string)
+}
+
+// AdminGeoPreview — кнопка раздела и страница, как их видит пользователь.
+type AdminGeoPreview struct {
+	Button string     `json:"button"`
+	Style  string     `json:"style,omitempty"`
+	Page   MiniGeoDTO `json:"page"`
 }
 
 func (s *Server) handleAdminGeoCheck(w http.ResponseWriter, r *http.Request) {
@@ -37,12 +46,13 @@ func (s *Server) handleAdminGeoCheckSave(w http.ResponseWriter, r *http.Request)
 		Blocks  *[]string          `json:"blocks"`
 		Hidden  *[]string          `json:"hidden"`
 		Exits   *map[string]string `json:"exits"`
+		View    *model.GeoView     `json:"view"`
 	}
-	if err != nil || decodeAdminJSON(data, &q) != nil || q.Enabled == nil || q.Days == nil || q.Blocks == nil || q.Hidden == nil || q.Exits == nil {
+	if err != nil || decodeAdminJSON(data, &q) != nil || q.Enabled == nil || q.Days == nil || q.Blocks == nil || q.Hidden == nil || q.Exits == nil || q.View == nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	g := model.GeoCheckConfig{Enabled: *q.Enabled, Days: *q.Days, Blocks: *q.Blocks, Hidden: *q.Hidden, Exits: *q.Exits}
+	g := model.GeoCheckConfig{Enabled: *q.Enabled, Days: *q.Days, Blocks: *q.Blocks, Hidden: *q.Hidden, Exits: *q.Exits, View: *q.View}
 	if !g.Valid() {
 		http.Error(w, "invalid geocheck", http.StatusBadRequest)
 		return
@@ -51,11 +61,47 @@ func (s *Server) handleAdminGeoCheckSave(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if p.AdminWebSetGeoCheck(r.Context(), g) != nil {
+	switch err := p.AdminWebSetGeoCheck(r.Context(), g); {
+	case errors.Is(err, model.ErrGeoIconRejected):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "icon_rejected"})
+	case err != nil:
 		http.Error(w, "geocheck not saved", http.StatusBadRequest)
+	default:
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}
+}
+
+func (s *Server) handleAdminGeoTexts(w http.ResponseWriter, r *http.Request) {
+	if !s.adminRead(w, r) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	page, ok := queryPage(r)
+	if !ok {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	p, ok := adminProvider[adminGeoCheckProvider](s, w)
+	if !ok {
+		return
+	}
+	items, total, language := p.AdminWebGeoTexts(page)
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "page": page, "language": language})
+}
+
+func (s *Server) handleAdminGeoPreview(w http.ResponseWriter, r *http.Request) {
+	if !s.adminRead(w, r) {
+		return
+	}
+	p, ok := adminProvider[adminGeoCheckProvider](s, w)
+	if !ok {
+		return
+	}
+	preview, err := p.AdminWebGeoPreview(r.Context())
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, preview)
 }
 
 func (s *Server) handleAdminGeoCheckRun(w http.ResponseWriter, r *http.Request) {

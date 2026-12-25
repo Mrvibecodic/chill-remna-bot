@@ -71,11 +71,20 @@ function serverHTML(name){
     return flagHTML(code);
   });
 }
-// Экран «Сервисы и страны»: выбранный сервер, а без выбора — единственный.
+// Экран «Сервисы и страны»: выбранный сервер или сервис, а без выбора —
+// единственный.
 function geoServer(list,id){
   var s=null;(list||[]).forEach(function(x){if(x.id===id)s=x;});
   return s||((list||[]).length===1?list[0]:null);
 }
+// Вид раздела: названный, а если он выключен — первый из включённых.
+function geoMode(r,mode){var m=(r&&r.modes)||[];return m.indexOf(mode)>=0?mode:(m[0]||'servers');}
+// Кнопка раздела: эмодзи из своей подписи встаёт на место стандартного значка.
+function geoMenuIcon(){var i=STATE.sub&&STATE.sub.geo_icon;return i?'<span class="gi">'+esc(i)+'</span>':IC.globe;}
+function geoLabel(){return (STATE.sub&&STATE.sub.geo_label)||'';}
+// Заголовок группы серверов у сервиса и страна строки там, где группа — не страна.
+function geoGroupHTML(g){return g.country?flagHTML(g.country.code)+esc(g.country.name):esc(g.title);}
+function geoRowCountry(r){return r.country?flagHTML(r.country.code)+esc(r.country.name)+(r.tone==='warn'?' · '+esc(r.text):''):'';}
 function geoGrouped(b){return b.id==='services'||b.id==='geoip';}
 function isTgLink(u){return /^(https:\/\/t\.me\/|tg:\/\/)/i.test(String(u||''));}
 function planTitle(p){return (p.icon?p.icon+' ':'')+(p.name||p.code);}

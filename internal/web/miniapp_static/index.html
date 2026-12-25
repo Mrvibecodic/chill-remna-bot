@@ -185,6 +185,10 @@ input[type=file].field::file-selector-button:hover{background:var(--surface)}
 .geo .frow{align-items:flex-start}
 .geo .frow .flag,.geoh .flag,.plan .flag{vertical-align:-2px;margin-right:7px}
 .geo .st{font-size:13.5px;font-weight:600;text-align:right;color:var(--muted)}
+.gi{display:inline-flex;align-items:center;justify-content:center;min-width:18px;font-size:17px;line-height:1}
+.gtabs{display:flex;gap:8px;margin-top:14px}
+.gtab{flex:1;min-width:0;border:1px solid var(--stroke);border-radius:12px;background:var(--surface);color:var(--muted);font:inherit;font-size:14px;font-weight:600;padding:11px 8px;cursor:pointer;overflow-wrap:anywhere}
+.gtab.on{color:var(--text);border-color:var(--accent)}
 .geo .st.ok{color:var(--good)}.geo .st.warn{color:var(--warn)}.geo .st.bad{color:var(--bad)}
 .plan.on{border-color:var(--accent)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
@@ -438,7 +442,7 @@ if(DESKMQ){var onDeskMQ=function(){var was=DESK;setDesk();if(was===DESK||!TOKEN|
 // PAGE — раздел меню, к которому относится открытый экран; null — меню нет
 // (вход, восстановление пароля, согласие с документами на входе).
 var PAGE=null;
-var PAGE_TITLES={home:'Главная',plans:'Тарифы',wallet:'Кошелёк',connect:'Подключение',geo:'Сервисы и страны',account:'Аккаунт'};
+var PAGE_TITLES={home:'Главная',plans:'Тарифы',wallet:'Кошелёк',connect:'Подключение',account:'Аккаунт'};
 
 /* ---- TG init + premium chrome ---- */
 if(tg){
@@ -505,7 +509,7 @@ function renderSide(){
   // иначе тот же раздел — «Ещё»: промокод, рефералка, документы.
   h+=walletShown()?item('wallet',IC.wallet,'Кошелёк','openMore()',esc(rub(STATE.balanceK))+' ₽'):item('wallet',IC.dots,'Ещё','openMore()');
   if(sub.sub_url)h+=item('connect',IC.download,'Подключение','openConnect()');
-  if(sub.geocheck)h+=item('geo',IC.globe,'Сервисы и страны','openGeo()');
+  if(sub.geocheck)h+=item('geo',geoMenuIcon(),esc(geoLabel()),'openGeo()');
   h+=item('account',IC.users,'Аккаунт','openAccount()');
   if(m.support_url||m.group_url){
     h+='<div class="ssep"></div>';
@@ -675,7 +679,7 @@ function render(me,menu,sub,plans){
     if(sub.sub_url){h+='<div class="btnrow"><button class="btn" onclick="openConnect()">'+IC.download+'Подключить</button>'+
       '<button class="btn sec" onclick="copy(\''+jsq(sub.sub_url)+'\')">'+IC.copy+'Скопировать ссылку</button></div>';}
     h+=devicesBlock(sub);
-    if(sub.geocheck)h+='<button class="btn sec" onclick="openGeo()">'+IC.globe+'Сервисы и страны</button>';
+    if(sub.geocheck)h+='<button class="btn sec" onclick="openGeo()">'+geoMenuIcon()+esc(geoLabel())+'</button>';
     h+='<button class="btn sec" onclick="askResetDevices(this)">'+IC.device+'Сбросить устройства</button>';
     h+=autoPayBlock();
     if(renewShown(menu))h+='<button class="btn sec" onclick="openRenew()">'+IC.reset+'Продлить подписку</button>';
@@ -1441,36 +1445,55 @@ async function openConnect(){
 // Отчёт держится до следующего входа в раздел: выбор сервера его не перечитывает.
 var GEO=null;
 async function openGeo(){
-  PAGE='geo';haptic('tap');skSimple();setBack(boot);
-  try{GEO=await api('/api/miniapp/geocheck');}catch(e){GEO={servers:[],error:'Ошибка: '+e.message};}
+  PAGE='geo';PAGE_TITLES.geo=geoLabel();haptic('tap');skSimple();setBack(boot);
+  try{GEO=await api('/api/miniapp/geocheck');}catch(e){GEO={error:'Ошибка: '+e.message};}
   if(PAGE==='geo')renderGeo('');
 }
+function geoSwitch(mode){haptic('tap');GEO.mode=mode;renderGeo('');}
 function renderGeo(id){
-  var list=GEO.servers||[],s=geoServer(list,id),many=list.length>1;
+  var x=GEO.texts||{title:geoLabel()},mode=geoMode(GEO,GEO.mode),svc=mode==='services';
+  var list=(svc?GEO.services:GEO.servers)||[],s=geoServer(list,id),many=list.length>1;
   if(DESK&&!s)s=list[0]||null;
+  PAGE_TITLES.geo=x.title;
+  var hint=(svc?x.hint_services:x.hint_servers)||'',hh=hint?'<div class="hint" style="margin-top:4px">'+esc(hint)+'</div>':'';
   // На широком экране заголовок раздела уже стоит над карточками.
-  var hint='Какую страну видят сайты и приложения на ваших серверах и что там работает.';
-  var top=DESK?'<div class="stagger"><div class="card"><div class="hint">'+hint+'</div></div>':'<div class="stagger"><div class="card hero glow"><div class="top"><span class="status">'+IC.globe+'Серверы</span></div><div class="title">Сервисы и страны</div>'+
-    '<div class="hint" style="margin-top:4px">'+hint+'</div></div>';
-  if(!list.length)top+='<div class="card"><div class="hint center">'+esc(GEO.error||'По вашим серверам данных пока нет. Загляните позже.')+'</div></div>';
+  var top='<div class="stagger">'+(DESK?(hh?'<div class="card">'+hh+'</div>':''):'<div class="card hero glow"><div class="top"><span class="status">'+geoMenuIcon()+'</span></div><div class="title">'+esc(x.title)+'</div>'+hh+'</div>');
+  if((GEO.modes||[]).length>1){
+    top+='<div class="gtabs">';
+    GEO.modes.forEach(function(m){top+='<button class="gtab'+(m===mode?' on':'')+'" onclick="geoSwitch(\''+m+'\')">'+esc(m==='services'?x.tab_services:x.tab_servers)+'</button>';});
+    top+='</div>';
+  }
+  if(!list.length)top+='<div class="card"><div class="hint center">'+esc(GEO.error||x.none)+'</div></div>';
   var pick='';
   if(many){
-    pick='<div class="sec-title">'+IC.layers+'Выберите сервер</div>';
-    list.forEach(function(x){
-      pick+='<div class="plan'+(DESK&&s===x?' on':'')+'" onclick="haptic(\'tap\');renderGeo(\''+jsq(x.id)+'\')"><div class="pl"><span class="pm">'+serverHTML(x.names[0])+'</span>'+
-        (x.names.length>1?'<span class="ps">'+x.names.slice(1).map(serverHTML).join(', ')+'</span>':'')+'</div></div>';
+    pick='<div class="sec-title">'+IC.layers+esc(svc?x.pick_service:x.pick_server)+'</div>';
+    list.forEach(function(v){
+      pick+='<div class="plan'+(DESK&&s===v?' on':'')+'" onclick="haptic(\'tap\');renderGeo(\''+jsq(v.id)+'\')"><div class="pl"><span class="pm">'+(svc?(v.icon?'<span class="gi">'+esc(v.icon)+'</span> ':'')+esc(v.name):serverHTML(v.names[0]))+'</span>'+
+        (!svc&&v.names.length>1?'<span class="ps">'+v.names.slice(1).map(serverHTML).join(', ')+'</span>':'')+'</div>'+(svc&&v.count?'<span class="ps">'+esc(v.count)+'</span>':'')+'</div>';
     });
   }
   // На телефоне список и отчёт — два экрана, «Назад» с отчёта ведёт к списку.
-  var inner=many&&s&&!DESK;
+  var inner=many&&s&&!DESK,report=s?(svc?geoService(s,x):geoReport(s,x)):'';
   var back='<button class="btn ghost back" style="margin-top:16px" onclick="'+(inner?'renderGeo(\'\')':'boot()')+'">← Назад</button>';
-  var h=DESK&&many?deskSplit(top+pick,geoReport(s)):inner?'<div class="stagger">'+geoReport(s):top+(s?geoReport(s):pick);
+  var h=DESK&&many?deskSplit(top+pick,report):inner?'<div class="stagger">'+report:top+(report||pick);
   view(h+back+'</div>',inner?function(){renderGeo('');}:boot);
   window.scrollTo(0,0);
 }
-function geoReport(s){
-  var h='<div class="geoh" style="margin:6px 4px 0"><b style="font-size:17px">'+s.names.map(serverHTML).join(', ')+'</b><div class="hint" style="margin-top:2px">Проверено '+esc(s.checked)+'</div></div>';
-  if(!s.blocks||!s.blocks.length)return h+'<div class="card" style="margin-top:14px"><div class="hint center">Данных по этому серверу пока нет.</div></div>';
+function geoHead(name,note){return '<div class="geoh" style="margin:6px 4px 0"><b style="font-size:17px">'+name+'</b>'+(note?'<div class="hint" style="margin-top:2px">'+esc(note)+'</div>':'')+'</div>';}
+function geoNote(t){return '<div class="card" style="margin-top:14px"><div class="hint center">'+esc(t)+'</div></div>';}
+function geoService(s,x){
+  var h=geoHead((s.icon?'<span class="gi">'+esc(s.icon)+'</span> ':'')+esc(s.name),[s.count,s.checked].filter(Boolean).join(' · '));
+  if(!s.groups||!s.groups.length)return h+geoNote(x.service_empty);
+  s.groups.forEach(function(g){
+    h+='<div class="sec-title">'+geoGroupHTML(g)+'</div><div class="feat geo">';
+    g.rows.forEach(function(r){h+='<div class="frow"><span>'+serverHTML(r.name)+'</span><span class="st '+(r.tone||'')+'">'+(geoRowCountry(r)||esc(r.text))+'</span></div>';});
+    h+='</div>';
+  });
+  return h;
+}
+function geoReport(s,x){
+  var h=geoHead(s.names.map(serverHTML).join(', '),s.checked);
+  if(!s.blocks||!s.blocks.length)return h+geoNote(x.empty);
   s.blocks.forEach(function(b){
     h+='<div class="sec-title">'+esc(b.title)+'</div><div class="feat geo">';
     b.rows.forEach(function(r){

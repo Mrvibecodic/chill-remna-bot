@@ -290,6 +290,9 @@ func (f *fakeMsg) SendPhoto(_ context.Context, _ int64, _, caption string, rows 
 	return f.add(caption)
 }
 func (f *fakeMsg) SendPhotoCacheable(ctx context.Context, _ int64, cached string, _ []byte, caption string, rows [][]models.InlineKeyboardButton) (int, string) {
+	if f.failIcons && rowsHaveIcon(rows) {
+		return 0, ""
+	}
 	f.mu.Lock()
 	f.photoIDs = append(f.photoIDs, cached)
 	f.mu.Unlock()

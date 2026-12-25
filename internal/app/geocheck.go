@@ -107,6 +107,8 @@ func cloneGeoCfg(g model.GeoCheckConfig) model.GeoCheckConfig {
 	exits := make(map[string]string, len(g.Exits))
 	maps.Copy(exits, g.Exits)
 	g.Exits = exits
+	v := &g.View
+	v.Modes, v.Services, v.Names = slices.Clone(v.Modes), slices.Clone(v.Services), maps.Clone(v.Names)
 	return g
 }
 
@@ -292,7 +294,7 @@ func (a *App) geoDropReports() {
 
 // geoShown — раздел включён и показывать уже есть что.
 func (a *App) geoShown(ctx context.Context) bool {
-	if cfg := a.geoCfg(); !cfg.Enabled || len(cfg.Blocks) == 0 {
+	if cfg := a.geoCfg(); !cfg.Enabled || len(cfg.ShownModes()) == 0 {
 		return false
 	}
 	for _, r := range a.geoReports(ctx) {

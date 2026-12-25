@@ -34,10 +34,8 @@ func (a *App) showGeoAdmin(ctx context.Context, chatID int64) {
 		status, toggle = i18n.T(lang, "admin.on"), "geoadm.btn_on"
 	}
 	var blocks []string
-	for _, b := range model.GeoBlocks {
-		if cfg.BlockOn(b) {
-			blocks = append(blocks, "• "+html.EscapeString(geoBlockTitle(lang, b)))
-		}
+	for _, b := range cfg.Blocks {
+		blocks = append(blocks, "• "+html.EscapeString(geoBlockTitle(lang, b)))
 	}
 	shown := i18n.T(lang, "geoadm.no_blocks")
 	if len(blocks) > 0 {
@@ -46,6 +44,7 @@ func (a *App) showGeoAdmin(ctx context.Context, chatID int64) {
 	text := i18n.T(lang, "geoadm.title", status, cfg.Days, shown, a.geoNodesState(ctx, lang, cfg))
 	a.sendIfaceKB(ctx, chatID, text, [][]models.InlineKeyboardButton{
 		{btn(i18n.T(lang, toggle), "gadm:toggle")},
+		{btn(i18n.T(lang, "geoadm.btn_look"), "gadm:look")},
 		{btn(i18n.T(lang, "geoadm.btn_blocks"), "gadm:blocks")},
 		{btn(i18n.T(lang, "geoadm.btn_nodes"), "gadm:nodes:0"), btn(i18n.T(lang, "geoadm.btn_days"), "gadm:days")},
 		{btn(i18n.T(lang, "geoadm.btn_run"), "gadm:run")},
@@ -107,6 +106,21 @@ func geoFlip(list []string, v string) []string {
 	return append(slices.Clone(list), v)
 }
 
+// geoFlipBlock включает блок на его обычное место: за включёнными блоками,
+// которые стоят раньше него в model.GeoBlocks.
+func geoFlipBlock(list []string, block string) []string {
+	if slices.Contains(list, block) {
+		return geoFlip(list, block)
+	}
+	at := 0
+	for i, b := range list {
+		if slices.Index(model.GeoBlocks, b) < slices.Index(model.GeoBlocks, block) {
+			at = i + 1
+		}
+	}
+	return slices.Insert(slices.Clone(list), at, block)
+}
+
 func (a *App) onGeoAdmin(ctx context.Context, chatID int64, val string) {
 	lang := a.lang(chatID)
 	action, arg, _ := strings.Cut(val, ":")
@@ -125,7 +139,7 @@ func (a *App) onGeoAdmin(ctx context.Context, chatID int64, val string) {
 		a.showGeoBlocks(ctx, chatID)
 	case "b":
 		if slices.Contains(model.GeoBlocks, arg) {
-			a.geoEdited(ctx, chatID, func(g *model.GeoCheckConfig) { g.Blocks = geoFlip(g.Blocks, arg) }, func() { a.showGeoItems(ctx, chatID, arg) })
+			a.geoEdited(ctx, chatID, func(g *model.GeoCheckConfig) { g.Blocks = geoFlipBlock(g.Blocks, arg) }, func() { a.showGeoItems(ctx, chatID, arg) })
 		}
 	case "items":
 		a.showGeoItems(ctx, chatID, arg)
@@ -147,6 +161,8 @@ func (a *App) onGeoAdmin(ctx context.Context, chatID int64, val string) {
 		a.showGeoExits(ctx, chatID, page)
 	case "set":
 		a.setGeoExit(ctx, chatID, arg)
+	default:
+		a.onGeoLook(ctx, chatID, action, arg)
 	}
 }
 
@@ -155,8 +171,15 @@ func (a *App) showGeoBlocks(ctx context.Context, chatID int64) {
 	lang := a.lang(chatID)
 	cfg := a.geoCfg()
 	rows := make([][]models.InlineKeyboardButton, 0, len(model.GeoBlocks)+1)
-	for _, b := range geoCatalog(lang, a.geoReports(ctx)) {
-		rows = append(rows, []models.InlineKeyboardButton{btn(geoMark(cfg.BlockOn(b.ID))+geoBlockTitle(lang, b.ID), "gadm:items:"+b.ID)})
+	// Включённые — в порядке показа, за ними остальные.
+	blocks := slices.Clone(cfg.Blocks)
+	for _, b := range model.GeoBlocks {
+		if !cfg.BlockOn(b) {
+			blocks = append(blocks, b)
+		}
+	}
+	for _, b := range blocks {
+		rows = append(rows, []models.InlineKeyboardButton{btn(geoMark(cfg.BlockOn(b))+geoBlockTitle(lang, b), "gadm:items:"+b)})
 	}
 	a.sendIfaceKB(ctx, chatID, i18n.T(lang, "geoadm.blocks_title"), append(rows, geoBack(lang, "menu:geo")))
 }
@@ -205,6 +228,17 @@ func (a *App) showGeoItems(ctx context.Context, chatID int64, block string) {
 		if short != nil {
 			rows = append(rows, []models.InlineKeyboardButton{*short})
 		}
+		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_names"), "gadm:names:"+block)})
+	}
+	if at := slices.Index(cfg.Blocks, block); at >= 0 && len(cfg.Blocks) > 1 {
+		var move []models.InlineKeyboardButton
+		if at > 0 {
+			move = append(move, btn(i18n.T(lang, "mbt.btn_up"), "gadm:bu:"+block))
+		}
+		if at+1 < len(cfg.Blocks) {
+			move = append(move, btn(i18n.T(lang, "mbt.btn_down"), "gadm:bd:"+block))
+		}
+		rows = append(rows, move)
 	}
 	a.sendIfaceKB(ctx, chatID, i18n.T(lang, "geoadm.items_title", html.EscapeString(geoBlockTitle(lang, block))), append(rows, geoBack(lang, "gadm:blocks")))
 }
@@ -396,8 +430,12 @@ func (a *App) setGeoExit(ctx context.Context, chatID int64, exit string) {
 	}
 }
 
-// geoInput — ответ на вопрос о периоде. false — ввод не отсюда.
+// geoInput — ответ на вопрос о периоде или названии. false — ввод не отсюда.
 func (a *App) geoInput(ctx context.Context, chatID int64, ui *uiState, text string) bool {
+	if ui.adminInput == "geo_name" {
+		a.setGeoName(ctx, chatID, ui, text)
+		return true
+	}
 	if ui.adminInput != "geo_days" {
 		return false
 	}

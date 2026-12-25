@@ -197,7 +197,11 @@ input[type=file].field{padding:12px;height:auto}
 .tgw{display:flex;justify-content:center;min-height:48px;margin-top:12px}
 
 /* сервисы и страны */
-.item .flag,.kv .flag,.geob .flag,.geoh .flag{vertical-align:-1px;margin-right:6px}
+.item .flag,.kv .flag,.geob .flag,.geoh .flag,.sect .flag{vertical-align:-1px;margin-right:6px}
+.gi{font-size:17px;line-height:1}
+.gtabs{display:flex;gap:8px;margin-top:14px}
+.gtab{flex:1;min-width:0;border:1px solid var(--line);border-radius:12px;background:transparent;color:var(--muted);font:inherit;font-size:14px;font-weight:600;padding:10px 8px;cursor:pointer;overflow-wrap:anywhere}
+.gtab.on{color:var(--text);border-color:var(--accent)}
 .geob{padding:12px 16px}
 .geob+.geob{border-top:1px solid var(--line)}
 .geob .t{font-weight:600;font-size:14.5px}
@@ -379,7 +383,6 @@ var L={ru:{
  ref_count:'Приглашено',ref_earned:'Заработано',share:'Поделиться',ref_share_text:'Подключайся по моей ссылке — будет бонус 🎁',days_short:'дн.',
  devices_title:'Устройства',devices_reset:'Сбросить устройства',devices_ask:'Сбросить все устройства?\n\nОни отключатся, а ключи доступа обновятся. Чтобы снова подключиться, обновите подписку на каждом нужном устройстве.',
  devices_done:'Готово. Обновите подписку на устройствах',devices_none:'Подключённых устройств пока нет',dev_hint:'Устройство появляется здесь после первого подключения по ссылке подписки. Сброс отключает все устройства и меняет ключи доступа.',dev_empty_hint:'Установите приложение и добавьте подписку — устройство появится здесь.',ref_link:'Ваша ссылка',ref_site:'Ссылка на сайт — для друзей без Telegram',ref_tg:'Ссылка на бота в Telegram',ref_qr_site:'Покажите QR-код другу — он откроет сайт по вашей ссылке.',ref_qr:'Покажите QR-код другу — он откроет бота по вашей ссылке.',devices_fail:'Не удалось сбросить устройства',
- geo_title:'Сервисы и страны',geo_hint:'Какую страну видят сайты и приложения на ваших серверах и что там работает.',geo_none:'По вашим серверам данных пока нет. Загляните позже.',geo_empty:'Данных по этому серверу пока нет.',geo_checked:'Проверено %s',geo_pick:'Выберите сервер',
  cancel:'Отмена',do_reset:'Сбросить',
  conn_title:'Подключение',conn_text:'Установите приложение и нажмите «Добавить подписку» — она импортируется сама.',conn_qr:'Наведите камеру другого устройства, чтобы перенести подписку',
  conn_empty:'Список приложений недоступен. Скопируйте ссылку и добавьте её в приложение вручную.',add_sub:'Добавить подписку',install:'Установить',recommended:'Рекомендуем',
@@ -435,7 +438,6 @@ var L={ru:{
  ref_count:'Invited',ref_earned:'Earned',share:'Share',ref_share_text:'Join with my link — you get a bonus 🎁',days_short:'d',
  devices_title:'Devices',devices_reset:'Reset devices',devices_ask:'Reset all devices?\n\nThey will be disconnected and access keys will change. To reconnect, update the subscription on each device you need.',
  devices_done:'Done. Update the subscription on your devices',devices_none:'No connected devices yet',dev_hint:'A device shows up here after it first connects with your subscription link. Reset disconnects every device and changes the access keys.',dev_empty_hint:'Install an app and add the subscription — the device will show up here.',ref_link:'Your link',ref_site:'Website link — for friends without Telegram',ref_tg:'Bot link in Telegram',ref_qr_site:'Show this QR code to a friend — it opens the website with your link.',ref_qr:'Show this QR code to a friend — it opens the bot with your link.',devices_fail:'Could not reset devices',
- geo_title:'Services and countries',geo_hint:'Which country sites and apps see on your servers and what works there.',geo_none:'There is no data for your servers yet. Check back later.',geo_empty:'There is no data for this server yet.',geo_checked:'Checked %s',geo_pick:'Choose a server',
  cancel:'Cancel',do_reset:'Reset',
  conn_title:'Connect',conn_text:'Install an app and tap “Add subscription” — it imports itself.',conn_qr:'Scan with another device to move the subscription',
  conn_empty:'The app list is unavailable. Copy the link and add it to an app manually.',add_sub:'Add subscription',install:'Install',recommended:'Recommended',
@@ -625,7 +627,7 @@ function renderSide(on){
   else h+=it('wallet',IC.tag,T('promo'),'navTo(\'promo\')');
   if(s.sub_url)h+=it('connect',IC.download,T('conn_title'),'navTo(\'connect\')');
   if(s.active)h+=it('devices',IC.device,T('devices_title'),'navTo(\'devices\')',s.devices_ok?(s.has_limit?(s.devices_used+' / '+s.device_limit):String(s.devices_used)):'');
-  if(s.geocheck)h+=it('geo',IC.globe,T('geo_title'),'navTo(\'geo\')');
+  if(s.geocheck)h+=it('geo',geoMenuIcon(),geoLabel(),'navTo(\'geo\')');
   if(m.referral_on)h+=it('ref',IC.gift,T('ref'),'navTo(\'ref\')');
   h+=it('account',IC.user,T('acct'),'navTo(\'account\')');
   var ext='';
@@ -739,7 +741,7 @@ function homeList(){
   if(m.referral_on)h+=item(IC.gift,T('ref'),'','','go(\'ref\')');
   h+=item(IC.tag,T('promo'),'','','go(\'promo\')');
   if(s.active)h+=item(IC.device,T('devices_title'),'',s.devices_ok?(s.has_limit?(s.devices_used+' / '+s.device_limit):String(s.devices_used)):'','go(\'devices\')');
-  if(s.geocheck)h+=item(IC.globe,T('geo_title'),'','','go(\'geo\')');
+  if(s.geocheck)h+=item(geoMenuIcon(),geoLabel(),'','','go(\'geo\')');
   h+='</div><div class="list">';
   if(legalDocs().length&&m.legal_in_menu)h+=item(IC.doc,T('docs'),'','','go(\'docs\')');
   if(m.support_url)h+=item(IC.life,T('support'),'','','openSmart(\''+jsq(m.support_url)+'\')');
@@ -1196,32 +1198,52 @@ function devicesDesk(){
 /* ---------- сервисы и страны ---------- */
 SCREENS.geo=async function(a){
   a=a||{};CUR.arg=a;
-  if(!a.r){view(backBtn()+'<div class="sk" style="height:240px"></div>');try{a.r=await api('/api/miniapp/geocheck');}catch(e){a.r={servers:[],error:e.message||T('error')};}if(!CUR||CUR.arg!==a)return;}
-  var list=a.r.servers||[],s=geoServer(list,a.id);
-  var head=backBtn()+'<div class="h1" style="margin-top:8px">'+esc(T('geo_title'))+'</div>';
-  if(!list.length){view(head+'<div class="card empty">'+esc(a.r.error||T('geo_none'))+'</div>');return;}
+  if(!a.r){view(backBtn()+'<div class="sk" style="height:240px"></div>');try{a.r=await api('/api/miniapp/geocheck');}catch(e){a.r={error:e.message||T('error')};}if(!CUR||CUR.arg!==a)return;}
+  var x=a.r.texts||{title:geoLabel()},mode=geoMode(a.r,a.mode),svc=mode==='services',list=(svc?a.r.services:a.r.servers)||[],s=geoServer(list,a.id),hint=svc?x.hint_services:x.hint_servers;
+  var head=backBtn()+'<div class="h1" style="margin-top:8px">'+esc(x.title)+'</div>'+(hint?'<div class="hint">'+esc(hint)+'</div>':'');
+  if((a.r.modes||[]).length>1){
+    head+='<div class="gtabs">';
+    a.r.modes.forEach(function(m){head+='<button class="gtab'+(m===mode?' on':'')+'" onclick="geoSwitch(\''+m+'\')">'+esc(m==='services'?x.tab_services:x.tab_servers)+'</button>';});
+    head+='</div>';
+  }
+  if(!list.length){view(head+'<div class="card empty">'+esc(a.r.error||x.none)+'</div>');return;}
   if(DESK&&!s)s=list[0];
   var pick='';
   if(list.length>1){
-    pick='<div class="list">';
-    list.forEach(function(x){pick+='<button class="item'+(DESK&&s===x?' on':'')+'" onclick="geoPick(\''+jsq(x.id)+'\')"><span class="ic">'+IC.globe+'</span><span class="tx"><div class="t">'+serverHTML(x.names[0])+'</div>'+
-      (x.names.length>1?'<div class="s">'+x.names.slice(1).map(serverHTML).join(', ')+'</div>':'')+'</span>'+CHEV+'</button>';});
+    pick='<div class="sect">'+esc(svc?x.pick_service:x.pick_server)+'</div><div class="list" style="margin-top:0">';
+    list.forEach(function(v){
+      var ic=svc?(v.icon?'<span class="gi">'+esc(v.icon)+'</span>':esc(Array.from(v.name)[0]||'')):IC.globe;
+      pick+='<button class="item'+(DESK&&s===v?' on':'')+'" onclick="geoPick(\''+jsq(v.id)+'\')"><span class="ic">'+ic+'</span><span class="tx"><div class="t">'+(svc?esc(v.name):serverHTML(v.names[0]))+'</div>'+
+        (!svc&&v.names.length>1?'<div class="s">'+v.names.slice(1).map(serverHTML).join(', ')+'</div>':'')+'</span>'+(svc&&v.count?'<span class="muted small">'+esc(v.count)+'</span>':'')+CHEV+'</button>';});
     pick+='</div>';
   }
-  head+='<div class="hint">'+esc(T('geo_hint'))+'</div>';
-  if(DESK){view(pick?dsplit(head+pick,geoReport(s)):head+geoReport(s));return;}
-  view(s?(list.length>1?backBtn():head)+geoReport(s):head+pick);
+  var report=s?(svc?geoService(s,x):geoReport(s,x)):'';
+  if(DESK){view(pick?dsplit(head+pick,report):head+report);return;}
+  view(s?(list.length>1?backBtn():head)+report:head+pick);
 };
-function geoPick(id){var a=CUR.arg;if(DESK){haptic();a.id=id;rerender();return;}go('geo',{r:a.r,id:id});}
-function geoReport(s){
-  var h='<div class="geoh" style="margin-top:14px"><div class="h2">'+s.names.map(serverHTML).join(', ')+'</div><div class="muted small" style="margin-top:2px">'+esc(T('geo_checked',s.checked))+'</div></div>';
-  if(!s.blocks||!s.blocks.length)return h+'<div class="card empty">'+esc(T('geo_empty'))+'</div>';
+function geoPick(id){var a=CUR.arg;if(DESK){haptic();a.id=id;rerender();return;}go('geo',{r:a.r,id:id,mode:a.mode});}
+function geoSwitch(mode){haptic();CUR.arg.mode=mode;CUR.arg.id='';rerender();}
+function geoHead(name,note){return '<div class="geoh" style="margin-top:14px"><div class="h2">'+name+'</div>'+(note?'<div class="muted small" style="margin-top:2px">'+esc(note)+'</div>':'')+'</div>';}
+function geoState(r,html){html=html||esc(r.text);return '<span class="'+(r.tone?'badge '+r.tone:'muted')+'">'+html+'</span>';}
+function geoService(s,x){
+  var h=geoHead((s.icon?'<span class="gi">'+esc(s.icon)+'</span> ':'')+esc(s.name),[s.count,s.checked].filter(Boolean).join(' · '));
+  if(!s.groups||!s.groups.length)return h+'<div class="card empty">'+esc(x.service_empty)+'</div>';
+  s.groups.forEach(function(g){
+    h+='<div class="sect">'+geoGroupHTML(g)+'</div><div class="list" style="margin-top:0">';
+    g.rows.forEach(function(r){h+='<div class="kv" style="align-items:center"><span class="k" style="color:var(--text)">'+serverHTML(r.name)+'</span><span class="v">'+geoState(r,geoRowCountry(r))+'</span></div>';});
+    h+='</div>';
+  });
+  return h;
+}
+function geoReport(s,x){
+  var h=geoHead(s.names.map(serverHTML).join(', '),s.checked);
+  if(!s.blocks||!s.blocks.length)return h+'<div class="card empty">'+esc(x.empty)+'</div>';
   s.blocks.forEach(function(b){
     h+='<div class="sect">'+esc(b.title)+'</div><div class="list" style="margin-top:0">';
     b.rows.forEach(function(r){
       var name=flagHTML(r.country&&r.country.code)+esc(r.name);
       if(geoGrouped(b)||b.id==='country')h+='<div class="geob"><div class="t">'+name+'</div><div class="s">'+esc(r.text)+'</div></div>';
-      else h+='<div class="kv" style="align-items:center"><span class="k" style="color:var(--text)">'+name+'</span><span class="v">'+(r.tone?'<span class="badge '+r.tone+'">'+esc(r.text)+'</span>':'<span class="muted">'+esc(r.text)+'</span>')+'</span></div>';
+      else h+='<div class="kv" style="align-items:center"><span class="k" style="color:var(--text)">'+name+'</span><span class="v">'+geoState(r)+'</span></div>';
     });
     h+='</div>';
   });

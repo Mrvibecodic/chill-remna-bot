@@ -156,6 +156,9 @@ func (a *App) onTexts(ctx context.Context, chatID int64, val string) {
 		a.showTextsHomeNote(ctx, chatID, note)
 	case "pm":
 		a.showPayMethodTexts(ctx, chatID, arg)
+	case "geo":
+		page, _ := strconv.Atoi(arg)
+		a.showGeoTexts(ctx, chatID, page)
 	case "noop":
 	default:
 		a.showTextsHome(ctx, chatID)
