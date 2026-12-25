@@ -12,17 +12,21 @@ test('карточки сохраняются по отдельности', asyn
   const pane = await open(page, 'geocheck');
   const save = title => pane.locator('.card', {has: page.locator('h2', {hasText: title})}).getByRole('button', {name: 'Сохранить'});
   const last = () => api.posts('/api/admin/geocheck').at(-1).body;
-  const base = {enabled: true, days: 7, blocks: ['ai'], hidden: ['ai:api_openai', 'ai:gone'], exits: {ru: 'de'}};
+  const view = {modes: ['services', 'servers'], group: 'country', columns: 2, services: [{id: 'spotify', name: '🎧 Music'}, {id: 'gone', hidden: true}], names: {'ai:gone': 'x'}};
+  const base = {enabled: true, days: 7, blocks: ['ai'], hidden: ['ai:api_openai', 'ai:gone'], exits: {ru: 'de'}, view};
 
   // Несохранённый период чужая карточка не пишет.
   await pane.getByLabel('Проверять раз в, дней').fill('3');
-  await pane.getByLabel('🗺 Country').check();
+  await pane.getByRole('checkbox', {name: '🗺 Country'}).check();
+  await pane.getByRole('button', {name: 'Вверх: 🗺 Country'}).click();
   await pane.getByText('Строк: 1 / 2').click();
-  await pane.getByLabel('Claude').uncheck();
+  const blocks = pane.locator('.card', {has: page.locator('h2', {hasText: 'Что показывать'})});
+  await blocks.getByRole('checkbox', {name: 'Claude'}).uncheck();
+  await blocks.getByLabel('Своё название: Claude').fill('  Клод  ');
   await expect(pane.getByText('Строк: 0 / 2')).toBeVisible();
   await save('Что показывать').click();
   await expect.poll(() => api.posts('/api/admin/geocheck').length).toBe(1);
-  expect(last()).toEqual({...base, blocks: ['country', 'ai'], hidden: ['ai:gone', 'ai:claude_access', 'ai:api_openai']});
+  expect(last()).toEqual({...base, blocks: ['country', 'ai'], hidden: ['ai:gone', 'ai:claude_access', 'ai:api_openai'], view: {...view, names: {'ai:gone': 'x', 'ai:claude_access': 'Клод'}}});
   await expect(pane.getByLabel('Проверять раз в, дней')).toHaveValue('3');
 
   await expect(pane.getByLabel('Чей результат показывать').nth(2)).toHaveValue('de');
@@ -35,6 +39,64 @@ test('карточки сохраняются по отдельности', asyn
   await expect.poll(() => api.posts('/api/admin/geocheck').length).toBe(3);
   expect(last()).toEqual({...base, days: 3});
   expect(api.errors).toEqual([]);
+});
+
+test('вид, кнопка и сервисы', async ({page}) => {
+  const api = await start(page);
+  const pane = await open(page, 'geocheck');
+  const card = title => pane.locator('.card', {has: page.locator('h2', {hasText: title})});
+  const save = title => card(title).getByRole('button', {name: 'Сохранить'}).click();
+  const posted = async n => {
+    await expect.poll(() => api.posts('/api/admin/geocheck').length).toBe(n);
+    return api.posts('/api/admin/geocheck').at(-1).body.view;
+  };
+  await pane.getByLabel('Открывать первым').selectOption('servers');
+  await pane.getByLabel('Серверы сервиса').selectOption('state');
+  await pane.getByLabel('Сервисов в ряду (бот)').selectOption('3');
+  await pane.getByLabel('Показывать серверы, где сервис недоступен').uncheck();
+  await save('Вид для пользователя');
+  expect(await posted(1)).toMatchObject({modes: ['servers', 'services'], group: 'state', columns: 3, hide_no: true, hide_unknown: false, services: [{id: 'spotify', name: '🎧 Music'}, {id: 'gone', hidden: true}]});
+
+  const services = pane.locator('.card', {has: page.getByRole('heading', {name: 'Сервисы', exact: true})});
+  await expect(services.getByLabel('Своё название: Spotify')).toHaveValue('🎧 Music');
+  await services.getByRole('button', {name: 'Вверх: Claude'}).click();
+  await services.getByRole('button', {name: 'Вверх: Claude'}).click();
+  await services.getByRole('checkbox', {name: 'ChatGPT'}).uncheck();
+  await services.getByLabel('Своё название: Spotify').fill('');
+  await services.getByRole('button', {name: 'Сохранить'}).click();
+  expect((await posted(2)).services).toEqual([{id: 'claude'}, {id: 'spotify'}, {id: 'chatgpt', hidden: true}, {id: 'gone', hidden: true}]);
+
+  await expect(pane.getByLabel('Подпись и эмодзи')).toHaveValue('🌍 Services');
+  await pane.getByLabel('Подпись и эмодзи').fill('🎧 Где что работает');
+  await pane.getByLabel('Премиум-иконка').fill('777');
+  await pane.getByLabel('Цвет').selectOption('success');
+  await save('Кнопка раздела');
+  expect(await posted(3)).toMatchObject({button_icon: '777', button_style: 'success'});
+  expect(api.posts('/api/admin/texts').map(c => c.body)).toEqual([{key: 'btn.geocheck', language: 'ru', action: 'save', text: '🎧 Где что работает', confirm_warnings: false}]);
+
+  await pane.getByLabel('По сервисам: сервис → страны и серверы').uncheck();
+  await pane.getByLabel('По серверам: сервер → сервисы и страны').uncheck();
+  await save('Вид для пользователя');
+  await expect(pane.getByText('Включите хотя бы один вид.')).toBeVisible();
+  expect(api.posts('/api/admin/geocheck')).toHaveLength(3);
+
+  const preview = card('Как у пользователя');
+  await preview.getByText('🎧 Music · 1 / 2').click();
+  await expect(preview.getByText('DE <1>').first()).toBeVisible();
+  await expect(preview.getByText('🇷🇺 Russia · unavailable')).toBeVisible();
+  await expect(card('Тексты раздела').getByText('btn.geocheck', {exact: true})).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (process.env.SHOT) await page.screenshot({path: '/tmp/look-' + test.info().project.name + '.png', fullPage: true});
+  expect(api.errors).toEqual([]);
+});
+
+test('иконка кнопки не принята', async ({page}) => {
+  const api = await start(page, {routes: {'POST /api/admin/geocheck': {status: 400, json: {error: 'icon_rejected'}}}});
+  const pane = await open(page, 'geocheck');
+  await pane.getByLabel('Премиум-иконка').fill('777');
+  await pane.locator('.card', {has: page.locator('h2', {hasText: 'Кнопка раздела'})}).getByRole('button', {name: 'Сохранить'}).click();
+  await expect.poll(() => api.dialogs.join()).toContain('Telegram не принял иконку');
+  await expect(pane.getByText('Не удалось сохранить.')).toBeVisible();
 });
 
 test('причина сбоя панели, пропущенные хосты и выход скрытого инбаунда', async ({page}) => {

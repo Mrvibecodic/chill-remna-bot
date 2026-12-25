@@ -261,6 +261,16 @@ details.group[open] { padding-bottom: 12px; }
 .geo-node .pill { margin-left: auto; }
 .geo-error { color: var(--bad); overflow-wrap: anywhere; }
 .geo-error:empty { display: none; }
+.geo-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 5px 0; }
+.geo-line .check { flex: 1 1 180px; min-width: 0; }
+.geo-line .geo-name { flex: 1 1 140px; min-width: 0; width: auto; min-height: 36px; padding: 6px 10px; }
+.geo-move { display: flex; gap: 4px; margin-left: auto; }
+.geo-move .btn { min-width: 38px; }
+.geo-block + .geo-block { border-top: 1px solid var(--stroke); }
+.geo-mode { font-weight: 600; margin: 16px 0 4px; }
+.tg-btn.geo-primary { background: #2f6bff; color: #fff; }
+.tg-btn.geo-success { background: #1f8f4e; color: #fff; }
+.tg-btn.geo-danger { background: #c93636; color: #fff; }
 .geo-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 0 24px; margin: 0; }
 .geo-facts > div { display: flex; justify-content: space-between; gap: 14px; padding: 7px 0; font-size: 14px; }
 .geo-facts dt { color: var(--muted); flex: none; }

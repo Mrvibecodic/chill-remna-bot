@@ -4,9 +4,10 @@
 {
   // Настройки, какими их отдал сервер: карточка сохраняет свою часть, а
   // остальное шлёт прежним — несохранённое в соседних карточках не пишется.
-  let saved = {enabled: false, days: 7, blocks: [], hidden: [], exits: {}};
-  const post = part => request('/api/admin/geocheck', {enabled: saved.enabled, days: saved.days, blocks: saved.blocks, hidden: saved.hidden, exits: saved.exits, ...part});
-  const keep = d => { saved = {enabled: !!d.enabled, days: d.days, blocks: d.blocks || [], hidden: d.hidden || [], exits: d.exits || {}}; };
+  let saved = {enabled: false, days: 7, blocks: [], hidden: [], exits: {}, view: {}};
+  const post = part => request('/api/admin/geocheck', {enabled: saved.enabled, days: saved.days, blocks: saved.blocks, hidden: saved.hidden, exits: saved.exits, view: saved.view, ...part});
+  const postView = part => post({view: {...saved.view, ...part}});
+  const keep = d => { saved = {enabled: !!d.enabled, days: d.days, blocks: d.blocks || [], hidden: d.hidden || [], exits: d.exits || {}, view: d.view || {}}; };
   const read = async () => {
     const d = await request('/api/admin/geocheck');
     keep(d);
@@ -26,32 +27,169 @@
     days.value = String(saved.days);
   };
 
+  // Стрелки меняют строку местами с соседней; порядок сохраняется кнопкой.
+  function movers(row, name) {
+    const move = (glyph, label, go) => h('button', {type: 'button', class: 'btn sec sm', text: glyph, title: t(label), 'aria-label': t(label) + ': ' + name, onclick: event => {
+      go();
+      event.target.focus();
+    }});
+    return h('span', {class: 'geo-move'}, move('↑', 'Вверх', () => row.previousElementSibling?.before(row)), move('↓', 'Вниз', () => row.nextElementSibling?.after(row)));
+  }
+  const nameInput = (standard, own) => h('input', {class: 'geo-name', value: own || '', maxLength: 40, placeholder: standard, 'aria-label': t('Своё название: ') + standard});
+  const cleanName = input => input.value.trim().replace(/\s+/g, ' ');
+
+  // Вид раздела.
+  const modeNames = {services: t('По сервисам'), servers: t('По серверам')};
+  const modeChecks = {services: checkbox(t('По сервисам: сервис → страны и серверы')), servers: checkbox(t('По серверам: сервер → сервисы и страны'))};
+  const firstMode = h('select', {}, ...Object.entries(modeNames).map(([id, name]) => option(id, name)));
+  const groupMode = h('select', {}, option('country', t('По странам')), option('state', t('Одним списком')));
+  const showNo = checkbox(t('Показывать серверы, где сервис недоступен'));
+  const showUnknown = checkbox(t('Показывать серверы, где сервис не проверен'));
+  const columnsCount = h('select', {}, ...['1', '2', '3'].map(n => option(n, n)));
+  const lookStatus = statusLine();
+  const lookSave = button(t('Сохранить'), null, 'btn');
+  const lookCard = group(t('Вид для пользователя'), t('Если включены оба вида, пользователь переключается между ними.'),
+    switches(modeChecks.services.wrap, modeChecks.servers.wrap), fields(field(t('Открывать первым'), firstMode), field(t('Серверы сервиса'), groupMode), field(t('Сервисов в ряду (бот)'), columnsCount)),
+    switches(showNo.wrap, showUnknown.wrap), lookStatus, h('div', {class: 'actions'}, lookSave));
+  function showLook() {
+    const v = saved.view, modes = v.modes || [];
+    for (const [id, c] of Object.entries(modeChecks)) c.input.checked = modes.includes(id);
+    firstMode.value = modes[0] || 'services';
+    groupMode.value = v.group || 'country';
+    columnsCount.value = String(v.columns || 2);
+    showNo.input.checked = !v.hide_no;
+    showUnknown.input.checked = !v.hide_unknown;
+  }
+
+  // Кнопка, которая ведёт в раздел.
+  // Подпись — текст btn.geocheck, savedLabel — какой её отдал сервер.
+  const buttonLabel = h('input', {maxLength: 64});
+  let savedLabel = null;
+  const buttonIcon = h('input', {inputMode: 'numeric', maxLength: 32, placeholder: t('ID премиум-эмодзи')});
+  const buttonStyle = h('select', {}, option('', t('Цвет Telegram')), option('primary', t('Синий')), option('success', t('Зелёный')), option('danger', t('Красный')));
+  const buttonStatus = statusLine();
+  const buttonSave = button(t('Сохранить'), null, 'btn');
+  const buttonCard = group(t('Кнопка раздела'),
+    t('Подпись общая для бота, мини-аппа и кабинета. Эмодзи в её начале — значок кнопки в меню мини-аппа и кабинета. Премиум-иконка и цвет видны только в боте.'),
+    fields(field(t('Подпись и эмодзи'), buttonLabel), field(t('Премиум-иконка'), buttonIcon), field(t('Цвет'), buttonStyle)), buttonStatus, h('div', {class: 'actions'}, buttonSave));
+
+  function showButton() {
+    buttonIcon.value = saved.view.button_icon || '';
+    buttonStyle.value = saved.view.button_style || '';
+  }
+
+  // Сервисы: порядок, свои названия, скрытые.
+  const servicesBox = h('div', {class: 'list'});
+  const servicesStatus = statusLine();
+  const servicesSave = button(t('Сохранить'), null, 'btn');
+  const servicesReset = button(t('Стандартные'), null, 'btn sec sm');
+  const servicesCard = toolGroup(t('Сервисы'), t('Порядок и названия в виде «по сервисам». Название может начинаться с эмодзи, пустое поле — стандартное. Новые сервисы встают в конец.'),
+    [servicesReset], servicesBox, servicesStatus, h('div', {class: 'actions'}, servicesSave));
+  function showServices(services) {
+    const own = new Map((saved.view.services || []).map(s => [s.id, s]));
+    servicesBox.replaceChildren(...(services || []).map(s => {
+      const c = checkbox(s.name, !own.get(s.id)?.hidden);
+      const input = nameInput(s.name, own.get(s.id)?.name);
+      const row = h('div', {class: 'geo-line'}, c.wrap, input);
+      row.append(movers(row, s.name));
+      row.read = () => {
+        const name = cleanName(input);
+        return {id: s.id, ...(name ? {name} : {}), ...(c.input.checked ? {} : {hidden: true})};
+      };
+      return row;
+    }));
+  }
+
+  // Тексты раздела.
+  const textsList = h('div', {class: 'texts'});
+  const textsPages = pager(() => loadGeoTexts());
+  const textsCard = group(t('Тексты раздела'), t('Подпись кнопки, заголовки, строки и значки. Переменные указаны в фигурных скобках.'), textsList, textsPages.el);
+  const textsSeq = sequence();
+  async function loadGeoTexts() {
+    const current = textsSeq(), page = textsPages.page;
+    textsPages.busy();
+    try {
+      const d = await request('/api/admin/geocheck/texts?page=' + page);
+      if (!current()) return;
+      textsList.replaceChildren(...d.items.map(item => renderTextItem(item, d.language, async () => { await loadGeoTexts(); showPreview(); })));
+      textsPages.show(page, d.total);
+      const own = d.items.find(item => item.key === 'btn.geocheck');
+      if (own) {
+        savedLabel = {text: own.text, language: d.language};
+        buttonLabel.value = own.text;
+      }
+    } catch (_) {
+      if (!current()) return;
+      textsList.textContent = t('Не удалось загрузить тексты.');
+      textsPages.fail(page);
+    }
+  }
+
+  // Предпросмотр: страница пользователя, у которого есть все серверы.
+  const previewBox = h('div', {class: 'tg-preview', 'aria-live': 'polite'});
+  const previewCard = toolGroup(t('Как у пользователя'), t('Сохранённые настройки на всех серверах панели.'), [button(t('Обновить'), () => showPreview(), 'btn sec sm')], previewBox);
+  const previewSeq = sequence();
+  async function showPreview() {
+    const current = previewSeq();
+    let d;
+    try {
+      d = await request('/api/admin/geocheck/preview', undefined, {background: true});
+    } catch (_) {
+      if (current()) previewBox.textContent = t('Предпросмотр недоступен: панель не ответила.');
+      return;
+    }
+    if (!current()) return;
+    const p = d.page, x = p.texts;
+    const line = (name, note) => h('div', {class: 'row'}, h('span', {text: name}), note ? h('span', {class: 'muted', text: note}) : null);
+    const country = c => (c ? c.flag + ' ' + c.name : '');
+    const views = {
+      services: () => p.services.map(s => h('details', {class: 'group'}, text('summary', [[s.icon, s.name].filter(Boolean).join(' '), s.count].filter(Boolean).join(' · ')),
+        ...s.groups.flatMap(g => [text('h3', g.title || country(g.country)), ...g.rows.map(r => line(r.name, [country(r.country), r.text].filter(Boolean).join(' · ')))]),
+        s.groups.length ? null : muted(x.service_empty))),
+      servers: () => p.servers.map(s => h('details', {class: 'group'}, text('summary', s.names.join(', ')),
+        ...(s.blocks || []).flatMap(b => [text('h3', b.title), ...b.rows.map(r => line([r.country?.flag, r.name].filter(Boolean).join(' '), r.text))]))),
+    };
+    previewBox.replaceChildren(h('div', {class: 'tg-buttons'}, h('span', {class: 'tg-btn geo-' + (d.style || 'plain'), text: d.button})), text('h3', x.title),
+      ...(p.modes || []).flatMap(m => {
+        const items = views[m]();
+        return [h('div', {class: 'geo-mode', text: m === 'services' ? x.tab_services : x.tab_servers}), muted(m === 'services' ? x.hint_services : x.hint_servers),
+          ...(items.length ? items : [muted(x.none)])];
+      }));
+    if (!(p.modes || []).length) previewBox.append(muted(t('Раздел не показывается: все блоки выключены.')));
+  }
+
   // Блоки и строки.
   const blocksBox = h('div');
   const blocksStatus = statusLine();
   const blocksSave = button(t('Сохранить'), null, 'btn');
-  const blocksCard = group(t('Что показывать'), t('Отмеченное видит пользователь. Новые проверки следующих версий ноды включаются сами.'),
+  const blocksCard = group(t('Что показывать'), t('Отмеченное видит пользователь, в этом же порядке. Внутри блока строкам можно дать свои названия. Новые проверки следующих версий ноды включаются сами.'),
     blocksBox, blocksStatus, h('div', {class: 'actions'}, blocksSave));
   let blockInputs = [];
   function showBlocks(catalog) {
+    const place = b => (saved.blocks.includes(b.id) ? saved.blocks.indexOf(b.id) : saved.blocks.length);
     blockInputs = [];
-    blocksBox.replaceChildren(...(catalog || []).map(b => {
+    blocksBox.replaceChildren(...[...(catalog || [])].sort((a, b) => place(a) - place(b)).map(b => {
+      const names = saved.view.names || {};
       const shown = checkbox(b.title, saved.blocks.includes(b.id));
       const items = b.items.map(it => {
         const key = b.id + ':' + it.id;
-        return [key, checkbox(it.name, !saved.hidden.includes(key))];
+        return [key, checkbox(it.name, !saved.hidden.includes(key)), nameInput(it.name, names[key])];
       });
-      blockInputs.push({id: b.id, on: shown.input, items});
+      const box = h('div', {class: 'geo-block'});
+      blockInputs.push({id: b.id, box, on: shown.input, items});
+      const head = h('div', {class: 'geo-line'}, shown.wrap, movers(box, b.title));
+      box.append(head);
       // Единственная строка — это и есть блок.
-      if (items.length < 2) return h('div', {}, shown.wrap);
+      if (items.length < 2) return box;
       const count = h('span');
       const recount = () => { count.textContent = t('Строк: ') + items.filter(([, c]) => c.input.checked).length + ' / ' + items.length; };
-      const list = h('details', {class: 'geo-items'}, h('summary', {}, count), h('div', {class: 'checks'}, ...items.map(([, c]) => c.wrap)));
+      const list = h('details', {class: 'geo-items'}, h('summary', {}, count), ...items.map(([, c, name]) => h('div', {class: 'geo-line'}, c.wrap, name)));
       list.addEventListener('change', recount);
       shown.input.addEventListener('change', () => { list.hidden = !shown.input.checked; });
       list.hidden = !shown.input.checked;
       recount();
-      return h('div', {}, shown.wrap, list);
+      box.append(list);
+      return box;
     }));
   }
 
@@ -147,11 +285,16 @@
     keep(d);
     showSettings();
     showBlocks(d.catalog);
+    showLook();
+    showButton();
+    showServices(d.services);
     showNodes(d);
     showRun(d);
+    showPreview();
+    loadGeoTexts();
     if (d.running) watch();
   });
-  needsLoad('loadGeo', geoSave, blocksSave, nodesSave, nodesRun);
+  needsLoad('loadGeo', geoSave, blocksSave, lookSave, buttonSave, servicesSave, servicesReset, nodesSave, nodesRun);
 
   geoSave.onclick = () => {
     if (!filledNumbers(days)) return;
@@ -159,12 +302,54 @@
       reload: async () => { const d = await read(); showSettings(); showRun(d); watch(); }, fail: t('Не удалось сохранить. Период — от 1 до 90 дней.')});
   };
   blocksSave.onclick = () => {
-    const blocks = blockInputs.filter(b => b.on.checked).map(b => b.id);
+    const order = [...blocksBox.children];
+    const blocks = blockInputs.filter(b => b.on.checked).sort((a, b) => order.indexOf(a.box) - order.indexOf(b.box)).map(b => b.id);
     const shown = new Set(blockInputs.flatMap(b => b.items.map(([key]) => key)));
     // Скрытые строки, которых сейчас нет в списке, остаются скрытыми.
     const hidden = [...saved.hidden.filter(key => !shown.has(key)), ...blockInputs.flatMap(b => b.items.filter(([, c]) => !c.input.checked).map(([key]) => key))];
-    return saveThenReload({button: blocksSave, status: blocksStatus, save: () => post({blocks, hidden}),
-      reload: async () => { showBlocks((await read()).catalog); }, fail: t('Не удалось сохранить.')});
+    const names = Object.fromEntries(Object.entries(saved.view.names || {}).filter(([key]) => !shown.has(key)));
+    for (const b of blockInputs) for (const [key, , input] of b.items) if (cleanName(input)) names[key] = cleanName(input);
+    return saveThenReload({button: blocksSave, status: blocksStatus, save: () => post({blocks, hidden, view: {...saved.view, names}}),
+      reload: async () => { showBlocks((await read()).catalog); showPreview(); }, fail: t('Не удалось сохранить.')});
+  };
+  lookSave.onclick = () => {
+    const modes = Object.keys(modeChecks).filter(id => modeChecks[id].input.checked).sort((a, b) => (b === firstMode.value) - (a === firstMode.value));
+    if (!modes.length) {
+      lookStatus.textContent = t('Включите хотя бы один вид.');
+      return;
+    }
+    return saveThenReload({button: lookSave, status: lookStatus,
+      save: () => postView({modes, group: groupMode.value, columns: Number(columnsCount.value), hide_no: !showNo.input.checked, hide_unknown: !showUnknown.input.checked}),
+      reload: async () => { await read(); showLook(); showPreview(); }, fail: t('Не удалось сохранить.')});
+  };
+  buttonSave.onclick = () => saveThenReload({button: buttonSave, status: buttonStatus,
+    save: async () => {
+      const text = buttonLabel.value.trim();
+      if (savedLabel && text !== savedLabel.text) {
+        try {
+          await changeText({key: 'btn.geocheck', language: savedLabel.language, action: text ? 'save' : 'reset', text, confirm_warnings: false});
+        } catch (e) {
+          uiAlert(e.message);
+          throw e;
+        }
+      }
+      try {
+        await postView({button_icon: buttonIcon.value.trim(), button_style: buttonStyle.value});
+      } catch (e) {
+        if (e.data?.error === 'icon_rejected') uiAlert(t('Telegram не принял иконку: она работает, только если у владельца бота есть Premium.'));
+        throw e;
+      }
+    },
+    reload: async () => { await read(); showButton(); showPreview(); textsPages.page = 0; await loadGeoTexts(); }, fail: t('Не удалось сохранить.')});
+  const saveServices = (button, services) => saveThenReload({button, status: servicesStatus, save: () => postView({services}),
+    reload: async () => { showServices((await read()).services); showPreview(); }, fail: t('Не удалось сохранить.')});
+  servicesSave.onclick = () => {
+    const shown = [...servicesBox.children].map(row => row.read());
+    // Сервис, которого сейчас нет в отчётах, остаётся с прежними настройками.
+    return saveServices(servicesSave, [...shown, ...(saved.view.services || []).filter(s => !shown.some(x => x.id === s.id))]);
+  };
+  servicesReset.onclick = async () => {
+    if (await uiConfirm(t('Вернуть стандартные порядок и названия сервисов и показать скрытые?'))) await saveServices(servicesReset, []);
   };
   nodesSave.onclick = () => {
     const exits = {};
@@ -188,6 +373,7 @@
       nodesStatus.textContent = t('Не удалось запустить проверку: панель недоступна.');
     }
   };
-  section({id: 'geocheck', group: 'appearance', title: 'Геочек', icon: 'globe', cards: [columns([geoCard, blocksCard], [nodesCard])],
+  const geoSection = section({id: 'geocheck', group: 'appearance', title: 'Геочек', icon: 'globe', cards: [columns([geoCard, lookCard, buttonCard, servicesCard, blocksCard], [previewCard, nodesCard, textsCard])],
     load: () => loadGeo().catch(() => { geoStatus.textContent = t('Не удалось загрузить настройки.'); })});
+  on('bot-language-changed', () => { if (geoSection.loaded) { loadGeoTexts(); showPreview(); } });
 }
