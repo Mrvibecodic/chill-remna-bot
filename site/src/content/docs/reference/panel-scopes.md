@@ -75,7 +75,7 @@ description: Права API-токена Remnawave, которые нужны б
 | Лимит устройств по умолчанию панели в тарифе и в подписке | `subscription-settings:get` | У тарифов без своего лимита нет строки устройств, в подписке — только число подключённых. |
 | «Мои устройства»: список и сброс | `hwid-user-devices:list-by-user`, `hwid-user-devices:delete-all` | Список пуст, сброс отвечает ошибкой. |
 | Торрент-блокер: «Снять блокировку IP» и «В исключения» | `node-plugins:list`, `node-plugins:update`, `node-plugins:executor` | Кнопки отвечают `403`. |
-| [Геочек](/admin/interface/#geochek-servisy-i-strany): сервисы и страны на серверах | `connections:geocheck`, `connections:geocheck-result`, `nodes:list`, `hosts:list` | Ноды не проверяются, у пользователя нет кнопки «Сервисы и страны». |
+| [Геочек](/admin/interface/#geochek-servisy-i-strany): сервисы и страны на серверах | `connections:geocheck`, `connections:geocheck-result`, `nodes:list`, `hosts:list`, `internal-squads:list` | Ноды не проверяются, у пользователя нет кнопки «Сервисы и страны». |
 | Экран «Подключить»: приложения и разделы инструкции из настроек страницы подписки | `subscription-page-configs:list`, `subscription-page-configs:get`, `subscriptions:subpage-config` | Бот берёт их с самой страницы подписки — она должна открываться с его сервера. Если не открывается — списка приложений на экране нет, остаётся ссылка подписки. |
 
 ## Короткий вариант
