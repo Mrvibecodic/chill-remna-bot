@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 
@@ -52,6 +53,16 @@ func geoSpotify() ([]geoServer, map[string]model.GeoReport) {
 	}, reports
 }
 
+func geoAt(t *testing.T, now string) {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	geoNow = func() time.Time { return at }
+	t.Cleanup(func() { geoNow = time.Now })
+}
+
 func geoTestCfg() model.GeoCheckConfig {
 	c := &model.BotConfig{}
 	c.NormalizeGeoCheck()
@@ -72,14 +83,17 @@ func geoFind(t *testing.T, list []web.MiniGeoServiceDTO, id string) web.MiniGeoS
 // Spotify: страны по мнению самого сервиса, под ними серверы, отдельно — где он
 // недоступен и где не проверен.
 func TestGeoServiceByCountry(t *testing.T) {
+	geoAt(t, "2026-12-22T10:00:00Z")
 	servers, reports := geoSpotify()
 	cfg := geoTestCfg()
-	s := geoFind(t, geoServices("ru", cfg, reports, servers), "spotify")
+	s := geoFind(t, newGeoBoard("ru", cfg, reports, servers).serviceList(), "spotify")
 	if s.Works != 3 || s.Total != 5 || geoServiceLabel("ru", s) != "Spotify · 3 из 5" {
 		t.Fatalf("итог: %d из %d", s.Works, s.Total)
 	}
 	const want = `🌍 <b>Spotify</b>
 🕒 Проверено 20.12.2026
+
+👉 Включите: <b>🇳🇱 NL</b>
 
 🇩🇪 <b>Германия</b>
 ✅ 🇩🇪 DE 1
@@ -98,13 +112,13 @@ func TestGeoServiceByCountry(t *testing.T) {
 	}
 
 	// Доступ к Steam не проверяется: известна только страна.
-	steam := geoFind(t, geoServices("ru", cfg, reports, servers), "steam")
+	steam := geoFind(t, newGeoBoard("ru", cfg, reports, servers).serviceList(), "steam")
 	if text := geoServiceText("ru", steam); geoServiceLabel("ru", steam) != "Steam" || !strings.Contains(text, "🇷🇺 <b>Россия</b>\n• 🇷🇺 RU") || strings.Contains(text, "✅") {
 		t.Fatalf("Steam: %s", text)
 	}
 
 	cfg.View.Group, cfg.View.HideNo, cfg.View.HideUnknown = model.GeoGroupState, true, true
-	s = geoFind(t, geoServices("ru", cfg, reports, servers), "spotify")
+	s = geoFind(t, newGeoBoard("ru", cfg, reports, servers).serviceList(), "spotify")
 	if got := geoServiceText("ru", s); !strings.HasSuffix(got, "✅ <b>Доступно</b>\n✅ 🇳🇱 NL 🇳🇱\n✅ 🇩🇪 DE 1 🇩🇪\n✅ 🇩🇪 &lt;DE 2&gt; 🇩🇪") {
 		t.Fatalf("одним списком:\n%s", got)
 	}
@@ -112,7 +126,7 @@ func TestGeoServiceByCountry(t *testing.T) {
 	// Скрытые строки отчёта не участвуют: остаётся только страна.
 	cfg = geoTestCfg()
 	cfg.Hidden = append(cfg.Hidden, "access:spotify_signup")
-	if s := geoFind(t, geoServices("ru", cfg, reports, servers), "spotify"); s.Checks || len(s.Groups) != 4 {
+	if s := geoFind(t, newGeoBoard("ru", cfg, reports, servers).serviceList(), "spotify"); s.Checks || len(s.Groups) != 4 {
 		t.Fatalf("без проверки доступа: %+v", s)
 	}
 }
@@ -140,7 +154,7 @@ func TestGeoServiceTextFits(t *testing.T) {
 	for range 300 {
 		servers[0].names = append(servers[0].names, strings.Repeat("я", 30)+string(rune('а'+len(servers[0].names)%32))+strings.Repeat("ю", len(servers[0].names)/32))
 	}
-	text := geoServiceText("ru", geoFind(t, geoServices("ru", geoTestCfg(), reports, servers), "spotify"))
+	text := geoServiceText("ru", geoFind(t, newGeoBoard("ru", geoTestCfg(), reports, servers).serviceList(), "spotify"))
 	if n := len([]rune(text)); n > 4096 || !strings.Contains(text, "…и ещё серверов: ") {
 		t.Fatalf("длина %d", n)
 	}
@@ -238,7 +252,7 @@ func TestGeoLookFromBot(t *testing.T) {
 	tap("gadm:svd:spotify")
 	tap("gadm:svu:spotify")
 	a.handleCallback(ctx, cb(geoUser, "geo:list"))
-	first := fm.lastKB[0]
+	first := fm.lastKB[3]
 	if len(first) != 3 || first[0].Text != "🎧 Музыка <3 · 4 из 4" || hasCallback(fm, "geo:s:chatgpt") {
 		t.Fatalf("сервисы: %v", kbLabels(fm.lastKB))
 	}

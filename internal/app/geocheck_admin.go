@@ -184,6 +184,26 @@ func (a *App) showGeoBlocks(ctx context.Context, chatID int64) {
 	a.sendIfaceKB(ctx, chatID, i18n.T(lang, "geoadm.blocks_title"), append(rows, geoBack(lang, "menu:geo")))
 }
 
+// geoPairs раскладывает кнопки: короткие — по две в ряд, длинные — отдельной
+// строкой.
+func geoPairs(buttons []models.InlineKeyboardButton) [][]models.InlineKeyboardButton {
+	var rows [][]models.InlineKeyboardButton
+	var short []models.InlineKeyboardButton
+	for _, b := range buttons {
+		if btnWidth(b) > rowCap(2)*0.85 {
+			rows = append(rows, []models.InlineKeyboardButton{b})
+			continue
+		}
+		if short = append(short, b); len(short) == 2 {
+			rows, short = append(rows, short), nil
+		}
+	}
+	if len(short) > 0 {
+		rows = append(rows, short)
+	}
+	return rows
+}
+
 func geoMark(on bool) string {
 	if on {
 		return "☑️ "
@@ -208,27 +228,13 @@ func (a *App) showGeoItems(ctx context.Context, chatID int64, block string) {
 	items := geoCatalog(lang, a.geoReports(ctx))[i].Items
 	// Единственная строка — это и есть блок.
 	if len(items) > 1 {
-		// Короткие подписи — по две в ряд, длинные — отдельной строкой.
-		var short *models.InlineKeyboardButton
+		var buttons []models.InlineKeyboardButton
 		for _, it := range items {
-			data := "gadm:i:" + model.GeoItemKey(block, it.ID)
-			if len(data) > cbMaxLen {
-				continue
-			}
-			b := btn(geoMark(cfg.ItemOn(block, it.ID))+it.Name, data)
-			switch {
-			case btnWidth(b) > rowCap(2)*0.85:
-				rows = append(rows, []models.InlineKeyboardButton{b})
-			case short == nil:
-				short = &b
-			default:
-				rows, short = append(rows, []models.InlineKeyboardButton{*short, b}), nil
+			if data := "gadm:i:" + model.GeoItemKey(block, it.ID); len(data) <= cbMaxLen {
+				buttons = append(buttons, btn(geoMark(cfg.ItemOn(block, it.ID))+it.Name, data))
 			}
 		}
-		if short != nil {
-			rows = append(rows, []models.InlineKeyboardButton{*short})
-		}
-		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_names"), "gadm:names:"+block)})
+		rows = append(append(rows, geoPairs(buttons)...), []models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_names"), "gadm:names:"+block)})
 	}
 	if at := slices.Index(cfg.Blocks, block); at >= 0 && len(cfg.Blocks) > 1 {
 		var move []models.InlineKeyboardButton
@@ -294,7 +300,7 @@ func (a *App) showGeoNodes(ctx context.Context, chatID int64, page int) {
 	text := i18n.T(lang, "geoadm.nodes_title")
 	if topo, _ := a.geoTopology(ctx, false); topo != nil {
 		if hosts := geoUnlinked(cfg, topo); len(hosts) > 0 {
-			text += "\n\n" + i18n.T(lang, "geoadm.unlinked", html.EscapeString(geoTitle(hosts)))
+			text += "\n\n" + i18n.T(lang, "geoadm.unlinked", html.EscapeString(geoTitle(hosts, geoTitleNames)))
 		}
 	}
 	a.sendIfaceKB(ctx, chatID, text, append(rows, geoBack(lang, "menu:geo")))

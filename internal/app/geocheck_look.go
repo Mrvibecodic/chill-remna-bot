@@ -46,6 +46,7 @@ func (a *App) showGeoLook(ctx context.Context, chatID int64) {
 		[]models.InlineKeyboardButton{btn(geoMark(!v.HideUnknown)+i18n.T(lang, "geoadm.btn_unknown"), "gadm:hide:unknown")},
 		[]models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_cols", v.Columns), "gadm:cols")},
 		[]models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_services"), "gadm:svcs:0"), btn(i18n.T(lang, "geoadm.btn_blocks_short"), "gadm:blocks")},
+		[]models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_sets"), "gadm:sets"), btn(i18n.T(lang, "geoadm.btn_hints"), "gadm:hints")},
 		[]models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_button"), "gadm:btn")},
 		[]models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_texts"), "tx:geo:0")},
 		geoBack(lang, "menu:geo"))
@@ -87,13 +88,34 @@ func (a *App) onGeoLook(ctx context.Context, chatID int64, action, arg string) {
 	case "cols":
 		look(func(v *model.GeoView) { v.Columns = v.Columns%model.GeoMaxColumns + 1 })
 	case "hide":
-		look(func(v *model.GeoView) {
-			if arg == "no" {
-				v.HideNo = !v.HideNo
-			} else {
-				v.HideUnknown = !v.HideUnknown
+		show := a.showGeoHints
+		if arg == "no" || arg == "unknown" {
+			show = a.showGeoLook
+		}
+		a.geoEdited(ctx, chatID, func(g *model.GeoCheckConfig) {
+			if off := geoHideFlag(&g.View, arg); off != nil {
+				*off = !*off
 			}
-		})
+		}, func() { show(ctx, chatID) })
+	case "hints":
+		a.showGeoHints(ctx, chatID)
+	case "sets":
+		a.showGeoSets(ctx, chatID)
+	case "st":
+		a.showGeoSet(ctx, chatID, arg)
+	case "stt":
+		id, service, _ := strings.Cut(arg, ":")
+		a.editGeoSet(ctx, chatID, id, func(s *model.GeoSet) { s.Services = geoFlip(s.Services, service) })
+	case "sta":
+		a.askGeoName(ctx, chatID, "newset:", "gadm:sets")
+	case "stn":
+		a.askGeoName(ctx, chatID, "set:"+arg, "gadm:st:"+arg)
+	case "stx":
+		a.geoEdited(ctx, chatID, func(g *model.GeoCheckConfig) {
+			g.View.Sets = slices.DeleteFunc(g.View.Sets, func(s model.GeoSet) bool { return s.ID == arg })
+		}, func() { a.showGeoSets(ctx, chatID) })
+	case "strst":
+		a.geoEdited(ctx, chatID, func(g *model.GeoCheckConfig) { g.View.Sets = model.GeoDefaultSets() }, func() { a.showGeoSets(ctx, chatID) })
 	case "svcs":
 		page, _ := strconv.Atoi(arg)
 		a.showGeoServiceList(ctx, chatID, page)
@@ -141,6 +163,25 @@ func (a *App) onGeoLook(ctx context.Context, chatID int64, action, arg string) {
 	}
 }
 
+// geoHideFlag — выключатель вида по его имени в кнопке; nil — такого нет.
+func geoHideFlag(v *model.GeoView, what string) *bool {
+	switch what {
+	case "no":
+		return &v.HideNo
+	case "unknown":
+		return &v.HideUnknown
+	case "advice":
+		return &v.HideAdvice
+	case "plans":
+		return &v.HidePlans
+	case "watch":
+		return &v.HideWatch
+	case "table":
+		return &v.HideTable
+	}
+	return nil
+}
+
 func geoSwap[T any](list []T, i, delta int) {
 	if j := i + delta; i >= 0 && j >= 0 && j < len(list) {
 		list[i], list[j] = list[j], list[i]
@@ -175,11 +216,7 @@ func (a *App) showGeoServiceList(ctx context.Context, chatID int64, page int) {
 		if len(data) > cbMaxLen {
 			continue
 		}
-		name := list[i].Name
-		if v.Name != "" {
-			name = v.Name
-		}
-		rows = append(rows, []models.InlineKeyboardButton{btn(geoMark(!v.Hidden)+strconv.Itoa(i+1)+". "+name, "gadm:sv:"+list[i].ID)})
+		rows = append(rows, []models.InlineKeyboardButton{btn(geoMark(!v.Hidden)+strconv.Itoa(i+1)+". "+geoServiceTitle(cfg, list[i]), "gadm:sv:"+list[i].ID)})
 	}
 	if nav := paginationRow("gadm:svcs:", page, pages, i18n.T(lang, "btn.prev"), i18n.T(lang, "btn.next")); len(nav) > 0 {
 		rows = append(rows, nav)
@@ -198,13 +235,8 @@ func (a *App) showGeoServiceCard(ctx context.Context, chatID int64, id string) {
 		a.showGeoServiceList(ctx, chatID, 0)
 		return
 	}
-	v := geoServiceView(cfg, id)
-	name := v.Name
-	if name == "" {
-		name = list[i].Name
-	}
 	toggle := "geoadm.svc_on"
-	if v.Hidden {
+	if geoServiceView(cfg, id).Hidden {
 		toggle = "geoadm.svc_off"
 	}
 	rows := [][]models.InlineKeyboardButton{
@@ -220,7 +252,7 @@ func (a *App) showGeoServiceCard(ctx context.Context, chatID int64, id string) {
 		move = append(move, btn(i18n.T(lang, "mbt.btn_down"), "gadm:svd:"+id))
 	}
 	rows = append(rows, move, geoBack(lang, "gadm:svcs:"+strconv.Itoa(i/geoNodesPage)))
-	a.sendIfaceKB(ctx, chatID, i18n.T(lang, "geoadm.service_title", html.EscapeString(name), i+1, len(list), html.EscapeString(list[i].Name)), rows)
+	a.sendIfaceKB(ctx, chatID, i18n.T(lang, "geoadm.service_title", html.EscapeString(geoServiceTitle(cfg, list[i])), i+1, len(list), html.EscapeString(list[i].Name)), rows)
 }
 
 // editGeoServices правит список сервисов: change получает его целиком и место
@@ -279,7 +311,14 @@ func (a *App) setGeoName(ctx context.Context, chatID int64, ui *uiState, text st
 		return
 	}
 	ui.adminInput, ui.geoName = "", ""
-	if kind == "service" {
+	switch kind {
+	case "newset":
+		a.addGeoSet(ctx, chatID, name)
+		return
+	case "set":
+		a.editGeoSet(ctx, chatID, id, func(s *model.GeoSet) { s.Name = name })
+		return
+	case "service":
 		a.editGeoServices(ctx, chatID, id, func(list []model.GeoServiceView, i int) { list[i].Name = name })
 		return
 	}

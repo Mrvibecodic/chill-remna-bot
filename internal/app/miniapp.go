@@ -335,6 +335,7 @@ func (a *App) miniPlanDTO(ctx context.Context, tgID int64, p *model.Plan, pc min
 		if showServers {
 			last.Servers = g.hosts
 		}
+		last.Works = a.geoPlanServices(ctx, pc.geoLang, p.IntSquadsFor(d))
 		if gb > 0 {
 			last.TrafficText = trafficValue(lang, p.Strategy, gb)
 			if n, _ := model.TrafficPeriods(p.Strategy, d.Months); showTerm && n > 1 && p.Strategy != "NO_RESET" {

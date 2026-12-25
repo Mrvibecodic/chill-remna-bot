@@ -160,7 +160,7 @@ func TestAdminScreensFitPhone(t *testing.T) {
 			"menu:trial", "trial:rules", "trial:hwid", "trial:strategy", "tx:home", "tx:pm", "menu:access", "torj:home", "leg:open",
 			"menu:cabinet", "menu:mail", "menu:webhooks", "menu:yoomoney", "menu:yookassa", "menu:heleket", "menu:platega",
 			"menu:tribute", "menu:cryptobot", "menu:refadmin", "menu:notify", "menu:contacts", "menu:backup", "menu:webui", "menu:devices", "menu:geo", "gadm:blocks", "gadm:items:services", "gadm:items:ai", "gadm:nodes:0",
-			"gadm:look", "gadm:svcs:0", "gadm:sv:claude", "gadm:btn", "gadm:names:ai", "tx:geo:0"} {
+			"gadm:look", "gadm:svcs:0", "gadm:sv:claude", "gadm:btn", "gadm:hints", "gadm:sets", "gadm:st:ai", "gadm:names:ai", "tx:geo:0"} {
 			a.handleCallback(ctx, cb(100, data))
 			fm.mu.Lock()
 			rows := fm.lastKB

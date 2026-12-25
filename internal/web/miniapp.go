@@ -45,6 +45,8 @@ type MiniProvider interface {
 	MiniPlans(ctx context.Context, tgID int64) MiniPlansDTO
 	// MiniGeo — что видят сервисы на серверах человека (геочек нод).
 	MiniGeo(ctx context.Context, tgID int64) MiniGeoDTO
+	// MiniGeoWatch включает или выключает уведомления о сервисе.
+	MiniGeoWatch(ctx context.Context, tgID int64, service string, on bool) MiniActionDTO
 
 	// MiniTrial activates the free trial (mirrors the chat trial flow).
 	MiniTrial(ctx context.Context, tgID int64) MiniActionDTO
@@ -472,6 +474,8 @@ type MiniDurationDTO struct {
 	// Servers — хосты панели, которые получит подписка срока (как строка
 	// «Серверов: N» в чате); 0 — не показывать.
 	Servers int `json:"servers,omitempty"`
+	// Works — сервисы, которые по геочеку работают на серверах срока.
+	Works []string `json:"works,omitempty"`
 	// Best — сервер отмечает самый выгодный срок (лучшая цена за месяц);
 	// раньше фронт подсвечивал третью позицию из четырёх.
 	Best bool `json:"best,omitempty"`
@@ -527,8 +531,35 @@ type MiniGeoDTO struct {
 	Modes    []string            `json:"modes"`
 	Servers  []MiniGeoServerDTO  `json:"servers"`
 	Services []MiniGeoServiceDTO `json:"services"`
-	Texts    MiniGeoTextsDTO     `json:"texts"`
-	Error    string              `json:"error,omitempty"`
+	// Sets — подборки сервисов, показаны так же, как сервис.
+	Sets []MiniGeoServiceDTO `json:"sets,omitempty"`
+	// Table — сервисы и серверы одной таблицей, для широкого экрана.
+	Table *MiniGeoTableDTO `json:"table,omitempty"`
+	// Marks — что значат метки у серверов.
+	Marks string          `json:"marks,omitempty"`
+	Texts MiniGeoTextsDTO `json:"texts"`
+	Error string          `json:"error,omitempty"`
+}
+
+// MiniGeoTableDTO — таблица «сервисы × серверы»: ячеек в строке столько же,
+// сколько серверов.
+type MiniGeoTableDTO struct {
+	Servers []string             `json:"servers"`
+	Rows    []MiniGeoTableRowDTO `json:"rows"`
+}
+
+type MiniGeoTableRowDTO struct {
+	Icon  string           `json:"icon,omitempty"`
+	Name  string           `json:"name"`
+	Cells []MiniGeoCellDTO `json:"cells"`
+}
+
+// MiniGeoCellDTO — значок состояния и пояснение; без проверки доступа — только
+// страна.
+type MiniGeoCellDTO struct {
+	Icon    string          `json:"icon,omitempty"`
+	Text    string          `json:"text,omitempty"`
+	Country *MiniCountryDTO `json:"country,omitempty"`
 }
 
 // MiniGeoTextsDTO — слова страницы: их меняет админ в «Текстах бота».
@@ -543,6 +574,11 @@ type MiniGeoTextsDTO struct {
 	None         string `json:"none"`
 	Empty        string `json:"empty"`
 	ServiceEmpty string `json:"service_empty"`
+	TabTable     string `json:"tab_table"`
+	HintTable    string `json:"hint_table"`
+	PickSet      string `json:"pick_set"`
+	WatchOn      string `json:"watch_on"`
+	WatchOff     string `json:"watch_off"`
 }
 
 // MiniGeoServiceDTO — сервис и серверы, разложенные по группам. Title — всё
@@ -553,12 +589,17 @@ type MiniGeoServiceDTO struct {
 	Icon  string `json:"icon,omitempty"`
 	Name  string `json:"name"`
 	// Count — «работает на 3 из 5»; пусто — доступ у сервиса не проверяется.
-	Count   string            `json:"count,omitempty"`
-	Checks  bool              `json:"-"`
-	Works   int               `json:"works"`
-	Total   int               `json:"total"`
-	Checked string            `json:"checked"`
-	Groups  []MiniGeoGroupDTO `json:"groups"`
+	Count   string `json:"count,omitempty"`
+	Checks  bool   `json:"-"`
+	Works   int    `json:"works"`
+	Total   int    `json:"total"`
+	Checked string `json:"checked"`
+	// Stale — предупреждение о давней проверке, Advice — какой сервер включить.
+	Stale  string `json:"stale,omitempty"`
+	Advice string `json:"advice,omitempty"`
+	// Watch — человек следит за сервисом; nil — следить нельзя.
+	Watch  *bool             `json:"watch,omitempty"`
+	Groups []MiniGeoGroupDTO `json:"groups"`
 }
 
 // MiniGeoGroupDTO — серверы, где сервис видит одну страну (Country) или
@@ -573,10 +614,13 @@ type MiniGeoGroupDTO struct {
 // MiniGeoServerDTO — серверы подписки с одним выходом (их сервисы видят
 // одинаково).
 type MiniGeoServerDTO struct {
-	ID      string            `json:"id"`
-	Names   []string          `json:"names"`
-	Checked string            `json:"checked"`
-	Blocks  []MiniGeoBlockDTO `json:"blocks"`
+	ID      string   `json:"id"`
+	Names   []string `json:"names"`
+	Checked string   `json:"checked"`
+	Stale   string   `json:"stale,omitempty"`
+	// Marks — эмодзи подборок, которые на сервере работают целиком.
+	Marks  string            `json:"marks,omitempty"`
+	Blocks []MiniGeoBlockDTO `json:"blocks"`
 }
 
 type MiniGeoBlockDTO struct {
@@ -882,6 +926,25 @@ func (s *Server) handleMiniGeo(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	writeJSON(w, http.StatusOK, s.mini.MiniGeo(ctx, id))
+}
+
+func (s *Server) handleMiniGeoWatch(w http.ResponseWriter, r *http.Request) {
+	id, _, ok := s.miniGuard(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Service string `json:"service"`
+		On      bool   `json:"on"`
+	}
+	body, err := readAllLimited(r, 4*1024)
+	if err != nil || json.Unmarshal(body, &req) != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, s.mini.MiniGeoWatch(ctx, id, req.Service, req.On))
 }
 
 func (s *Server) handleMiniPlans(w http.ResponseWriter, r *http.Request) {

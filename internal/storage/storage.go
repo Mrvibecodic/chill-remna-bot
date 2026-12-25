@@ -731,6 +731,8 @@ func (b *base) DeleteUser(ctx context.Context, telegramID int64) error {
 	_, _ = b.db.ExecContext(ctx, "DELETE FROM purchase_intents WHERE telegram_id = "+b.ph(1), telegramID)
 	// #nosec G202 -- b.ph выдаёт только placeholder драйвера ($1/?), значения передаются биндовыми параметрами
 	_, _ = b.db.ExecContext(ctx, "DELETE FROM invoice_snapshots WHERE telegram_id = "+b.ph(1), telegramID)
+	// #nosec G202 -- b.ph выдаёт только placeholder драйвера ($1/?), значения передаются биндовыми параметрами
+	_, _ = b.db.ExecContext(ctx, "DELETE FROM geo_watch WHERE telegram_id = "+b.ph(1), telegramID)
 	// Записи списков допущенных: удалённый аккаунт не должен молча сохранять
 	// допуск к тарифам «по списку». У e-mail-аккаунта кабинета чистится и
 	// запись по почте.

@@ -82,6 +82,9 @@ type geoStore interface {
 	SaveGeoFailure(ctx context.Context, nodeUUID, at, reason string) error
 	GeoReportDetail(ctx context.Context, nodeUUID string) (json.RawMessage, error)
 	DeleteGeoReport(ctx context.Context, nodeUUID string) error
+	ListGeoWatch(ctx context.Context, tgID int64) ([]string, error)
+	SetGeoWatch(ctx context.Context, tgID int64, service string, on bool) error
+	GeoWatchers(ctx context.Context) (map[int64][]string, error)
 }
 
 func (a *App) geoStore() (geoStore, bool) {
@@ -109,6 +112,10 @@ func cloneGeoCfg(g model.GeoCheckConfig) model.GeoCheckConfig {
 	g.Exits = exits
 	v := &g.View
 	v.Modes, v.Services, v.Names = slices.Clone(v.Modes), slices.Clone(v.Services), maps.Clone(v.Names)
+	v.Sets = slices.Clone(v.Sets)
+	for i := range v.Sets {
+		v.Sets[i].Services = slices.Clone(v.Sets[i].Services)
+	}
 	return g
 }
 
@@ -333,12 +340,18 @@ func geoDue(r model.GeoReport, days int, now time.Time) bool {
 	return err != nil || !now.Before(at.Add(wait))
 }
 
-// geoOnce — один проход: проверить ноды, чей срок подошёл.
+// geoOnce — один проход и сообщения тем, кого касаются изменения. Проверка к
+// этому времени закончена: «Проверить сейчас» во время рассылки не теряется.
 func (a *App) geoOnce(ctx context.Context) {
+	a.geoNotifyWatchers(ctx, a.geoPass(ctx))
+}
+
+// geoPass проверяет ноды, чей срок подошёл.
+func (a *App) geoPass(ctx context.Context) geoChanges {
 	a.geo.mu.Lock()
 	if a.geo.running {
 		a.geo.mu.Unlock()
-		return
+		return nil
 	}
 	force := a.geo.forced
 	a.geo.running, a.geo.done, a.geo.total = true, 0, 0
@@ -353,7 +366,7 @@ func (a *App) geoOnce(ctx context.Context) {
 	st, ok := a.geoStore()
 	panel := a.panelClient()
 	if !ok || panel == nil || a.paused() || (!cfg.Enabled && !force) {
-		return
+		return nil
 	}
 	topo, err := a.geoTopology(ctx, true)
 	a.geo.mu.Lock()
@@ -364,7 +377,7 @@ func (a *App) geoOnce(ctx context.Context) {
 	a.geo.mu.Unlock()
 	if err != nil {
 		a.log.Warn("геочек: список нод", "err", err)
-		return
+		return nil
 	}
 	reports := a.geoReports(ctx)
 	known := map[string]bool{}
@@ -383,7 +396,7 @@ func (a *App) geoOnce(ctx context.Context) {
 		}
 	}
 	if len(due) == 0 {
-		return
+		return nil
 	}
 	a.geo.mu.Lock()
 	a.geo.total = len(due)
@@ -395,6 +408,7 @@ func (a *App) geoOnce(ctx context.Context) {
 		mu   sync.Mutex
 		// refused — отказ, общий для всех нод: старая панель или нет прав.
 		refused error
+		changed = geoChanges{}
 	)
 	for _, n := range due {
 		slot <- struct{}{}
@@ -419,10 +433,18 @@ func (a *App) geoOnce(ctx context.Context) {
 				refused = err
 				mu.Unlock()
 			}
+			if err == nil {
+				if diff := geoRemember(reports[n.UUID], report); len(diff) > 0 {
+					mu.Lock()
+					changed[n.UUID] = diff
+					mu.Unlock()
+				}
+			}
 			a.geoSave(ctx, st, n, report, err)
 		}()
 	}
 	wg.Wait()
+	return changed
 }
 
 // geoCheckNode проверяет одну ноду и ждёт отчёта.

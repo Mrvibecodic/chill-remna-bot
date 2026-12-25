@@ -109,6 +109,7 @@ func (s *Server) mux() *http.ServeMux {
 	mux.HandleFunc("POST /api/miniapp/legal/accept", s.handleMiniAcceptLegal)
 	mux.HandleFunc("GET /api/miniapp/subscription", s.handleMiniSubscription)
 	mux.HandleFunc("GET /api/miniapp/geocheck", s.handleMiniGeo)
+	mux.HandleFunc("POST /api/miniapp/geocheck/watch", s.handleMiniGeoWatch)
 	mux.HandleFunc("GET /api/miniapp/plans", s.handleMiniPlans)
 	mux.HandleFunc("GET /api/miniapp/traffic", s.handleMiniTraffic)
 	mux.HandleFunc("POST /api/miniapp/trial", s.handleMiniTrial)

@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 
 	"remnabot/internal/model"
@@ -73,5 +74,47 @@ func TestGeoReports(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(t, b)
+	})
+}
+
+// «Мои сервисы»: повторная отметка не двоится, номер вида 2^33 помещается,
+// удаление и перенос аккаунта забирают отметки с собой.
+func TestGeoWatch(t *testing.T) {
+	eachStore(t, func(t *testing.T, st Storage) {
+		ctx, b := context.Background(), baseOf(t, st)
+		const one, two = int64(1000000001), int64(8589934592)
+		set := func(id int64, service string, on bool) {
+			t.Helper()
+			if err := b.SetGeoWatch(ctx, id, service, on); err != nil {
+				t.Fatal(err)
+			}
+		}
+		set(one, "spotify", true)
+		set(one, "spotify", true)
+		set(one, "claude", true)
+		set(two, "netflix", true)
+		set(two, "gone", true)
+		set(two, "gone", false)
+		if list, err := b.ListGeoWatch(ctx, one); err != nil || !slices.Equal(list, []string{"claude", "spotify"}) {
+			t.Fatalf("отметки: %v %v", list, err)
+		}
+		if all, err := b.GeoWatchers(ctx); err != nil || len(all) != 2 || !slices.Equal(all[two], []string{"netflix"}) {
+			t.Fatalf("все: %v %v", all, err)
+		}
+		if err := st.UpsertUser(ctx, one); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.MoveAccount(ctx, one, 1000000002); err != nil {
+			t.Fatal(err)
+		}
+		if list, _ := b.ListGeoWatch(ctx, 1000000002); len(list) != 2 {
+			t.Fatalf("после переноса: %v", list)
+		}
+		if err := st.DeleteUser(ctx, 1000000002); err != nil {
+			t.Fatal(err)
+		}
+		if all, _ := b.GeoWatchers(ctx); len(all) != 1 {
+			t.Fatalf("после удаления: %v", all)
+		}
 	})
 }

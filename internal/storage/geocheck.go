@@ -73,3 +73,50 @@ func (b *base) DeleteGeoReport(ctx context.Context, nodeUUID string) error {
 	_, err := b.db.ExecContext(ctx, "DELETE FROM geo_reports WHERE node_uuid = "+b.ph(1), nodeUUID)
 	return err
 }
+
+// ListGeoWatch — сервисы, об изменениях которых просит сообщать человек.
+func (b *base) ListGeoWatch(ctx context.Context, tgID int64) ([]string, error) {
+	rows, err := b.db.QueryContext(ctx, "SELECT service FROM geo_watch WHERE telegram_id = "+b.ph(1)+" ORDER BY service", tgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var service string
+		if err := rows.Scan(&service); err != nil {
+			return nil, err
+		}
+		out = append(out, service)
+	}
+	return out, rows.Err()
+}
+
+// SetGeoWatch включает или выключает уведомления о сервисе.
+func (b *base) SetGeoWatch(ctx context.Context, tgID int64, service string, on bool) error {
+	query := "DELETE FROM geo_watch WHERE telegram_id = " + b.ph(1) + " AND service = " + b.ph(2)
+	if on {
+		query = "INSERT INTO geo_watch (telegram_id, service) VALUES (" + b.ph(1) + ", " + b.ph(2) + ") ON CONFLICT DO NOTHING"
+	}
+	_, err := b.db.ExecContext(ctx, query, tgID, service)
+	return err
+}
+
+// GeoWatchers — все, кто следит за сервисами: пользователь → сервисы.
+func (b *base) GeoWatchers(ctx context.Context) (map[int64][]string, error) {
+	rows, err := b.db.QueryContext(ctx, "SELECT telegram_id, service FROM geo_watch ORDER BY telegram_id, service")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]string{}
+	for rows.Next() {
+		var tgID int64
+		var service string
+		if err := rows.Scan(&tgID, &service); err != nil {
+			return nil, err
+		}
+		out[tgID] = append(out[tgID], service)
+	}
+	return out, rows.Err()
+}

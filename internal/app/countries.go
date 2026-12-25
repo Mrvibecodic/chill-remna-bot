@@ -218,11 +218,12 @@ func geoText(lang string, cs []country, hosts int) string {
 	if hosts > 0 {
 		servers = strconv.Itoa(hosts)
 	}
-	return geoLines(lang, cs, servers)
+	return geoLines(lang, cs, servers, "")
 }
 
-// geoLines — то же с готовым значением строки серверов ("" — строки нет).
-func geoLines(lang string, cs []country, servers string) string {
+// geoLines — то же с готовым значением строки серверов и строкой о сервисах
+// ("" — строки нет).
+func geoLines(lang string, cs []country, servers, works string) string {
 	var lines []string
 	if line := countriesText(lang, cs); line != "" {
 		lines = append(lines, line)
@@ -231,6 +232,9 @@ func geoLines(lang string, cs []country, servers string) string {
 		if line := i18n.T(lang, "buy.servers", servers); line != "" {
 			lines = append(lines, line)
 		}
+	}
+	if works != "" {
+		lines = append(lines, works)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -243,6 +247,7 @@ func geoLines(lang string, cs []country, servers string) string {
 func (a *App) planGeoText(ctx context.Context, lang string, p *model.Plan) string {
 	type term struct {
 		months int
+		squads []string
 		g      planGeo
 	}
 	var terms []term
@@ -251,14 +256,17 @@ func (a *App) planGeoText(ctx context.Context, lang string, p *model.Plan) strin
 		if d.Months <= 0 || d.Base == "" {
 			continue
 		}
-		terms = append(terms, term{d.Months, a.squadGeo(ctx, p.IntSquadsFor(d))})
+		squads := p.IntSquadsFor(d)
+		terms = append(terms, term{d.Months, squads, a.squadGeo(ctx, squads)})
 	}
 	if len(terms) == 0 {
 		return ""
 	}
+	squads := make([][]string, 0, len(terms))
 	first := terms[0].g
 	sameCountries, sameHosts, anyHosts := true, true, false
 	for _, t := range terms {
+		squads = append(squads, t.squads)
 		if !sameFlags(t.g.countries, first.countries) {
 			sameCountries = false
 		}
@@ -285,7 +293,7 @@ func (a *App) planGeoText(ctx context.Context, lang string, p *model.Plan) strin
 		}
 		servers = strings.Join(parts, " · ")
 	}
-	return geoLines(lang, cs, servers)
+	return geoLines(lang, cs, servers, a.geoPlanLine(ctx, lang, squads...))
 }
 
 func sameFlags(a, b []country) bool {

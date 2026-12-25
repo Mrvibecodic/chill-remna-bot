@@ -78,7 +78,35 @@ function geoServer(list,id){
   return s||((list||[]).length===1?list[0]:null);
 }
 // Вид раздела: названный, а если он выключен — первый из включённых.
-function geoMode(r,mode){var m=(r&&r.modes)||[];return m.indexOf(mode)>=0?mode:(m[0]||'servers');}
+function geoMode(r,mode){var m=geoTabs(r);return m.indexOf(mode)>=0?mode:(m[0]||'servers');}
+// Таблица — ещё один вид, только на широком экране.
+function geoTabs(r){var m=((r&&r.modes)||[]).slice();if(DESK&&r&&r.table)m.push('table');return m;}
+function geoTabName(m,x){return m==='services'?x.tab_services:m==='table'?x.tab_table:x.tab_servers;}
+function geoHint(r,x,mode){return mode==='services'?x.hint_services:mode==='table'?x.hint_table:[x.hint_servers,r.marks].filter(Boolean).join(' ');}
+// Выбранные сервис или подборка: списки у них разные, а экран один.
+function geoPicked(r,list,mode,id){return geoServer(mode==='services'?(r.sets||[]).concat(list):list,id);}
+function geoTableHTML(t){
+  var h='<div class="geot"><table><thead><tr><th></th>'+t.servers.map(function(n){return '<th scope="col">'+serverHTML(n)+'</th>';}).join('')+'</tr></thead><tbody>';
+  t.rows.forEach(function(r){
+    h+='<tr><th scope="row">'+(r.icon?esc(r.icon)+' ':'')+esc(r.name)+'</th>';
+    r.cells.forEach(function(c){
+      var tip=[c.text,c.country&&c.country.name].filter(Boolean).join(' · ');
+      h+='<td title="'+esc(tip)+'" aria-label="'+esc(tip)+'">'+(c.icon?'<span>'+esc(c.icon)+'</span> ':'')+flagHTML(c.country&&c.country.code)+'</td>';
+    });
+    h+='</tr>';
+  });
+  return h+'</tbody></table></div>';
+}
+// Кнопка «Сообщать об изменениях»: у подборок и сервисов без проверки её нет.
+function geoWatchHTML(s,x){
+  if(s.watch===undefined)return '';
+  return '<button class="btn sec" style="margin-top:14px" onclick="geoWatchFlip(\''+jsq(s.id)+'\',this)">'+esc(s.watch?x.watch_off:x.watch_on)+'</button>';
+}
+async function geoWatchSet(r,id){
+  var s=geoServer(r.services,id),a=await post('/api/miniapp/geocheck/watch',{service:id,on:!s.watch});
+  if(!a.ok)throw new Error(a.error||'');
+  s.watch=!s.watch;
+}
 // Кнопка раздела: эмодзи из своей подписи встаёт на место стандартного значка.
 function geoMenuIcon(){var i=STATE.sub&&STATE.sub.geo_icon;return i?'<span class="gi">'+esc(i)+'</span>':IC.globe;}
 function geoLabel(){return (STATE.sub&&STATE.sub.geo_label)||'';}

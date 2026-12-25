@@ -329,7 +329,7 @@ func TestGeoHostNodes(t *testing.T) {
 			t.Errorf("%q → %q, ожидалось %q", tc.remark, got, tc.want)
 		}
 	}
-	if got := geoTitle(strings.Split(strings.Repeat("я ", 11)+"я", " ")); got != "я, я, я, я, я, я, я, я +4" {
+	if got := geoTitle(strings.Split(strings.Repeat("я ", 11)+"я", " "), geoTitleNames); got != "я, я, я, я, я, я, я, я +4" {
 		t.Errorf("заголовок: %q", got)
 	}
 }

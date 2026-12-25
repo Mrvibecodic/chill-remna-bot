@@ -189,7 +189,7 @@ func (a *App) showTrafficOffer(ctx context.Context, chatID int64, p *model.Plan,
 	if g.hosts > 0 {
 		servers = strconv.Itoa(g.hosts)
 	}
-	if line := geoLines(lang, g.countries, servers); line != "" {
+	if line := geoLines(lang, g.countries, servers, a.geoPlanLine(ctx, lang, p.IntSquads)); line != "" {
 		b.WriteString("\n\n")
 		b.WriteString(line)
 	}

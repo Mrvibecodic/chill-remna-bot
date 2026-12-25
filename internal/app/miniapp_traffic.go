@@ -32,6 +32,7 @@ func (a *App) miniTrafficTerms(ctx context.Context, tgID int64, p *model.Plan, p
 	if i18n.T(pc.lang, "buy.servers", "1") != "" {
 		d.Servers = g.hosts
 	}
+	d.Works = a.geoPlanServices(ctx, pc.geoLang, p.IntSquads)
 	pd.Durations = []web.MiniDurationDTO{d}
 	return pd
 }

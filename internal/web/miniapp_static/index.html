@@ -186,6 +186,16 @@ input[type=file].field::file-selector-button:hover{background:var(--surface)}
 .geo .frow .flag,.geoh .flag,.plan .flag{vertical-align:-2px;margin-right:7px}
 .geo .st{font-size:13.5px;font-weight:600;text-align:right;color:var(--muted)}
 .gi{display:inline-flex;align-items:center;justify-content:center;min-width:18px;font-size:17px;line-height:1}
+.gm{font-size:15px;white-space:nowrap}
+.gadv{margin-top:12px;padding:14px 16px;font-weight:600}
+.gadv .flag{margin:0 6px 0 2px;vertical-align:-2px}
+.geot{margin-top:14px;overflow-x:auto;border:1px solid var(--stroke);border-radius:14px;background:var(--surface)}
+.geot table{border-collapse:collapse;width:100%;font-size:14px}
+.geot :is(th,td){padding:10px 12px;text-align:center;border-bottom:1px solid var(--stroke);font-weight:500}
+.geot thead th{color:var(--muted);font-size:13px;min-width:92px}
+.geot tbody th{text-align:left;white-space:nowrap;font-weight:600}
+.geot tr:last-child :is(th,td){border-bottom:0}
+.geot .flag{margin:0 4px;vertical-align:-2px}
 .gtabs{display:flex;gap:8px;margin-top:14px}
 .gtab{flex:1;min-width:0;border:1px solid var(--stroke);border-radius:12px;background:var(--surface);color:var(--muted);font:inherit;font-size:14px;font-weight:600;padding:11px 8px;cursor:pointer;overflow-wrap:anywhere}
 .gtab.on{color:var(--text);border-color:var(--accent)}
@@ -780,6 +790,7 @@ function plansGridHTML(){
   });
   return h+'</div>';
 }
+function planWorksHTML(d){return d.works&&d.works.length?'<div class="sec-title">'+IC.check+'Работают сервисы</div><div class="chips">'+d.works.map(function(n){return '<span class="chip2">'+esc(n)+'</span>';}).join('')+'</div>':'';}
 // Условия тарифа рядом со сроками: на широком экране экран тарифа не пустой.
 // Берётся срок, который витрина выбирает по умолчанию.
 function planInfoDesk(p){
@@ -801,6 +812,7 @@ function planInfoDesk(p){
     });
     h+='</div>';
   }
+  h+=planWorksHTML(d);
   return h;
 }
 // Продление ведёт на свой тариф, как кнопка «Продлить» в чате: витрина
@@ -1059,6 +1071,7 @@ function buyPlan(code,months){
     });
     h+='</div>';
   }
+  h+=planWorksHTML(d);
   var hl=h;h='';
   h+='<div class="sec-title">Способ оплаты</div>';
   var apOn=STATE.ap&&STATE.ap.available&&!isTraffic(p);
@@ -1452,37 +1465,45 @@ async function openGeo(){
 function geoSwitch(mode){haptic('tap');GEO.mode=mode;renderGeo('');}
 function renderGeo(id){
   var x=GEO.texts||{title:geoLabel()},mode=geoMode(GEO,GEO.mode),svc=mode==='services';
-  var list=(svc?GEO.services:GEO.servers)||[],s=geoServer(list,id),many=list.length>1;
+  var list=(svc?GEO.services:GEO.servers)||[],s=geoPicked(GEO,list,mode,id),sets=(svc&&GEO.sets)||[],many=list.length>1||sets.length>0,tabs=geoTabs(GEO);
   if(DESK&&!s)s=list[0]||null;
   PAGE_TITLES.geo=x.title;
-  var hint=(svc?x.hint_services:x.hint_servers)||'',hh=hint?'<div class="hint" style="margin-top:4px">'+esc(hint)+'</div>':'';
+  var hint=geoHint(GEO,x,mode)||'',hh=hint?'<div class="hint" style="margin-top:4px">'+esc(hint)+'</div>':'';
   // На широком экране заголовок раздела уже стоит над карточками.
   var top='<div class="stagger">'+(DESK?(hh?'<div class="card">'+hh+'</div>':''):'<div class="card hero glow"><div class="top"><span class="status">'+geoMenuIcon()+'</span></div><div class="title">'+esc(x.title)+'</div>'+hh+'</div>');
-  if((GEO.modes||[]).length>1){
+  if(tabs.length>1){
     top+='<div class="gtabs">';
-    GEO.modes.forEach(function(m){top+='<button class="gtab'+(m===mode?' on':'')+'" onclick="geoSwitch(\''+m+'\')">'+esc(m==='services'?x.tab_services:x.tab_servers)+'</button>';});
+    tabs.forEach(function(m){top+='<button class="gtab'+(m===mode?' on':'')+'" onclick="geoSwitch(\''+m+'\')">'+esc(geoTabName(m,x))+'</button>';});
     top+='</div>';
   }
+  if(mode==='table'){view(top+geoTableHTML(GEO.table)+'<button class="btn ghost back" style="margin-top:16px" onclick="boot()">← Назад</button></div>',boot);return;}
   if(!list.length)top+='<div class="card"><div class="hint center">'+esc(GEO.error||x.none)+'</div></div>';
   var pick='';
-  if(many){
-    pick='<div class="sec-title">'+IC.layers+esc(svc?x.pick_service:x.pick_server)+'</div>';
-    list.forEach(function(v){
+  var items=function(title,vs){
+    pick+='<div class="sec-title">'+IC.layers+esc(title)+'</div>';
+    vs.forEach(function(v){
       pick+='<div class="plan'+(DESK&&s===v?' on':'')+'" onclick="haptic(\'tap\');renderGeo(\''+jsq(v.id)+'\')"><div class="pl"><span class="pm">'+(svc?(v.icon?'<span class="gi">'+esc(v.icon)+'</span> ':'')+esc(v.name):serverHTML(v.names[0]))+'</span>'+
-        (!svc&&v.names.length>1?'<span class="ps">'+v.names.slice(1).map(serverHTML).join(', ')+'</span>':'')+'</div>'+(svc&&v.count?'<span class="ps">'+esc(v.count)+'</span>':'')+'</div>';
+        (!svc&&v.names.length>1?'<span class="ps">'+v.names.slice(1).map(serverHTML).join(', ')+'</span>':'')+'</div>'+(svc&&v.count?'<span class="ps">'+esc(v.count)+'</span>':'')+(v.marks?'<span class="gm">'+esc(v.marks)+'</span>':'')+'</div>';
     });
-  }
+  };
+  if(sets.length)items(x.pick_set,sets);
+  if(many)items(svc?x.pick_service:x.pick_server,list);
   // На телефоне список и отчёт — два экрана, «Назад» с отчёта ведёт к списку.
-  var inner=many&&s&&!DESK,report=s?(svc?geoService(s,x):geoReport(s,x)):'';
+  var inner=many&&s&&!DESK,report=s?(svc?geoService(s,x)+geoWatchHTML(s,x):geoReport(s,x)):'';
   var back='<button class="btn ghost back" style="margin-top:16px" onclick="'+(inner?'renderGeo(\'\')':'boot()')+'">← Назад</button>';
   var h=DESK&&many?deskSplit(top+pick,report):inner?'<div class="stagger">'+report:top+(report||pick);
   view(h+back+'</div>',inner?function(){renderGeo('');}:boot);
   window.scrollTo(0,0);
 }
 function geoHead(name,note){return '<div class="geoh" style="margin:6px 4px 0"><b style="font-size:17px">'+name+'</b>'+(note?'<div class="hint" style="margin-top:2px">'+esc(note)+'</div>':'')+'</div>';}
+async function geoWatchFlip(id,el){
+  haptic('tap');el.disabled=true;
+  try{await geoWatchSet(GEO,id);renderGeo(id);}catch(e){el.disabled=false;haptic('err');toast('Ошибка: '+e.message,'err');}
+}
+function geoTips(s){return (s.stale?'<div class="hint" style="margin:8px 4px 0">'+esc(s.stale)+'</div>':'')+(s.advice?'<div class="card gadv">'+serverHTML(s.advice)+'</div>':'');}
 function geoNote(t){return '<div class="card" style="margin-top:14px"><div class="hint center">'+esc(t)+'</div></div>';}
 function geoService(s,x){
-  var h=geoHead((s.icon?'<span class="gi">'+esc(s.icon)+'</span> ':'')+esc(s.name),[s.count,s.checked].filter(Boolean).join(' · '));
+  var h=geoHead((s.icon?'<span class="gi">'+esc(s.icon)+'</span> ':'')+esc(s.name),[s.count,s.checked].filter(Boolean).join(' · '))+geoTips(s);
   if(!s.groups||!s.groups.length)return h+geoNote(x.service_empty);
   s.groups.forEach(function(g){
     h+='<div class="sec-title">'+geoGroupHTML(g)+'</div><div class="feat geo">';
@@ -1492,7 +1513,7 @@ function geoService(s,x){
   return h;
 }
 function geoReport(s,x){
-  var h=geoHead(s.names.map(serverHTML).join(', '),s.checked);
+  var h=geoHead(s.names.map(serverHTML).join(', '),s.checked)+geoTips(s);
   if(!s.blocks||!s.blocks.length)return h+geoNote(x.empty);
   s.blocks.forEach(function(b){
     h+='<div class="sec-title">'+esc(b.title)+'</div><div class="feat geo">';

@@ -54,6 +54,33 @@ type GeoView struct {
 	Services []GeoServiceView `json:"services,omitempty"`
 	// Names — свои названия строк отчёта, ключ — «блок:строка».
 	Names map[string]string `json:"names,omitempty"`
+	// Sets — подборки сервисов по задачам; nil — ещё не заданы, пусто — админ
+	// убрал все.
+	Sets []GeoSet `json:"sets"`
+	// HideAdvice, HideTable, HidePlans и HideWatch выключают совет, какой сервер
+	// включить, таблицу на широком экране, строку «Работают» у тарифов и
+	// уведомления «Мои сервисы».
+	HideAdvice bool `json:"hide_advice,omitempty"`
+	HideTable  bool `json:"hide_table,omitempty"`
+	HidePlans  bool `json:"hide_plans,omitempty"`
+	HideWatch  bool `json:"hide_watch,omitempty"`
+}
+
+// GeoSet — подборка: сервисы одной задачи. Без своего названия — стандартное,
+// оно есть только у GeoDefaultSets. Эмодзи в начале названия — метка сервера.
+type GeoSet struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name,omitempty"`
+	Services []string `json:"services"`
+}
+
+// GeoDefaultSets — подборки, с которых начинает новый раздел.
+func GeoDefaultSets() []GeoSet {
+	return []GeoSet{
+		{ID: GeoSetAI, Services: []string{"chatgpt", "claude", "gemini"}},
+		{ID: GeoSetVideo, Services: []string{"netflix", "youtube_premium"}},
+		{ID: GeoSetMusic, Services: []string{"spotify", "youtube_music"}},
+	}
 }
 
 type GeoServiceView struct {
@@ -73,6 +100,13 @@ const (
 
 	GeoMaxColumns = 3
 	GeoNameMax    = 40
+
+	GeoSetAI    = "ai"
+	GeoSetVideo = "video"
+	GeoSetMusic = "music"
+
+	GeoMaxSets        = 8
+	GeoMaxSetServices = 40
 )
 
 // GeoModes — все виды раздела.
@@ -137,6 +171,9 @@ type GeoReport struct {
 
 	// Blocks — строки для пользователя, IP-адресов в них нет.
 	Blocks map[string][]GeoItem `json:"blocks,omitempty"`
+	// Last — последнее известное состояние сервисов: проверка, которая сейчас не
+	// удалась, его не стирает. По нему видно, что изменилось.
+	Last map[string]string `json:"last,omitempty"`
 	// Detail — полный отчёт утилиты geocheck для администратора; заполнен
 	// только при записи, читается отдельно.
 	Detail json.RawMessage `json:"-"`
@@ -157,6 +194,9 @@ func (c *BotConfig) NormalizeGeoCheck() {
 		g.View = GeoView{Modes: slices.Clone(GeoModes), Group: GeoGroupCountry, Columns: 2}
 		// Прежде порядок в настройках ничего не значил, показ шёл по GeoBlocks.
 		slices.SortStableFunc(g.Blocks, func(x, y string) int { return slices.Index(GeoBlocks, x) - slices.Index(GeoBlocks, y) })
+	}
+	if g.View.Sets == nil {
+		g.View.Sets = GeoDefaultSets()
 	}
 	if g.Init {
 		return
@@ -208,6 +248,9 @@ func (v GeoView) valid() bool {
 	default:
 		return false
 	}
+	if !geoSetsValid(v.Sets) {
+		return false
+	}
 	seen := map[string]bool{}
 	for _, s := range v.Services {
 		if s.ID == "" || len(s.ID) > 64 || seen[s.ID] || (s.Name != "" && !GeoNameValid(s.Name)) {
@@ -218,6 +261,29 @@ func (v GeoView) valid() bool {
 	for k, name := range v.Names {
 		if !geoItemKeyValid(k) || !GeoNameValid(name) {
 			return false
+		}
+	}
+	return true
+}
+
+func geoSetsValid(sets []GeoSet) bool {
+	if sets == nil || len(sets) > GeoMaxSets {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, s := range sets {
+		if s.ID == "" || len(s.ID) > 16 || strings.Trim(s.ID, "abcdefghijklmnopqrstuvwxyz0123456789") != "" || seen[s.ID] || len(s.Services) > GeoMaxSetServices {
+			return false
+		}
+		seen[s.ID] = true
+		standard := slices.ContainsFunc(GeoDefaultSets(), func(d GeoSet) bool { return d.ID == s.ID })
+		if !GeoNameValid(s.Name) && (s.Name != "" || !standard) {
+			return false
+		}
+		for i, id := range s.Services {
+			if id == "" || len(id) > 64 || slices.Contains(s.Services[:i], id) {
+				return false
+			}
 		}
 	}
 	return true
@@ -291,7 +357,11 @@ type AdminWebGeoCheck struct {
 	// Services — сервисы вида «по сервисам» в порядке показа, со стандартными
 	// названиями.
 	Services []AdminGeoItem `json:"services"`
-	Nodes    []AdminGeoNode `json:"nodes"`
+	// Checkable — сервисы, чей доступ проверяется: из них складываются подборки.
+	// SetNames — стандартные названия подборок.
+	Checkable []string          `json:"checkable"`
+	SetNames  map[string]string `json:"set_names"`
+	Nodes     []AdminGeoNode    `json:"nodes"`
 	// NodesError — панель не отдала список нод.
 	NodesError string `json:"nodes_error,omitempty"`
 	// Unlinked — хосты, которые не показываются: их ноду не определить.

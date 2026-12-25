@@ -201,6 +201,10 @@ func (a *App) AdminWebGeoCheck(ctx context.Context) model.AdminWebGeoCheck {
 	reports := a.geoReports(ctx)
 	out := model.AdminWebGeoCheck{GeoCheckConfig: a.geoCfg(), Catalog: geoCatalog(lang, reports), Nodes: []model.AdminGeoNode{}}
 	out.Services = geoServiceCatalog(lang, out.GeoCheckConfig, reports)
+	out.Checkable, out.SetNames = geoCheckable(lang, out.GeoCheckConfig, reports), map[string]string{}
+	for _, s := range model.GeoDefaultSets() {
+		out.SetNames[s.ID] = geoSetTitle(lang, s)
+	}
 	out.Running, out.Done, out.Total = a.geoProgress()
 	topo, err := a.geoTopology(ctx, false)
 	out.NodesError, out.Unlinked = a.geoNodesErr(err), []string{}

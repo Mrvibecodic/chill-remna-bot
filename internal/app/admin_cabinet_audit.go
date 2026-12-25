@@ -32,6 +32,7 @@ var telegramAuditedActions = map[string]bool{
 	"gadm:toggle": true, "gadm:run": true, "gadm:b": true, "gadm:i": true, "gadm:set": true,
 	"gadm:mode": true, "gadm:first": true, "gadm:group": true, "gadm:cols": true, "gadm:hide": true, "gadm:style": true, "gadm:bu": true, "gadm:bd": true,
 	"gadm:svh": true, "gadm:svt": true, "gadm:svu": true, "gadm:svd": true, "gadm:svr": true,
+	"gadm:stt": true, "gadm:stx": true, "gadm:strst": true,
 	"bc:send": true, "bc:stop": true, "tx:ok": true, "tx:ry": true, "tx:hdy": true, "tx:kp": true, "tx:ray": true, "tx:t": true,
 	"trb:toggle": true, "trb:ps": true, "trb:rm": true, "trb:fgy": true,
 	"yk:toggle": true, "yk:auto": true, "cb:toggle": true, "pl:toggle": true, "pl:method": true, "hl:toggle": true, "ym:toggle": true, "ym:paytype": true,

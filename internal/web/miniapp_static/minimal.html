@@ -202,6 +202,17 @@ input[type=file].field{padding:12px;height:auto}
 .gtabs{display:flex;gap:8px;margin-top:14px}
 .gtab{flex:1;min-width:0;border:1px solid var(--line);border-radius:12px;background:transparent;color:var(--muted);font:inherit;font-size:14px;font-weight:600;padding:10px 8px;cursor:pointer;overflow-wrap:anywhere}
 .gtab.on{color:var(--text);border-color:var(--accent)}
+.gm{font-size:15px;white-space:nowrap}
+.gadv{color:var(--text);font-weight:600;background:var(--acc-soft);border-color:transparent}
+.gadv .flag{margin:0 5px 0 2px;vertical-align:-1px}
+.gst{display:inline-block;white-space:normal;text-align:right;border-radius:12px;overflow-wrap:anywhere}
+.geot{margin-top:14px;overflow-x:auto;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+.geot table{border-collapse:collapse;width:100%;font-size:14px}
+.geot :is(th,td){padding:10px 12px;text-align:center;border-bottom:1px solid var(--line);font-weight:500}
+.geot thead th{color:var(--muted);font-size:13px;min-width:92px}
+.geot tbody th{text-align:left;white-space:nowrap;font-weight:600;position:sticky;left:0;background:var(--card)}
+.geot tr:last-child :is(th,td){border-bottom:0}
+.geot .flag{margin:0 4px;vertical-align:-1px}
 .geob{padding:12px 16px}
 .geob+.geob{border-top:1px solid var(--line)}
 .geob .t{font-weight:600;font-size:14.5px}
@@ -362,7 +373,7 @@ var L={ru:{
  try_free:'Попробовать бесплатно',choose_plan:'Выбрать тариф',trial_fail:'Не удалось активировать пробный период',trial_ok:'Пробный период активирован',
  term_eternal:'Бессрочно',buy_traffic:'Купить трафик',traffic_left:'Осталось %s из %s',packs:'Пакеты',pack_title:'Пакет трафика',pack_hint:'Добавится к остатку и не сгорает',price_lbl:'Стоимость',term:'Срок',
  plans:'Тарифы',other_plans:'К другим тарифам',from:'от',per_mo:'/мес',per_n:'/{n} мес',your_plan:'Ваш тариф',best:'Выгодно',period:'Срок',whats_in:'Что входит',
- traffic:'Трафик',traffic_unl:'Безлимит',term_total:'За весь срок',reset:'Сброс трафика',countries:'Страны',cn1:'страна',cn2:'страны',cn5:'стран',servers:'Серверов',hwid:'Устройств',hwid_unl:'без ограничений',dev_unl:'без лимита устройств',included:'включено',
+ traffic:'Трафик',traffic_unl:'Безлимит',term_total:'За весь срок',reset:'Сброс трафика',countries:'Страны',works:'Работают сервисы',cn1:'страна',cn2:'страны',cn5:'стран',servers:'Серверов',hwid:'Устройств',hwid_unl:'без ограничений',dev_unl:'без лимита устройств',included:'включено',
  switch_credit:'Зачёт остатка',switch_hint:'Остаток текущего тарифа не сгорает: он пересчитан в дни этого тарифа по соотношению цен.',
  checkout:'Оформить за',pay_with:'Способ оплаты',no_methods:'Оплата сейчас недоступна. Попробуйте в боте.',
  legal_pay:'Оплачивая, вы принимаете',and:'и',
@@ -417,7 +428,7 @@ var L={ru:{
  try_free:'Try for free',choose_plan:'Choose a plan',trial_fail:'Could not activate the trial',trial_ok:'Trial activated',
  term_eternal:'No expiry',buy_traffic:'Buy traffic',traffic_left:'Left: %s of %s',packs:'Packs',pack_title:'Traffic pack',pack_hint:'Added to what you have left, never expires',price_lbl:'Price',term:'Term',
  plans:'Plans',other_plans:'Other plans',from:'from',per_mo:'/mo',per_n:'/{n} mo',your_plan:'Your plan',best:'Best value',period:'Period',whats_in:'What’s included',
- traffic:'Traffic',traffic_unl:'Unlimited',term_total:'For the whole term',reset:'Traffic reset',countries:'Countries',cn1:'country',cn2:'countries',cn5:'countries',servers:'Servers',hwid:'Devices',hwid_unl:'unlimited',dev_unl:'unlimited devices',included:'included',
+ traffic:'Traffic',traffic_unl:'Unlimited',term_total:'For the whole term',reset:'Traffic reset',countries:'Countries',works:'Works with',cn1:'country',cn2:'countries',cn5:'countries',servers:'Servers',hwid:'Devices',hwid_unl:'unlimited',dev_unl:'unlimited devices',included:'included',
  switch_credit:'Remaining credit',switch_hint:'The rest of your current plan is not lost: it is converted into days of this plan by price ratio.',
  checkout:'Pay',pay_with:'Payment method',no_methods:'Payment is unavailable right now. Try in the bot.',
  legal_pay:'By paying you accept',and:'and',
@@ -864,6 +875,7 @@ SCREENS.plan=function(a){
     d.countries.forEach(function(c){h+='<span class="chip">'+(c.code?'<img class="flag" loading="lazy" alt="" src="/flags/'+esc(c.code)+'.svg" onerror="this.remove()">':esc(c.flag||''))+esc(c.name||c.flag||'')+'</span>';});
     h+='</div>';
   }
+  if(d.works&&d.works.length)h+='<div class="sect">'+esc(T('works'))+'</div><div class="chips">'+d.works.map(function(n){return '<span class="chip">'+esc(n)+'</span>';}).join('')+'</div>';
   if(p.addsub_name&&p.addsub_countries&&p.addsub_countries.length){
     h+='<div class="sect">'+esc(p.addsub_name)+' · '+esc(T('countries').toLowerCase())+' · '+p.addsub_countries.length+'</div><div class="chips">';
     p.addsub_countries.forEach(function(c){h+='<span class="chip">'+(c.code?'<img class="flag" loading="lazy" alt="" src="/flags/'+esc(c.code)+'.svg" onerror="this.remove()">':esc(c.flag||''))+esc(c.name||c.flag||'')+'</span>';});
@@ -1199,34 +1211,42 @@ function devicesDesk(){
 SCREENS.geo=async function(a){
   a=a||{};CUR.arg=a;
   if(!a.r){view(backBtn()+'<div class="sk" style="height:240px"></div>');try{a.r=await api('/api/miniapp/geocheck');}catch(e){a.r={error:e.message||T('error')};}if(!CUR||CUR.arg!==a)return;}
-  var x=a.r.texts||{title:geoLabel()},mode=geoMode(a.r,a.mode),svc=mode==='services',list=(svc?a.r.services:a.r.servers)||[],s=geoServer(list,a.id),hint=svc?x.hint_services:x.hint_servers;
+  var x=a.r.texts||{title:geoLabel()},mode=geoMode(a.r,a.mode),svc=mode==='services',list=(svc?a.r.services:a.r.servers)||[],s=geoPicked(a.r,list,mode,a.id),hint=geoHint(a.r,x,mode),tabs=geoTabs(a.r);
   var head=backBtn()+'<div class="h1" style="margin-top:8px">'+esc(x.title)+'</div>'+(hint?'<div class="hint">'+esc(hint)+'</div>':'');
-  if((a.r.modes||[]).length>1){
+  if(tabs.length>1){
     head+='<div class="gtabs">';
-    a.r.modes.forEach(function(m){head+='<button class="gtab'+(m===mode?' on':'')+'" onclick="geoSwitch(\''+m+'\')">'+esc(m==='services'?x.tab_services:x.tab_servers)+'</button>';});
+    tabs.forEach(function(m){head+='<button class="gtab'+(m===mode?' on':'')+'" onclick="geoSwitch(\''+m+'\')">'+esc(geoTabName(m,x))+'</button>';});
     head+='</div>';
   }
+  if(mode==='table'){view(head+geoTableHTML(a.r.table));return;}
   if(!list.length){view(head+'<div class="card empty">'+esc(a.r.error||x.none)+'</div>');return;}
   if(DESK&&!s)s=list[0];
   var pick='';
-  if(list.length>1){
-    pick='<div class="sect">'+esc(svc?x.pick_service:x.pick_server)+'</div><div class="list" style="margin-top:0">';
-    list.forEach(function(v){
+  var items=function(title,vs){
+    pick+='<div class="sect">'+esc(title)+'</div><div class="list" style="margin-top:0">';
+    vs.forEach(function(v){
       var ic=svc?(v.icon?'<span class="gi">'+esc(v.icon)+'</span>':esc(Array.from(v.name)[0]||'')):IC.globe;
       pick+='<button class="item'+(DESK&&s===v?' on':'')+'" onclick="geoPick(\''+jsq(v.id)+'\')"><span class="ic">'+ic+'</span><span class="tx"><div class="t">'+(svc?esc(v.name):serverHTML(v.names[0]))+'</div>'+
-        (!svc&&v.names.length>1?'<div class="s">'+v.names.slice(1).map(serverHTML).join(', ')+'</div>':'')+'</span>'+(svc&&v.count?'<span class="muted small">'+esc(v.count)+'</span>':'')+CHEV+'</button>';});
+        (!svc&&v.names.length>1?'<div class="s">'+v.names.slice(1).map(serverHTML).join(', ')+'</div>':'')+'</span>'+(svc&&v.count?'<span class="muted small">'+esc(v.count)+'</span>':'')+(v.marks?'<span class="gm">'+esc(v.marks)+'</span>':'')+CHEV+'</button>';});
     pick+='</div>';
-  }
-  var report=s?(svc?geoService(s,x):geoReport(s,x)):'';
+  };
+  if(svc&&(a.r.sets||[]).length)items(x.pick_set,a.r.sets);
+  if(list.length>1||pick)items(svc?x.pick_service:x.pick_server,list);
+  var report=s?(svc?geoService(s,x)+geoWatchHTML(s,x):geoReport(s,x)):'';
   if(DESK){view(pick?dsplit(head+pick,report):head+report);return;}
-  view(s?(list.length>1?backBtn():head)+report:head+pick);
+  view(s?(pick?backBtn():head)+report:head+pick);
 };
+async function geoWatchFlip(id,el){
+  haptic();busy(el,true);
+  try{await geoWatchSet(CUR.arg.r,id);rerender();}catch(e){busy(el,false);toast(e.message||T('error'),'err');}
+}
+function geoTips(s){return (s.stale?'<div class="hint">'+esc(s.stale)+'</div>':'')+(s.advice?'<div class="note gadv">'+serverHTML(s.advice)+'</div>':'');}
 function geoPick(id){var a=CUR.arg;if(DESK){haptic();a.id=id;rerender();return;}go('geo',{r:a.r,id:id,mode:a.mode});}
 function geoSwitch(mode){haptic();CUR.arg.mode=mode;CUR.arg.id='';rerender();}
 function geoHead(name,note){return '<div class="geoh" style="margin-top:14px"><div class="h2">'+name+'</div>'+(note?'<div class="muted small" style="margin-top:2px">'+esc(note)+'</div>':'')+'</div>';}
-function geoState(r,html){html=html||esc(r.text);return '<span class="'+(r.tone?'badge '+r.tone:'muted')+'">'+html+'</span>';}
+function geoState(r,html){html=html||esc(r.text);return '<span class="'+(r.tone?'badge gst '+r.tone:'muted')+'">'+html+'</span>';}
 function geoService(s,x){
-  var h=geoHead((s.icon?'<span class="gi">'+esc(s.icon)+'</span> ':'')+esc(s.name),[s.count,s.checked].filter(Boolean).join(' · '));
+  var h=geoHead((s.icon?'<span class="gi">'+esc(s.icon)+'</span> ':'')+esc(s.name),[s.count,s.checked].filter(Boolean).join(' · '))+geoTips(s);
   if(!s.groups||!s.groups.length)return h+'<div class="card empty">'+esc(x.service_empty)+'</div>';
   s.groups.forEach(function(g){
     h+='<div class="sect">'+geoGroupHTML(g)+'</div><div class="list" style="margin-top:0">';
@@ -1236,7 +1256,7 @@ function geoService(s,x){
   return h;
 }
 function geoReport(s,x){
-  var h=geoHead(s.names.map(serverHTML).join(', '),s.checked);
+  var h=geoHead(s.names.map(serverHTML).join(', '),s.checked)+geoTips(s);
   if(!s.blocks||!s.blocks.length)return h+'<div class="card empty">'+esc(x.empty)+'</div>';
   s.blocks.forEach(function(b){
     h+='<div class="sect">'+esc(b.title)+'</div><div class="list" style="margin-top:0">';
