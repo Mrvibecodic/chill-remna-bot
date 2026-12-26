@@ -24,6 +24,12 @@ var dynamicPrefixes = []string{
 	"webui.theme_",
 	"webui.ask_",
 	"geo.b_",
+	"geoadm.mode_",
+	"geoadm.btn_only_",
+	"geoadm.kind_",
+	"geoadm.show_",
+	"geoadm.access_",
+	"geoadm.by_",
 	"tx.sec.",
 	"tx.secb.",
 }

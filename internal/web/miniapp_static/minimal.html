@@ -179,10 +179,10 @@ input[type=file].field{padding:12px;height:auto}
 .seg{display:flex;gap:4px;background:var(--soft);border-radius:12px;padding:4px;margin-top:12px;flex-wrap:wrap}
 .seg button{flex:1 1 auto;min-width:80px;height:36px;border:0;border-radius:9px;background:transparent;font-weight:600;font-size:14px;color:var(--muted);cursor:pointer}
 .seg button.on{background:var(--card);color:var(--text);box-shadow:var(--shadow)}
-.switch{width:46px;height:28px;border-radius:999px;background:var(--off);position:relative;flex:none;transition:background .2s;border:0;cursor:pointer}
+.switch{appearance:none;-webkit-appearance:none;width:46px;height:28px;border-radius:999px;background:var(--off);position:relative;flex:none;transition:background .2s;border:0;cursor:pointer}
 .switch::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform .2s}
-.switch.on{background:var(--accent)}
-.switch.on::after{transform:translateX(18px)}
+.switch:is(.on,:checked){background:var(--accent)}
+.switch:is(.on,:checked)::after{transform:translateX(18px)}
 .qr{display:flex;justify-content:center;margin-top:14px}
 .qr div{background:#fff;padding:10px;border-radius:14px;line-height:0}
 .legal{font-size:14.5px;line-height:1.6;overflow-wrap:anywhere}
@@ -199,12 +199,15 @@ input[type=file].field{padding:12px;height:auto}
 /* сервисы и страны */
 .item .flag,.kv .flag,.geob .flag,.geoh .flag,.sect .flag{vertical-align:-1px;margin-right:6px}
 .gi{font-size:17px;line-height:1}
-.gtabs{display:flex;gap:8px;margin-top:14px}
-.gtab{flex:1;min-width:0;border:1px solid var(--line);border-radius:12px;background:transparent;color:var(--muted);font:inherit;font-size:14px;font-weight:600;padding:10px 8px;cursor:pointer;overflow-wrap:anywhere}
+.gtabs{position:relative;display:flex;gap:8px;margin:14px -16px 0;padding:2px 16px;overflow-x:auto;scrollbar-width:none}
+.gtabs::-webkit-scrollbar{display:none}
+.gtab{flex:1 0 auto;max-width:min(260px,70vw);border:1px solid var(--line);border-radius:12px;background:transparent;color:var(--muted);font:inherit;font-size:14px;font-weight:600;padding:10px 14px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.desk .gtabs{flex-wrap:wrap;margin-inline:0;padding-inline:0}
 .gtab.on{color:var(--text);border-color:var(--accent)}
 .gm{font-size:15px;white-space:nowrap}
 .gadv{color:var(--text);font-weight:600;background:var(--acc-soft);border-color:transparent}
 .gadv .flag{margin:0 5px 0 2px;vertical-align:-1px}
+.geo .v{max-width:56%}
 .gst{display:inline-block;white-space:normal;text-align:right;border-radius:12px;overflow-wrap:anywhere}
 .geot{margin-top:14px;overflow-x:auto;border:1px solid var(--line);border-radius:16px;background:var(--card)}
 .geot table{border-collapse:collapse;width:100%;font-size:14px}
@@ -218,6 +221,32 @@ input[type=file].field{padding:12px;height:auto}
 .geob .t{font-weight:600;font-size:14.5px}
 .geob .s{font-size:13.5px;color:var(--muted);margin-top:2px}
 .item.on{background:var(--acc-soft)}
+.gwatch{margin-top:14px;padding:0 16px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+.gwatch summary{list-style:none;display:flex;align-items:center;gap:10px;padding:14px 0;font-weight:600;cursor:pointer}
+.gwatch summary::-webkit-details-marker{display:none}
+.gwatch summary span{flex:1;min-width:0}
+.gwatch summary b{color:var(--muted);font-variant-numeric:tabular-nums}
+.gwatch summary::after{content:"";flex:none;width:8px;height:8px;margin:-4px 4px 0;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg)}
+.gwatch[open] summary::after{transform:rotate(-135deg);margin-top:4px}
+.gwatch .hint{margin-top:0;padding-bottom:12px}
+.gwatch label{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
+.gwatch label>span{min-width:0}
+.gfind{margin-top:14px}
+.gpick{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:center;gap:12px}
+.gpick+.gpick{margin-top:8px}
+.gpick label{font-size:14.5px;font-weight:600}
+.gpick .field{min-width:0;height:46px;padding:0 34px 0 12px;appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:right 19px center,right 14px center;background-size:5px 5px;background-repeat:no-repeat;font:inherit;font-size:16px;text-overflow:ellipsis;color:var(--text);cursor:pointer}
+.gpick .field.on{border-color:var(--acc-ink);background-color:var(--acc-soft);font-weight:600}
+.gpick .field:focus-visible{outline:2px solid var(--acc-ink);outline-offset:2px}
+.gpick option{background:var(--card);color:var(--text)}
+.gfoot{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:0 4px}
+.gfoot .hint{margin-top:0}
+.gfoot button{margin-left:auto;padding:10px 0;border:0;background:none;color:var(--acc-ink);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.gfoot[hidden],.gfoot [hidden]{display:none}
+#gans{border-radius:14px;transition:opacity .15s .1s}
+#gans[aria-busy=true]{opacity:.55}
+#gans>.sect:first-child{margin-top:8px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 /* скелетоны, всплывашки, диалог */
 .sk{background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin-top:12px;position:relative;overflow:hidden}
@@ -1210,16 +1239,16 @@ function devicesDesk(){
 /* ---------- сервисы и страны ---------- */
 SCREENS.geo=async function(a){
   a=a||{};CUR.arg=a;
-  if(!a.r){view(backBtn()+'<div class="sk" style="height:240px"></div>');try{a.r=await api('/api/miniapp/geocheck');}catch(e){a.r={error:e.message||T('error')};}if(!CUR||CUR.arg!==a)return;}
-  var x=a.r.texts||{title:geoLabel()},mode=geoMode(a.r,a.mode),svc=mode==='services',list=(svc?a.r.services:a.r.servers)||[],s=geoPicked(a.r,list,mode,a.id),hint=geoHint(a.r,x,mode),tabs=geoTabs(a.r);
-  var head=backBtn()+'<div class="h1" style="margin-top:8px">'+esc(x.title)+'</div>'+(hint?'<div class="hint">'+esc(hint)+'</div>':'');
-  if(tabs.length>1){
-    head+='<div class="gtabs">';
-    tabs.forEach(function(m){head+='<button class="gtab'+(m===mode?' on':'')+'" onclick="geoSwitch(\''+m+'\')">'+esc(geoTabName(m,x))+'</button>';});
-    head+='</div>';
-  }
-  if(mode==='table'){view(head+geoTableHTML(a.r.table));return;}
-  if(!list.length){view(head+'<div class="card empty">'+esc(a.r.error||x.none)+'</div>');return;}
+  if(!a.r){view(backBtn()+'<div class="sk" style="height:240px"></div>');try{a.r=await api('/api/miniapp/geocheck');}catch(e){a.r={error:geoErr(e)};}if(!CUR||CUR.arg!==a)return;}
+  GEO=a.r;
+  renderGeo(a);geoReady(geoMode(a.mode));
+};
+function renderGeo(a){
+  var x=GEO.texts||{title:geoLabel()},mode=geoMode(a.mode),svc=mode==='services',list=(svc?GEO.services:GEO.servers)||[],s=geoPicked(list,mode,a.id),hint=geoHint(x,mode);
+  var head=backBtn()+'<div class="h1" style="margin-top:8px">'+esc(x.title)+'</div>'+(hint?'<div class="hint">'+esc(hint)+'</div>':'')+geoWatchList(x)+geoTabsHTML(x,mode);
+  if(mode==='table'){view(head+geoTableHTML(GEO.table));return;}
+  if(geoScreen(mode)){view(dsplit(head+geoPicksHTML(T('do_reset')),geoAnswerHTML(mode)));return;}
+  if(!list.length){view(head+geoNote(GEO.error||x.none));return;}
   if(DESK&&!s)s=list[0];
   var pick='';
   var items=function(title,vs){
@@ -1230,34 +1259,33 @@ SCREENS.geo=async function(a){
         (!svc&&v.names.length>1?'<div class="s">'+v.names.slice(1).map(serverHTML).join(', ')+'</div>':'')+'</span>'+(svc&&v.count?'<span class="muted small">'+esc(v.count)+'</span>':'')+(v.marks?'<span class="gm">'+esc(v.marks)+'</span>':'')+CHEV+'</button>';});
     pick+='</div>';
   };
-  if(svc&&(a.r.sets||[]).length)items(x.pick_set,a.r.sets);
+  if(svc&&(GEO.sets||[]).length)items(x.pick_set,GEO.sets);
   if(list.length>1||pick)items(svc?x.pick_service:x.pick_server,list);
-  var report=s?(svc?geoService(s,x)+geoWatchHTML(s,x):geoReport(s,x)):'';
+  var report=s?(svc?geoService(s,x)+geoWatchHTML(s.id,x):geoReport(s,x)):'';
   if(DESK){view(pick?dsplit(head+pick,report):head+report);return;}
   view(s?(pick?backBtn():head)+report:head+pick);
-};
-async function geoWatchFlip(id,el){
-  haptic();busy(el,true);
-  try{await geoWatchSet(CUR.arg.r,id);rerender();}catch(e){busy(el,false);toast(e.message||T('error'),'err');}
 }
+function geoErr(e){return e.message||T('error');}
+function geoFail(e){toast(geoErr(e),'err');}
+function geoNote(t){return '<div class="card empty">'+esc(t)+'</div>';}
 function geoTips(s){return (s.stale?'<div class="hint">'+esc(s.stale)+'</div>':'')+(s.advice?'<div class="note gadv">'+serverHTML(s.advice)+'</div>':'');}
 function geoPick(id){var a=CUR.arg;if(DESK){haptic();a.id=id;rerender();return;}go('geo',{r:a.r,id:id,mode:a.mode});}
-function geoSwitch(mode){haptic();CUR.arg.mode=mode;CUR.arg.id='';rerender();}
+function geoSwitch(mode){haptic();CUR.arg.mode=mode;CUR.arg.id='';rerender();geoTabFocus();}
 function geoHead(name,note){return '<div class="geoh" style="margin-top:14px"><div class="h2">'+name+'</div>'+(note?'<div class="muted small" style="margin-top:2px">'+esc(note)+'</div>':'')+'</div>';}
 function geoState(r,html){html=html||esc(r.text);return '<span class="'+(r.tone?'badge gst '+r.tone:'muted')+'">'+html+'</span>';}
 function geoService(s,x){
   var h=geoHead((s.icon?'<span class="gi">'+esc(s.icon)+'</span> ':'')+esc(s.name),[s.count,s.checked].filter(Boolean).join(' · '))+geoTips(s);
-  if(!s.groups||!s.groups.length)return h+'<div class="card empty">'+esc(x.service_empty)+'</div>';
-  s.groups.forEach(function(g){
-    h+='<div class="sect">'+geoGroupHTML(g)+'</div><div class="list" style="margin-top:0">';
-    g.rows.forEach(function(r){h+='<div class="kv" style="align-items:center"><span class="k" style="color:var(--text)">'+serverHTML(r.name)+'</span><span class="v">'+geoState(r,geoRowCountry(r))+'</span></div>';});
-    h+='</div>';
-  });
-  return h;
+  return h+(s.groups&&s.groups.length?geoGroups(s.groups):geoNote(x.service_empty));
+}
+function geoGroups(groups,full){
+  return groups.map(function(g){
+    return '<div class="sect">'+geoGroupHTML(g)+'</div><div class="list geo" style="margin-top:0">'+
+      g.rows.map(function(r){return '<div class="kv" style="align-items:center"><span class="k" style="color:var(--text)">'+serverHTML(r.name)+'</span><span class="v">'+geoState(r,geoRowCountry(r,full))+'</span></div>';}).join('')+'</div>';
+  }).join('');
 }
 function geoReport(s,x){
   var h=geoHead(s.names.map(serverHTML).join(', '),s.checked)+geoTips(s);
-  if(!s.blocks||!s.blocks.length)return h+'<div class="card empty">'+esc(x.empty)+'</div>';
+  if(!s.blocks||!s.blocks.length)return h+geoNote(x.empty);
   s.blocks.forEach(function(b){
     h+='<div class="sect">'+esc(b.title)+'</div><div class="list" style="margin-top:0">';
     b.rows.forEach(function(r){

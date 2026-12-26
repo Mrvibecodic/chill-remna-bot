@@ -109,7 +109,7 @@ func (a *App) AdminWebGeoReport(ctx context.Context, node string) (model.AdminGe
 	if topo, _ := a.geoTopology(ctx, false); topo != nil {
 		for _, h := range topo.hosts {
 			name := geoHostName(h)
-			if h.Disabled || h.Hidden || name == "" || slices.Contains(out.Hosts, name) {
+			if name == "" || slices.Contains(out.Hosts, name) {
 				continue
 			}
 			if exits, _ := geoHostExits(cfg, topo, h); slices.Contains(exits, node) {
@@ -201,9 +201,16 @@ func (a *App) AdminWebGeoCheck(ctx context.Context) model.AdminWebGeoCheck {
 	reports := a.geoReports(ctx)
 	out := model.AdminWebGeoCheck{GeoCheckConfig: a.geoCfg(), Catalog: geoCatalog(lang, reports), Nodes: []model.AdminGeoNode{}}
 	out.Services = geoServiceCatalog(lang, out.GeoCheckConfig, reports)
-	out.Checkable, out.SetNames = geoCheckable(lang, out.GeoCheckConfig, reports), map[string]string{}
+	out.Sources, out.Hosts, out.Countries = []model.AdminGeoSource{}, []model.AdminGeoItem{}, geoSeenCountries(lang, reports)
+	for _, s := range geoSources(lang, out.GeoCheckConfig, reports) {
+		out.Sources = append(out.Sources, model.AdminGeoSource{AdminGeoItem: model.AdminGeoItem{ID: s.id, Name: s.title}, Base: s.base, Checks: s.checks})
+	}
+	out.SetNames, out.StandardScreens = map[string]string{}, model.GeoDefaultScreens()
 	for _, s := range model.GeoDefaultSets() {
 		out.SetNames[s.ID] = geoSetTitle(lang, s)
+	}
+	for i, s := range out.StandardScreens {
+		out.StandardScreens[i].Name = geoScreenTitle(lang, s)
 	}
 	out.Running, out.Done, out.Total = a.geoProgress()
 	topo, err := a.geoTopology(ctx, false)
@@ -212,6 +219,7 @@ func (a *App) AdminWebGeoCheck(ctx context.Context) model.AdminWebGeoCheck {
 		return out
 	}
 	out.Unlinked = geoUnlinked(out.GeoCheckConfig, topo)
+	out.Hosts = geoHostItems(topo)
 	need := geoNeeded(out.GeoCheckConfig, topo.nodes)
 	for _, n := range topo.nodes {
 		r := reports[n.UUID]

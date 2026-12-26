@@ -135,7 +135,7 @@ func geoApp(t *testing.T) (*App, *fakeMsg, *geoPanel) {
 func geoServerNames(servers []geoServer) map[string][]string {
 	out := map[string][]string{}
 	for _, s := range servers {
-		out[s.exit] = s.names
+		out[s.exit] = s.names()
 	}
 	return out
 }

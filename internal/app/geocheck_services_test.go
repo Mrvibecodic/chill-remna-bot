@@ -46,10 +46,10 @@ func geoSpotify() ([]geoServer, map[string]model.GeoReport) {
 		"xx": report("2026-12-24T10:00:00Z", "", model.GeoStateUnknown),
 	}
 	return []geoServer{
-		{exit: "nl", names: []string{"🇳🇱 NL"}, report: reports["nl"]},
-		{exit: "de", names: []string{"🇩🇪 DE 1", "🇩🇪 <DE 2>"}, report: reports["de"]},
-		{exit: "ru", names: []string{"🇷🇺 RU"}, report: reports["ru"]},
-		{exit: "xx", names: []string{"XX"}, report: reports["xx"]},
+		{exit: "nl", hosts: geoHosts("🇳🇱 NL"), report: reports["nl"]},
+		{exit: "de", hosts: geoHosts("🇩🇪 DE 1", "🇩🇪 <DE 2>"), report: reports["de"]},
+		{exit: "ru", hosts: geoHosts("🇷🇺 RU"), report: reports["ru"]},
+		{exit: "xx", hosts: geoHosts("XX"), report: reports["xx"]},
 	}, reports
 }
 
@@ -152,10 +152,10 @@ func TestGeoMergeState(t *testing.T) {
 func TestGeoServiceTextFits(t *testing.T) {
 	servers, reports := geoSpotify()
 	for range 300 {
-		servers[0].names = append(servers[0].names, strings.Repeat("я", 30)+string(rune('а'+len(servers[0].names)%32))+strings.Repeat("ю", len(servers[0].names)/32))
+		servers[0].hosts = append(servers[0].hosts, geoHosts(strings.Repeat("я", 30)+string(rune('а'+len(servers[0].hosts)%32))+strings.Repeat("ю", len(servers[0].hosts)/32))...)
 	}
 	text := geoServiceText("ru", geoFind(t, newGeoBoard("ru", geoTestCfg(), reports, servers).serviceList(), "spotify"))
-	if n := len([]rune(text)); n > 4096 || !strings.Contains(text, "…и ещё серверов: ") {
+	if n := len([]rune(text)); n > 4096 || !strings.Contains(text, "…и ещё: ") {
 		t.Fatalf("длина %d", n)
 	}
 }
@@ -180,6 +180,23 @@ func TestGeoViewUpgrade(t *testing.T) {
 	if !g.Valid() || !slices.Equal(g.View.Modes, model.GeoModes) || !slices.Equal(g.Blocks, []string{"country", "services"}) || g.Days != 3 {
 		t.Fatalf("%+v", g)
 	}
+	// Подбор включается сам, только если все сервисы и так на виду. Прежняя сборка
+	// забывает экраны, но не их коды в видах.
+	for modes, tc := range map[string]struct{ blocks, want string }{
+		`"servers"`:           {`"ai","access","services"`, "servers find"},
+		`"servers","s1"`:      {`"ai"`, "servers"},
+		`"find","s1","works"`: {`"ai","access","services"`, "find works"},
+		`"s1"`:                {`"ai"`, "services"},
+	} {
+		old, err := model.ConfigFromJSON([]byte(`{"geocheck":{"enabled":true,"days":3,"init":true,"blocks":[` + tc.blocks + `],"view":{"group":"country","columns":2,"modes":[` + modes + `]}}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		old.NormalizeGeoCheck()
+		if got := strings.Join(old.GeoCheck.View.Modes, " "); got != tc.want || !old.GeoCheck.Valid() {
+			t.Errorf("%s: %q", modes, got)
+		}
+	}
 	g.Blocks = []string{"services", "country"}
 	cfg.GeoCheck = g
 	cfg.NormalizeGeoCheck()
@@ -189,6 +206,10 @@ func TestGeoViewUpgrade(t *testing.T) {
 	for name, edit := range map[string]func(*model.GeoCheckConfig){
 		"нет видов":        func(g *model.GeoCheckConfig) { g.View.Modes = nil },
 		"вид дважды":       func(g *model.GeoCheckConfig) { g.View.Modes = []string{"services", "services"} },
+		"экраны не заданы": func(g *model.GeoCheckConfig) { g.View.Screens = nil },
+		"экран таблицы":    func(g *model.GeoCheckConfig) { g.View.Screens[0].ID = "table" },
+		"экран без имени":  func(g *model.GeoCheckConfig) { g.View.Screens[1].ID = "s1" },
+		"чужой выбор":      func(g *model.GeoCheckConfig) { g.View.Screens[0].Pick = []string{"x"} },
 		"чужой вид":        func(g *model.GeoCheckConfig) { g.View.Modes = []string{"x"} },
 		"блок дважды":      func(g *model.GeoCheckConfig) { g.Blocks = []string{"ai", "ai"} },
 		"колонки":          func(g *model.GeoCheckConfig) { g.View.Columns = 9 },
@@ -226,7 +247,7 @@ func TestGeoLookFromBot(t *testing.T) {
 		t.Fatal("нет входа в «Вид для пользователя»")
 	}
 	tap("gadm:look")
-	for _, data := range []string{"gadm:mode:services", "gadm:first", "gadm:group", "gadm:hide:no", "gadm:cols", "gadm:svcs:0", "gadm:blocks", "gadm:btn", "tx:geo:0"} {
+	for _, data := range []string{"gadm:scr", "gadm:group", "gadm:hide:no", "gadm:cols", "gadm:svcs:0", "gadm:blocks", "gadm:btn", "tx:geo:0"} {
 		if !hasCallback(fm, data) {
 			t.Errorf("нет кнопки %s", data)
 		}
@@ -269,7 +290,7 @@ func TestGeoLookFromBot(t *testing.T) {
 	tap("gadm:in:ai:claude_access")
 	say("Клод")
 	tap("gadm:bu:services")
-	tap("gadm:first")
+	tap("gadm:scu:servers")
 	a.handleCallback(ctx, cb(geoUser, "geo:list"))
 	if !hasCallback(fm, "geo:v:"+geoDE) {
 		t.Fatalf("первым открылся не тот вид: %v", kbLabels(fm.lastKB))
@@ -286,9 +307,10 @@ func TestGeoLookFromBot(t *testing.T) {
 	}
 
 	// Последний вид не выключить; выключенный не открыть.
-	tap("gadm:mode:servers")
-	tap("gadm:mode:services")
-	if got := a.geoCfg().View.Modes; !slices.Equal(got, []string{"services"}) || !strings.Contains(fm.last(), "Вид для пользователя") {
+	tap("gadm:scf:find")
+	tap("gadm:scf:servers")
+	tap("gadm:scf:services")
+	if got := a.geoCfg().View.Modes; !slices.Equal(got, []string{"services"}) || !strings.Contains(fm.last(), "По сервисам") {
 		t.Fatalf("виды: %v, экран: %s", got, fm.last())
 	}
 	a.handleCallback(ctx, cb(geoUser, "geo:v:"+geoDE))
@@ -307,7 +329,14 @@ func TestGeoLookFromBot(t *testing.T) {
 	if a.geoShown(ctx) {
 		t.Fatal("показан раздел, в котором пусто")
 	}
-	tap("gadm:look")
+	tap("gadm:scf:find")
+	bare := a.geoCfg()
+	bare.Blocks = nil
+	if got := bare.ShownModes(); !slices.Equal(got, []string{"find"}) {
+		t.Fatalf("экрану конструктора блоки не нужны: %v", got)
+	}
+	tap("gadm:scf:find")
+	tap("gadm:scr")
 	if !strings.Contains(fm.last(), "сейчас не показывается") {
 		t.Fatalf("админ не предупреждён: %s", fm.last())
 	}

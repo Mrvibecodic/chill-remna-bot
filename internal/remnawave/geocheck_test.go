@@ -68,6 +68,9 @@ func TestGeoCheckReportBlocks(t *testing.T) {
 	if !json.Valid(r.Detail) || !strings.Contains(string(r.Detail), `"ipv4":"198.51.100.34"`) {
 		t.Errorf("полный отчёт: %.200s", r.Detail)
 	}
+	if r.IP != "198.51.100.34" {
+		t.Errorf("адрес: %q", r.IP)
+	}
 	for _, tc := range []struct {
 		block string
 		want  model.GeoItem
@@ -96,6 +99,23 @@ func TestGeoCheckReportBlocks(t *testing.T) {
 	// Опрос результата журнал запросов не засоряет.
 	if n := len(c.Logs()); n != 1 {
 		t.Errorf("в журнале %d запросов, ожидался один (запуск)", n)
+	}
+}
+
+// Внешний адрес — IPv4, а у ноды без него — IPv6. Отчёт без адреса годится.
+func TestGeoCheckIP(t *testing.T) {
+	for identity, want := range map[string]string{
+		`"identity":{"ipv4":"198.51.100.1","ipv6":"2001:db8::1"},`: "198.51.100.1",
+		`"identity":{"ipv4":"","ipv6":"2001:db8::1"},`:             "2001:db8::1",
+		`"identity":{"ipv4":null,"ipv6":"2001:db8::1"},`:           "2001:db8::1",
+		`"identity":null,`: "", ``: "",
+	} {
+		c := geoClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"response":{"isCompleted":true,"result":{"success":true,"rawReport":{` + identity + `"stash_checks":[{"id":"claude_access","name":"Claude","state":"available"}]}}}}`))
+		})
+		if r, _, err := c.GeoCheckResult(context.Background(), "1"); err != nil || r.IP != want {
+			t.Errorf("%s: %+v %v", identity, r, err)
+		}
 	}
 }
 

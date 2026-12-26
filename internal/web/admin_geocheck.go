@@ -14,6 +14,8 @@ type adminGeoCheckProvider interface {
 	AdminWebRunGeoCheck(context.Context) error
 	AdminWebGeoReport(ctx context.Context, node string) (model.AdminGeoReport, error)
 	AdminWebGeoPreview(context.Context) (AdminGeoPreview, error)
+	AdminWebGeoReputation(context.Context) (model.AdminGeoReputation, error)
+	AdminWebGeoFind(ctx context.Context, screen model.GeoScreen, sel MiniGeoSel) (MiniGeoFindDTO, error)
 	AdminWebGeoTexts(page int) ([]model.AdminWebTextItem, int, string)
 }
 
@@ -102,6 +104,52 @@ func (s *Server) handleAdminGeoPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, preview)
+}
+
+func (s *Server) handleAdminGeoReputation(w http.ResponseWriter, r *http.Request) {
+	if !s.adminRead(w, r) {
+		return
+	}
+	p, ok := adminProvider[adminGeoCheckProvider](s, w)
+	if !ok {
+		return
+	}
+	reputation, err := p.AdminWebGeoReputation(adminLangCtx(r))
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, reputation)
+}
+
+// adminGeoFindPath — предпросмотр экрана: он ничего не меняет и в журнал
+// действий не попадает.
+const adminGeoFindPath = "/api/admin/geocheck/find"
+
+// handleAdminGeoFind — экран конструктора вживую: Screen ещё не сохранён.
+func (s *Server) handleAdminGeoFind(w http.ResponseWriter, r *http.Request) {
+	if !s.adminWrite(w, r) {
+		return
+	}
+	data, err := readAllLimited(r, 256*1024)
+	var q struct {
+		Screen model.GeoScreen `json:"screen"`
+		Select MiniGeoSel      `json:"select"`
+	}
+	if err != nil || decodeAdminJSON(data, &q) != nil || !q.Screen.Valid() {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	p, ok := adminProvider[adminGeoCheckProvider](s, w)
+	if !ok {
+		return
+	}
+	dto, err := p.AdminWebGeoFind(adminLangCtx(r), q.Screen, q.Select)
+	if err != nil {
+		http.Error(w, "geocheck unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, dto)
 }
 
 func (s *Server) handleAdminGeoCheckRun(w http.ResponseWriter, r *http.Request) {

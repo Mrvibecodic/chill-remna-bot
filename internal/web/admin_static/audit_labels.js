@@ -85,8 +85,8 @@ const AUDIT_ACTIONS = [
   ['Баннеры', 'изменены', 'banners/{key}/image banners/{key}/reset sec:reset input:banner'],
   ['Emoji', 'изменены', 'emojis input:emoji'],
   ['Контакты', 'изменены', 'contacts ctc:clear input:ctc_group input:ctc_support'],
-  ['Геочек', 'изменены настройки', 'geocheck gadm:toggle gadm:b gadm:i gadm:set gadm:mode gadm:first gadm:group gadm:cols gadm:hide gadm:style gadm:bu gadm:bd ' +
-    'gadm:svh gadm:svt gadm:svu gadm:svd gadm:svr gadm:stt gadm:stx gadm:strst input:geo_days input:geo_name input:geo_icon'],
+  ['Геочек', 'изменены настройки', 'geocheck gadm:toggle gadm:b gadm:i gadm:set gadm:group gadm:cols gadm:hide gadm:style gadm:bu gadm:bd ' +
+    'gadm:svh gadm:svt gadm:svu gadm:svd gadm:svr gadm:stt gadm:stx gadm:strst gadm:scf gadm:scu gadm:scd gadm:scs gadm:sca gadm:scg gadm:scp gadm:sck gadm:sct gadm:scc gadm:scx gadm:scrst input:geo_days input:geo_name input:geo_icon'],
   ['Геочек', 'запущена проверка нод', 'geocheck/run gadm:run'],
   ['Устройства', 'изменены настройки', 'devices devadm:list devadm:platform devadm:model devadm:ua devadm:hwid devadm:dates'],
   ['Правовые тексты', 'изменены', 'legal leg:menu leg:buy leg:start leg:pay input:leg_terms_text input:leg_terms_url input:leg_privacy_text input:leg_privacy_url'],

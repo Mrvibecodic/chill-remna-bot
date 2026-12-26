@@ -2,6 +2,7 @@ package remnawave
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -108,7 +109,7 @@ func (c *Client) GeoCheckResult(ctx context.Context, jobID string) (report *mode
 	if !geoConclusive(blocks) {
 		return nil, true, errors.New("нода не смогла проверить ни одного сервиса")
 	}
-	return &model.GeoReport{Blocks: blocks, Detail: geoDetail(r.Result.Report)}, true, nil
+	return &model.GeoReport{Blocks: blocks, IP: full.ip(), Detail: geoDetail(r.Result.Report)}, true, nil
 }
 
 // geoDetailMax — предел полного отчёта; обычный — около 40 КБ.
@@ -156,6 +157,10 @@ func geoCheckHTTP(resp *http.Response) error {
 
 // geoReport — нужное из отчёта утилиты geocheck (schema 1).
 type geoReport struct {
+	Identity struct {
+		IPv4 string `json:"ipv4"`
+		IPv6 string `json:"ipv6"`
+	} `json:"identity"`
 	Consensus map[string][]struct {
 		Code    string  `json:"code"`
 		Percent float64 `json:"percent"`
@@ -191,6 +196,9 @@ type geoReport struct {
 		} `json:"targets"`
 	} `json:"connectivity"`
 }
+
+// ip — внешний адрес ноды.
+func (r *geoReport) ip() string { return cmp.Or(r.Identity.IPv4, r.Identity.IPv6) }
 
 type geoCheck struct {
 	ID   string         `json:"id"`

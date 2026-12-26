@@ -47,6 +47,8 @@ type MiniProvider interface {
 	MiniGeo(ctx context.Context, tgID int64) MiniGeoDTO
 	// MiniGeoWatch включает или выключает уведомления о сервисе.
 	MiniGeoWatch(ctx context.Context, tgID int64, service string, on bool) MiniActionDTO
+	// MiniGeoFind — ответ экрана конструктора на выбор человека.
+	MiniGeoFind(ctx context.Context, tgID int64, sel MiniGeoSel) MiniGeoFindDTO
 
 	// MiniTrial activates the free trial (mirrors the chat trial flow).
 	MiniTrial(ctx context.Context, tgID int64) MiniActionDTO
@@ -527,8 +529,9 @@ const (
 // MiniGeoDTO — экран «Сервисы и страны»: серверы человека и что видят на них
 // сервисы. Error — панель не ответила.
 type MiniGeoDTO struct {
-	// Modes — виды раздела в порядке показа: model.GeoMode*.
+	// Modes — виды раздела в порядке показа: model.GeoMode* и коды Screens.
 	Modes    []string            `json:"modes"`
+	Screens  []MiniGeoTabDTO     `json:"screens,omitempty"`
 	Servers  []MiniGeoServerDTO  `json:"servers"`
 	Services []MiniGeoServiceDTO `json:"services"`
 	// Sets — подборки сервисов, показаны так же, как сервис.
@@ -536,9 +539,64 @@ type MiniGeoDTO struct {
 	// Table — сервисы и серверы одной таблицей, для широкого экрана.
 	Table *MiniGeoTableDTO `json:"table,omitempty"`
 	// Marks — что значат метки у серверов.
-	Marks string          `json:"marks,omitempty"`
-	Texts MiniGeoTextsDTO `json:"texts"`
-	Error string          `json:"error,omitempty"`
+	Marks string `json:"marks,omitempty"`
+	// Watch — «Мои сервисы»: за чем можно следить; нет — следить нельзя.
+	Watch []MiniGeoWatchDTO `json:"watch,omitempty"`
+	Texts MiniGeoTextsDTO   `json:"texts"`
+	Error string            `json:"error,omitempty"`
+}
+
+// MiniGeoTabDTO — экран конструктора в списке видов.
+type MiniGeoTabDTO struct {
+	ID   string `json:"id"`
+	Icon string `json:"icon,omitempty"`
+	Name string `json:"name"`
+}
+
+// MiniGeoWatchDTO — источник, об изменениях которого можно сообщать; On — уже
+// сообщается.
+type MiniGeoWatchDTO struct {
+	MiniGeoTabDTO
+	On bool `json:"on"`
+}
+
+// MiniGeoSel — выбор человека на экране конструктора: ключи из MiniGeoPickDTO,
+// пусто — «любой».
+type MiniGeoSel struct {
+	Screen  string `json:"screen"`
+	Server  string `json:"server"`
+	Source  string `json:"source"`
+	Country string `json:"country"`
+}
+
+// MiniGeoFindDTO — экран конструктора: из чего выбирать и ответ.
+type MiniGeoFindDTO struct {
+	MiniGeoTabDTO
+	Picks  []MiniGeoPickDTO  `json:"picks"`
+	Groups []MiniGeoGroupDTO `json:"groups"`
+	// Note — вместо ответа или после него: ничего не нашлось, нужно выбрать,
+	// показано не всё.
+	Note string `json:"note,omitempty"`
+	// Source — единственный источник ответа: за ним можно следить.
+	Source  string `json:"source,omitempty"`
+	Checked string `json:"checked,omitempty"`
+	Stale   string `json:"stale,omitempty"`
+	Advice  string `json:"advice,omitempty"`
+}
+
+// MiniGeoPickDTO — один выбор: Dim — model.GeoDim*, Any — слова для «любой»,
+// Value — ключ выбранного, пусто — любой.
+type MiniGeoPickDTO struct {
+	Dim     string             `json:"dim"`
+	Title   string             `json:"title"`
+	Any     string             `json:"any"`
+	Value   string             `json:"value"`
+	Options []MiniGeoOptionDTO `json:"options"`
+}
+
+type MiniGeoOptionDTO struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
 }
 
 // MiniGeoTableDTO — таблица «сервисы × серверы»: ячеек в строке столько же,
@@ -579,6 +637,8 @@ type MiniGeoTextsDTO struct {
 	PickSet      string `json:"pick_set"`
 	WatchOn      string `json:"watch_on"`
 	WatchOff     string `json:"watch_off"`
+	WatchTitle   string `json:"watch_title"`
+	WatchHint    string `json:"watch_hint"`
 }
 
 // MiniGeoServiceDTO — сервис и серверы, разложенные по группам. Title — всё
@@ -595,10 +655,8 @@ type MiniGeoServiceDTO struct {
 	Total   int    `json:"total"`
 	Checked string `json:"checked"`
 	// Stale — предупреждение о давней проверке, Advice — какой сервер включить.
-	Stale  string `json:"stale,omitempty"`
-	Advice string `json:"advice,omitempty"`
-	// Watch — человек следит за сервисом; nil — следить нельзя.
-	Watch  *bool             `json:"watch,omitempty"`
+	Stale  string            `json:"stale,omitempty"`
+	Advice string            `json:"advice,omitempty"`
 	Groups []MiniGeoGroupDTO `json:"groups"`
 }
 
@@ -606,7 +664,6 @@ type MiniGeoServiceDTO struct {
 // отвечает одинаково (Title).
 type MiniGeoGroupDTO struct {
 	Title   string          `json:"title,omitempty"`
-	Tone    string          `json:"tone,omitempty"`
 	Country *MiniCountryDTO `json:"country,omitempty"`
 	Rows    []MiniGeoRowDTO `json:"rows"`
 }
@@ -926,6 +983,17 @@ func (s *Server) handleMiniGeo(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	writeJSON(w, http.StatusOK, s.mini.MiniGeo(ctx, id))
+}
+
+func (s *Server) handleMiniGeoFind(w http.ResponseWriter, r *http.Request) {
+	id, _, ok := s.miniGuard(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	q := r.URL.Query()
+	writeJSON(w, http.StatusOK, s.mini.MiniGeoFind(ctx, id, MiniGeoSel{Screen: q.Get("screen"), Server: q.Get("server"), Source: q.Get("source"), Country: q.Get("country")}))
 }
 
 func (s *Server) handleMiniGeoWatch(w http.ResponseWriter, r *http.Request) {

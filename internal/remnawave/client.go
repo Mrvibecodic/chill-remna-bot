@@ -1492,6 +1492,7 @@ func (c *Client) ListSquadsFull(ctx context.Context) ([]SquadFull, error) {
 // human-readable remark (the flag emoji plus the country name), the inbound it
 // exposes, and which internal squads the panel serves it to.
 type Host struct {
+	UUID        string
 	Remark      string
 	InboundUUID string
 	// ExcludedSquads — список исключённых сквадов панелей до 3.4.0.
@@ -1567,6 +1568,7 @@ func (c *Client) ListHosts(ctx context.Context) ([]Host, error) {
 	}
 	var env struct {
 		Response []struct {
+			UUID    string `json:"uuid"`
 			Remark  string `json:"remark"`
 			Inbound struct {
 				ConfigProfileInboundUUID string `json:"configProfileInboundUuid"`
@@ -1591,6 +1593,7 @@ func (c *Client) ListHosts(ctx context.Context) ([]Host, error) {
 	out := make([]Host, 0, len(env.Response))
 	for _, h := range env.Response {
 		out = append(out, Host{
+			UUID:           h.UUID,
 			Remark:         h.Remark,
 			InboundUUID:    h.Inbound.ConfigProfileInboundUUID,
 			ExcludedSquads: h.ExcludedInternalSquads,

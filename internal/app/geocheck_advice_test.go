@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -26,7 +28,52 @@ func geoExit(id, name string, risk int, states map[string]string) geoServer {
 		block, item, _ := strings.Cut(key, ":")
 		r.Blocks[block] = append(r.Blocks[block], model.GeoItem{ID: item, State: state})
 	}
-	return geoServer{exit: id, names: []string{name}, report: r}
+	return geoServer{exit: id, hosts: geoHosts(name), report: r}
+}
+
+// geoOffline — серверы выхода и не на связи ли хотя бы один путь к каждому.
+func geoOffline(s geoServer) map[string]bool {
+	out := map[string]bool{}
+	for _, h := range s.hosts {
+		out[h.name] = out[h.name] || h.off
+	}
+	return out
+}
+
+func geoHosts(names ...string) []geoHost {
+	var out []geoHost
+	for _, n := range names {
+		out = append(out, geoHost{id: "h-" + n, name: n})
+	}
+	return out
+}
+
+// geoSrc — вид источника в данных веб-админки; «нет» — его там нет.
+func geoSrc(d model.AdminWebGeoCheck, id string) string {
+	for _, s := range d.Sources {
+		switch {
+		case s.ID != id:
+		case s.Base:
+			return "base"
+		case s.Checks:
+			return "checks"
+		default:
+			return ""
+		}
+	}
+	return "нет"
+}
+
+// geoOn — отметка «Мои сервисы»: «да», «нет» или «—», если следить нельзя.
+func geoOn(dto web.MiniGeoDTO, id string) string {
+	for _, w := range dto.Watch {
+		if w.ID == id && w.On {
+			return "да"
+		} else if w.ID == id {
+			return "нет"
+		}
+	}
+	return "—"
 }
 
 func geoReportsOf(servers []geoServer) map[string]model.GeoReport {
@@ -60,7 +107,7 @@ func TestGeoAdvice(t *testing.T) {
 		"не всё известно":     {[]geoNamed{n("A", gNo, 0, false), n("B", gUnk, 0, false)}, ""},
 		"рабочий не на связи": {[]geoNamed{n("A", gNo, 0, false), n("B", gYes, 0, true)}, ""},
 	} {
-		if got := geoBoardOf(geoTestCfg(), nil).advice(tc.in); got != tc.want {
+		if got := geoBoardOf(geoTestCfg(), nil).advice(tc.in, true); got != tc.want {
 			t.Errorf("%s: %q", title, got)
 		}
 	}
@@ -289,7 +336,7 @@ func TestGeoSetsAdmin(t *testing.T) {
 		t.Fatalf("подсказки: %+v", v)
 	}
 	dto := a.MiniGeo(ctx, geoUser)
-	if dto.Table != nil || dto.Services[0].Watch != nil || dto.Services[0].Advice != "" || dto.Sets[0].Advice != "" {
+	if dto.Table != nil || dto.Watch != nil || dto.Services[0].Advice != "" || dto.Sets[0].Advice != "" {
 		t.Fatalf("выключенное показано: %+v", dto)
 	}
 
@@ -299,8 +346,9 @@ func TestGeoSetsAdmin(t *testing.T) {
 	if err := a.AdminWebSetGeoCheck(ctx, g); !errors.Is(err, errGeoInvalid) || len(a.geoCfg().View.Sets) != 3 {
 		t.Fatalf("подборки потеряны: %v", err)
 	}
-	if d := a.AdminWebGeoCheck(ctx); !slices.Contains(d.Checkable, "netflix") || slices.Contains(d.Checkable, "steam") || slices.Contains(d.Checkable, "api_openai") || d.SetNames["ai"] == "" {
-		t.Fatalf("веб-админка: %+v %+v", d.Checkable, d.SetNames)
+	if d := a.AdminWebGeoCheck(ctx); geoSrc(d, "netflix") != "checks" || geoSrc(d, "steam") != "" || geoSrc(d, "geoip:maxmind") != "base" || geoSrc(d, "api_openai") != "нет" ||
+		d.SetNames["ai"] == "" || len(d.StandardScreens) != 4 || d.StandardScreens[0].Name != "🔎 Подбор сервера" || len(d.Hosts) == 0 || len(d.Countries) == 0 {
+		t.Fatalf("веб-админка: %+v %+v %+v %+v", d.Sources, d.Hosts, d.Countries, d.StandardScreens)
 	}
 }
 
@@ -382,7 +430,7 @@ func TestGeoOfflineServers(t *testing.T) {
 	cfg := a.geoCfg()
 	cfg.Exits = map[string]string{geoRU + "/ib-ru-de": geoDE}
 	for _, s := range geoServers(cfg, topo, a.geoReports(ctx), []string{"sq-all"}) {
-		if s.exit == geoDE && !s.off["🇷🇺 → 🇩🇪 Мост <1>"] {
+		if s.exit == geoDE && !geoOffline(s)["🇷🇺 → 🇩🇪 Мост <1>"] {
 			t.Error("мост без выхода советуется")
 		}
 	}
@@ -400,7 +448,7 @@ func TestGeoOfflineServers(t *testing.T) {
 		}
 	}
 	for _, s := range geoServers(cfg, &same, a.geoReports(ctx), []string{"sq-all"}) {
-		if s.exit == geoNL && !s.off["🇳🇱 Нидерланды"] {
+		if s.exit == geoNL && !geoOffline(s)["🇳🇱 Нидерланды"] {
 			t.Error("советуется сервер, у которого работает не каждый путь")
 		}
 	}
@@ -409,10 +457,10 @@ func TestGeoOfflineServers(t *testing.T) {
 	}
 	servers := geoServers(a.geoCfg(), topo, a.geoReports(ctx), []string{"sq-all"})
 	for _, s := range servers {
-		for _, n := range s.names {
+		for n, off := range geoOffline(s) {
 			// Мост RU → NL выключен вместе со своей нодой.
-			if want := n != "🇳🇱 Нидерланды"; s.off[n] != want {
-				t.Errorf("%s: не на связи = %v", n, s.off[n])
+			if want := n != "🇳🇱 Нидерланды"; off != want {
+				t.Errorf("%s: не на связи = %v", n, off)
 			}
 		}
 	}
@@ -422,70 +470,198 @@ func TestGeoOfflineServers(t *testing.T) {
 }
 
 func TestGeoRemember(t *testing.T) {
-	report := func(claude, spotify string) model.GeoReport {
-		return geoExit("a", "A", 0, map[string]string{"ai:claude_access": claude, "access:spotify_signup": spotify}).report
+	// report — Claude, регистрация в Spotify и страны: Spotify, база MaxMind.
+	report := func(claude, signup, spotify, base string) model.GeoReport {
+		r := geoExit("a", "A", 0, map[string]string{"ai:claude_access": claude, "access:spotify_signup": signup}).report
+		if spotify != "" {
+			r.Blocks[model.GeoBlockServices] = []model.GeoItem{{ID: "spotify", Country: spotify}}
+		}
+		if base != "" {
+			r.Blocks[model.GeoBlockGeoIP] = []model.GeoItem{{ID: "maxmind", Country: base}}
+		}
+		return r
 	}
-	first := report(gYes, gNo)
-	if got := geoRemember(model.GeoReport{}, &first); len(got) != 0 {
-		t.Fatalf("первая проверка: %v", got)
+	words := func(changes []model.GeoChange) string {
+		var out []string
+		for _, c := range changes {
+			out = append(out, c.Item+" "+c.Was.State+c.Was.Country+">"+c.Now.State+c.Now.Country)
+		}
+		return strings.Join(out, "; ")
 	}
-	// Сбой проверки — не изменение, но и прежний ответ не забыт.
-	second := report(gUnk, gNo)
-	if got := geoRemember(first, &second); len(got) != 0 || second.Last["claude"] != gYes {
-		t.Fatalf("сбой: %v %v", got, second.Last)
+	// mixed — доступ и страна в одной строке.
+	mixed := func(state, country string) model.GeoReport {
+		return model.GeoReport{Blocks: map[string][]model.GeoItem{model.GeoBlockAI: {{ID: "claude_access", State: state, Country: country}}}}
 	}
-	third := report(gNo, gYes)
-	if got := geoRemember(second, &third); len(got) != 2 || got["claude"] != gNo || got["spotify"] != gYes {
-		t.Fatalf("изменения: %v", got)
+	prev := model.GeoReport{}
+	for _, step := range []struct {
+		name string
+		r    model.GeoReport
+		want string
+	}{
+		{"первая проверка", report(gYes, gNo, "de", "de"), ""},
+		{"сбой проверок — не изменение", report(gUnk, gNo, "", ""), ""},
+		{"известна только страна", report(gUnk, gUnk, "de", ""), ""},
+		{"прежнее не забыто", report(gNo, gYes, "nl", "nl"), "access:spotify_signup no>yes; ai:claude_access yes>no; geoip:maxmind de>nl; services:spotify de>nl"},
+		{"то же самое", report(gNo, gYes, "nl", "nl"), ""},
+		{"страна в той же строке", mixed(gUnk, "nl"), ""},
+		{"известна часть ответа", mixed(gUnk, "fr"), "ai:claude_access nl>fr"},
+		{"остальное не забыто", mixed(gYes, "fr"), "ai:claude_access no>yes"},
+	} {
+		if got := words(geoRemember(prev, &step.r)); got != step.want {
+			t.Errorf("%s: %q", step.name, got)
+		}
+		prev = step.r
+	}
+
+	// Страну ChatGPT узнать не удалось: страна из проверки доступа — не переезд.
+	gpt := func(country string) model.GeoReport {
+		r := model.GeoReport{Blocks: map[string][]model.GeoItem{model.GeoBlockAI: {{ID: "chatgpt_web", State: gYes, Country: "nl"}}}}
+		if country != "" {
+			r.Blocks[model.GeoBlockServices] = []model.GeoItem{{ID: "chatgpt", Country: country}}
+		}
+		return r
+	}
+	first, second, third := gpt("de"), gpt(""), gpt("de")
+	if got := words(geoRemember(first, &second)) + words(geoRemember(second, &third)); got != "" {
+		t.Errorf("страна из другой проверки: %q", got)
+	}
+
+	// Отчёт прежней сборки: под ключом last — строки, нового поля нет.
+	var old model.GeoReport
+	if err := json.Unmarshal([]byte(`{"blocks":{"ai":[{"id":"claude_access","n":"Claude","s":"yes"}]},"last":{"claude":"yes"}}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	now := report(gNo, gYes, "", "")
+	if got := words(geoRemember(old, &now)); got != "ai:claude_access yes>no" {
+		t.Errorf("после обновления: %q", got)
 	}
 }
 
+// geoDiffs — изменения для уведомлений: «нода строка было>стало», где ответ —
+// состояние или код страны.
+func geoDiffs(list ...string) geoChanges {
+	answer := func(s string) model.GeoAnswer {
+		if len(s) == 2 && s != gNo {
+			return model.GeoAnswer{Country: s}
+		}
+		return model.GeoAnswer{State: s}
+	}
+	out := geoChanges{}
+	for _, s := range list {
+		f := strings.Fields(s)
+		was, now, _ := strings.Cut(f[2], ">")
+		if out[f[0]] == nil {
+			out[f[0]] = map[string]model.GeoChange{}
+		}
+		out[f[0]][f[1]] = model.GeoChange{Item: f[1], Was: answer(was), Now: answer(now)}
+	}
+	return out
+}
+
 func TestGeoWatchText(t *testing.T) {
+	countries := func(s geoServer, spotify, base string) geoServer {
+		s.report.Blocks[model.GeoBlockServices] = []model.GeoItem{{ID: "spotify", Name: "Spotify", Country: spotify}}
+		s.report.Blocks[model.GeoBlockGeoIP] = []model.GeoItem{{ID: "maxmind", Name: "Max<Mind>", Country: base}}
+		return s
+	}
 	servers := []geoServer{
-		geoExit("a", "A", 0, map[string]string{"ai:claude_access": gNo, "access:netflix_access": gPart}),
-		geoExit("b", "<B>", 0, map[string]string{"ai:claude_access": gYes, "access:netflix_access": gYes}),
+		countries(geoExit("a", "A", 0, map[string]string{"ai:claude_access": gNo, "access:netflix_access": gPart, "access:spotify_signup": gYes}), "nl", "nl"),
+		countries(geoExit("b", "<B>", 0, map[string]string{"ai:claude_access": gYes, "access:netflix_access": gYes, "access:spotify_signup": gNo}), "nl", "nl"),
+		countries(geoExit("c", "C", 0, map[string]string{"ai:claude_access": gYes, "access:netflix_access": gYes, "access:spotify_signup": gYes}), "nl", "nl"),
 	}
-	changed := geoChanges{"a": {"claude": gNo, "netflix": gPart, "spotify": gNo}, "gone": {"claude": gNo}}
-	const want = `🔔 <b>Изменения в ваших сервисах</b>
+	// twin — сервер с двумя выходами: один закрылся, другой работает.
+	twin := []geoServer{
+		countries(geoExit("a", "Общий", 0, map[string]string{"ai:claude_access": gNo, "access:spotify_signup": gYes}), "nl", "nl"),
+		countries(geoExit("b", "Общий", 0, map[string]string{"ai:claude_access": gYes, "access:spotify_signup": gYes}), "de", "nl"),
+	}
+	blind := []geoServer{geoExit("a", "A", 0, map[string]string{"ai:claude_access": gUnk}), geoExit("b", "B", 0, map[string]string{"ai:claude_access": gNo})}
+	gpt := []geoServer{
+		geoExit("a", "A", 0, map[string]string{"ai:chatgpt_web": gYes, "ai:chatgpt_app": gYes}),
+		geoExit("b", "B", 0, map[string]string{"ai:chatgpt_web": gNo, "ai:chatgpt_app": gNo}),
+	}
+	const title = "🔔 <b>Изменения в ваших сервисах</b>\n\n"
+	bases := func(g *model.GeoCheckConfig) { g.View.Modes = []string{model.GeoModeServices, model.GeoScreenBases} }
+	for name, tc := range map[string]struct {
+		servers []geoServer
+		edit    func(*model.GeoCheckConfig)
+		changed geoChanges
+		want    string
+	}{
+		"пропал и ограничен": {servers, nil, geoDiffs("a ai:claude_access yes>no", "a access:netflix_access yes>partial", "gone ai:claude_access yes>no"),
+			title + "🚫 <b>Claude</b> больше не работает: A\n👉 Включите: <b>&lt;B&gt;</b>\n\n⚠️ <b>Netflix</b> теперь с ограничениями: A — только контент самого Netflix\n👉 Включите: <b>&lt;B&gt;</b>"},
+		"вернулся": {servers, nil, geoDiffs("b ai:claude_access no>yes"), title + "✅ <b>Claude</b> снова работает: &lt;B&gt;"},
+		"страна": {servers, nil, geoDiffs("a services:spotify de>nl", "c services:spotify de>nl"),
+			title + "🌍 <b>Spotify</b>: сменилась страна — A, C: 🇩🇪 Германия → 🇳🇱 Нидерланды"},
+		"вернулся с другой страной": {servers, nil, geoDiffs("a access:spotify_signup no>yes", "a services:spotify de>nl"),
+			title + "✅ <b>Spotify</b> снова работает: A\n🌍 <b>Spotify</b>: сменилась страна — A: 🇩🇪 Германия → 🇳🇱 Нидерланды"},
+		"пропавший о стране молчит": {servers, nil, geoDiffs("b access:spotify_signup yes>no", "b services:spotify de>nl"),
+			title + "🚫 <b>Spotify</b> больше не работает: &lt;B&gt;\n👉 Включите: <b>A</b>"},
+		"база": {servers, bases, geoDiffs("a geoip:maxmind de>nl"),
+			title + "🌍 <b>Max&lt;Mind&gt;</b>: сменилась страна — A: 🇩🇪 Германия → 🇳🇱 Нидерланды"},
+		"экран баз выключен": {servers, func(g *model.GeoCheckConfig) { g.View.Modes = []string{model.GeoModeServices} }, geoDiffs("a geoip:maxmind de>nl"), ""},
+		// «ChatGPT (приложение)» выключена в «Что показывать», а сайт не менялся.
+		"скрытая строка": {gpt, func(g *model.GeoCheckConfig) { g.Hidden = append(g.Hidden, "ai:chatgpt_app") }, geoDiffs("a ai:chatgpt_app no>yes", "b ai:chatgpt_app yes>no"), ""},
+		"блок доступа выключен": {servers, func(g *model.GeoCheckConfig) {
+			g.Blocks, g.View.Modes = []string{model.GeoBlockServices}, []string{model.GeoModeServices}
+		}, geoDiffs("b access:spotify_signup yes>no"), ""},
+		"блок выключен, а экран есть": {servers, func(g *model.GeoCheckConfig) {
+			g.Blocks, g.View.Modes = []string{model.GeoBlockServices}, []string{model.GeoModeServices, model.GeoScreenFind}
+		}, geoDiffs("b access:spotify_signup yes>no"), title + "🚫 <b>Spotify</b> больше не работает: &lt;B&gt;\n👉 Включите: <b>A</b>"},
+		"сейчас проверить не удалось": {blind, nil, geoDiffs("a ai:claude_access yes>no"), title + "🚫 <b>Claude</b> больше не работает: A\n😔 Сейчас не работает ни на одном вашем сервере"},
+		"видны обе строки":            {gpt, nil, geoDiffs("a ai:chatgpt_app no>yes"), title + "✅ <b>ChatGPT</b> снова работает: A"},
+		"скрытый сервис":              {servers, func(g *model.GeoCheckConfig) { g.View.Services = []model.GeoServiceView{{ID: "claude", Hidden: true}} }, geoDiffs("a ai:claude_access yes>no"), ""},
+		"закрыт один выход из двух": {twin, nil, geoDiffs("a ai:claude_access yes>no"),
+			title + "⚠️ <b>Claude</b> теперь с ограничениями: Общий — работает с ограничениями"},
+		"открылся один выход из двух": {twin, nil, geoDiffs("b ai:claude_access no>yes"),
+			title + "⚠️ <b>Claude</b> теперь с ограничениями: Общий — работает с ограничениями"},
+		"страна одного выхода из двух": {twin, nil, geoDiffs("a services:spotify de>nl"),
+			title + "🌍 <b>Spotify</b>: сменилась страна — Общий: 🇩🇪 Германия → 🇩🇪 Германия, 🇳🇱 Нидерланды"},
+	} {
+		cfg := geoTestCfg()
+		if tc.edit != nil {
+			tc.edit(&cfg)
+		}
+		if got := geoWatchText("ru", cfg, geoReportsOf(tc.servers), tc.servers, tc.changed); got != tc.want {
+			t.Errorf("%s:\n%s", name, got)
+		}
+	}
+}
 
-🚫 <b>Claude</b> больше не работает: A
-👉 Включите: <b>&lt;B&gt;</b>
-
-⚠️ <b>Netflix</b> теперь с ограничениями: A — только контент самого Netflix
-👉 Включите: <b>&lt;B&gt;</b>`
-	if got := geoBoardOf(geoTestCfg(), servers).watchText([]string{"claude", "netflix"}, changed); got != want {
-		t.Fatalf("уведомление:\n%s", got)
+// Следят за многим, и изменилось всё: сообщение влезает в предел Telegram, а
+// остальное сосчитано.
+func TestGeoWatchTextLimit(t *testing.T) {
+	var servers []geoServer
+	for _, id := range []string{"a", "b", "c", "d"} {
+		s := geoExit(id, strings.Repeat(id, 60), 0, nil)
+		for i := range 60 {
+			s.report.Blocks[model.GeoBlockServices] = append(s.report.Blocks[model.GeoBlockServices], model.GeoItem{ID: fmt.Sprintf("s%d", i), Name: fmt.Sprintf("Сервис %d", i), Country: "nl"})
+		}
+		servers = append(servers, s)
 	}
-	if got := geoBoardOf(geoTestCfg(), servers).watchText([]string{"claude"}, geoChanges{"b": {"claude": gYes}}); got != "🔔 <b>Изменения в ваших сервисах</b>\n\n✅ <b>Claude</b> снова работает: &lt;B&gt;" {
-		t.Fatalf("вернулся:\n%s", got)
+	var changed []string
+	for i := range 60 {
+		for _, s := range servers {
+			changed = append(changed, fmt.Sprintf("%s services:s%d de>nl", s.exit, i))
+		}
 	}
-	if got := geoBoardOf(geoTestCfg(), servers).watchText([]string{"spotify"}, changed); got != "" {
-		t.Fatalf("сервис, которого нет: %s", got)
-	}
-	// Для пользователя ничего не изменилось: строка, из-за которой состояние
-	// стало другим, выключена в «Что показывать».
-	if got := geoBoardOf(geoTestCfg(), servers).watchText([]string{"claude"}, geoChanges{"b": {"claude": gPart}}); got != "" {
-		t.Fatalf("изменение скрытой строки: %s", got)
-	}
-	// Сервис, который администратор скрыл, у пользователя не показывается —
-	// и писать о нём нечего.
-	hidden := geoTestCfg()
-	hidden.View.Services = []model.GeoServiceView{{ID: "claude", Hidden: true}}
-	if got := geoBoardOf(hidden, servers).watchText([]string{"claude"}, changed); got != "" {
-		t.Fatalf("скрытый сервис: %s", got)
+	text := geoWatchText("ru", geoTestCfg(), geoReportsOf(servers), servers, geoDiffs(changed...))
+	said := strings.Count(text, "сменилась страна")
+	if n := len([]rune(stripHTMLTags(text))); n > 4096 || said == 0 || !strings.HasSuffix(text, fmt.Sprintf("\n\n…и ещё: %d", 60-said)) {
+		t.Fatalf("знаков %d, названо %d: …%s", n, said, text[len(text)-200:])
 	}
 }
 
 func TestGeoWatch(t *testing.T) {
 	a, fm, p := geoApp(t)
 	ctx := context.Background()
+	tick := geoClock(t)
 	a.geoOnce(ctx)
 	a.handleCallback(ctx, cb(geoUser, "geo:list"))
 	if !hasCallback(fm, "geo:wl") {
 		t.Fatal("нет кнопки «Мои сервисы»")
 	}
 	a.handleCallback(ctx, cb(geoUser, "geo:wl"))
-	if !strings.Contains(fm.last(), "раз в 7 дн.") || !hasCallback(fm, "geo:wt:spotify") || hasCallback(fm, "geo:wt:steam") {
+	if !strings.Contains(fm.last(), "раз в 7 дн.") || !hasCallback(fm, "geo:wt:spotify") || !hasCallback(fm, "geo:wt:steam") || hasCallback(fm, "geo:wt:geoip:maxmind") {
 		t.Fatalf("список: %s %v", fm.last(), kbLabels(fm.lastKB))
 	}
 	a.handleCallback(ctx, cb(geoUser, "geo:wt:spotify"))
@@ -499,10 +675,21 @@ func TestGeoWatch(t *testing.T) {
 	if r := a.MiniGeoWatch(ctx, geoUser, "claude", true); !r.OK {
 		t.Fatalf("страница: %+v", r)
 	}
-	if list := a.MiniGeo(ctx, geoUser).Services; !*geoFind(t, list, "claude").Watch || *geoFind(t, list, "netflix").Watch || geoFind(t, list, "steam").Watch != nil {
-		t.Fatalf("страница: %+v", list)
+	// Только вид «по сервисам»: геобазы не видны, даже когда их блок включён.
+	was := a.geoCfg()
+	a.botCfg.GeoCheck.Blocks, a.botCfg.GeoCheck.View.Modes = model.GeoBlocks, []string{model.GeoModeServices}
+	if d := a.MiniGeo(ctx, geoUser); geoOn(d, "geoip:maxmind") != "—" {
+		t.Fatalf("базы без вида: %+v", d.Watch)
 	}
-	for _, bad := range []web.MiniActionDTO{a.MiniGeoWatch(ctx, geoUser, "steam", true), a.MiniGeoWatch(ctx, geoUser, "нет", true), a.MiniGeoWatch(ctx, -5, "claude", true)} {
+	a.botCfg.GeoCheck.View.Modes = model.GeoModes
+	if d := a.MiniGeo(ctx, geoUser); geoOn(d, "geoip:maxmind") != "нет" {
+		t.Fatalf("базы в виде «по серверам»: %+v", d.Watch)
+	}
+	a.botCfg.GeoCheck = was
+	if d := a.MiniGeo(ctx, geoUser); geoOn(d, "claude") != "да" || geoOn(d, "netflix") != "нет" || geoOn(d, "geoip:maxmind") != "—" {
+		t.Fatalf("страница: %+v", d.Watch)
+	}
+	for _, bad := range []web.MiniActionDTO{a.MiniGeoWatch(ctx, geoUser, "geoip:maxmind", true), a.MiniGeoWatch(ctx, geoUser, "нет", true), a.MiniGeoWatch(ctx, -5, "claude", true)} {
 		if bad.OK || bad.Error == "" {
 			t.Fatalf("принято лишнее: %+v", bad)
 		}
@@ -510,21 +697,13 @@ func TestGeoWatch(t *testing.T) {
 
 	pass := func(old, now string) string {
 		t.Helper()
-		p.mu.Lock()
-		if !strings.Contains(p.report, old) {
-			p.mu.Unlock()
-			t.Fatalf("в отчёте нет %s", old)
-		}
-		p.report = strings.Replace(p.report, old, now, 1)
-		p.mu.Unlock()
+		tick(time.Minute)
+		p.edit(t, old, now)
+		geoForce(a)
 		before := len(fm.texts)
-		a.geo.mu.Lock()
-		a.geo.forced = true
-		a.geo.mu.Unlock()
 		a.geoOnce(ctx)
 		return strings.Join(fm.texts[before:], "\n---\n")
 	}
-	const signupYes, signupNo = `"Spotify signup", "kind": "availability", "ipv4": {"value": "yes"}`, `"Spotify signup", "kind": "availability", "ipv4": {"value": "no"}`
 	if got := pass(signupYes, signupNo); strings.Count(got, "🔔") != 1 || !strings.Contains(got, "<b>Spotify</b> больше не работает") || !strings.Contains(got, "ни на одном вашем сервере") {
 		t.Fatalf("пропал: %q", got)
 	}
@@ -551,7 +730,9 @@ func TestGeoWatch(t *testing.T) {
 func TestGeoWatchPanelDown(t *testing.T) {
 	a, fm, p := geoApp(t)
 	ctx := context.Background()
+	tick := geoClock(t)
 	a.geoOnce(ctx)
+	tick(time.Minute)
 	a.handleCallback(ctx, cb(geoUser, "geo:w:claude"))
 	st, _ := a.geoStore()
 	before := len(fm.texts)

@@ -78,13 +78,17 @@ type geoTopo struct {
 // geoStore — хранилище отчётов.
 type geoStore interface {
 	ListGeoReports(ctx context.Context) ([]model.GeoReport, error)
-	SaveGeoReport(ctx context.Context, r *model.GeoReport) error
+	SaveGeoReport(ctx context.Context, r *model.GeoReport, points ...model.GeoPoint) error
 	SaveGeoFailure(ctx context.Context, nodeUUID, at, reason string) error
 	GeoReportDetail(ctx context.Context, nodeUUID string) (json.RawMessage, error)
 	DeleteGeoReport(ctx context.Context, nodeUUID string) error
 	ListGeoWatch(ctx context.Context, tgID int64) ([]string, error)
-	SetGeoWatch(ctx context.Context, tgID int64, service string, on bool) error
-	GeoWatchers(ctx context.Context) (map[int64][]string, error)
+	SetGeoWatch(ctx context.Context, tgID int64, source string, on bool, at string) error
+	GeoWatchers(ctx context.Context) (map[int64]map[string]string, error)
+	ListGeoPoints(ctx context.Context, limit int) (map[string][]model.GeoPoint, error)
+	UnsentGeoPoints(ctx context.Context) ([]model.GeoPoint, error)
+	MarkGeoSent(ctx context.Context, upTo string) error
+	SetGeoSeen(ctx context.Context, tgID int64, upTo string) error
 }
 
 func (a *App) geoStore() (geoStore, bool) {
@@ -115,6 +119,11 @@ func cloneGeoCfg(g model.GeoCheckConfig) model.GeoCheckConfig {
 	v.Sets = slices.Clone(v.Sets)
 	for i := range v.Sets {
 		v.Sets[i].Services = slices.Clone(v.Sets[i].Services)
+	}
+	v.Screens = slices.Clone(v.Screens)
+	for i := range v.Screens {
+		s := &v.Screens[i]
+		s.Sources, s.Servers, s.Countries, s.Pick = slices.Clone(s.Sources), slices.Clone(s.Servers), slices.Clone(s.Countries), slices.Clone(s.Pick)
 	}
 	return g
 }
@@ -343,15 +352,16 @@ func geoDue(r model.GeoReport, days int, now time.Time) bool {
 // geoOnce — один проход и сообщения тем, кого касаются изменения. Проверка к
 // этому времени закончена: «Проверить сейчас» во время рассылки не теряется.
 func (a *App) geoOnce(ctx context.Context) {
-	a.geoNotifyWatchers(ctx, a.geoPass(ctx))
+	a.geoPass(ctx)
+	a.geoNotifyWatchers(ctx)
 }
 
 // geoPass проверяет ноды, чей срок подошёл.
-func (a *App) geoPass(ctx context.Context) geoChanges {
+func (a *App) geoPass(ctx context.Context) {
 	a.geo.mu.Lock()
 	if a.geo.running {
 		a.geo.mu.Unlock()
-		return nil
+		return
 	}
 	force := a.geo.forced
 	a.geo.running, a.geo.done, a.geo.total = true, 0, 0
@@ -366,7 +376,7 @@ func (a *App) geoPass(ctx context.Context) geoChanges {
 	st, ok := a.geoStore()
 	panel := a.panelClient()
 	if !ok || panel == nil || a.paused() || (!cfg.Enabled && !force) {
-		return nil
+		return
 	}
 	topo, err := a.geoTopology(ctx, true)
 	a.geo.mu.Lock()
@@ -377,12 +387,16 @@ func (a *App) geoPass(ctx context.Context) geoChanges {
 	a.geo.mu.Unlock()
 	if err != nil {
 		a.log.Warn("геочек: список нод", "err", err)
-		return nil
+		return
 	}
 	reports := a.geoReports(ctx)
+	if reports == nil {
+		// Без прежних отчётов не понять, что изменилось.
+		return
+	}
 	known := map[string]bool{}
 	need := geoNeeded(cfg, topo.nodes)
-	now := time.Now().UTC()
+	now := geoNow().UTC()
 	var due []remnawave.Node
 	for _, n := range topo.nodes {
 		known[n.UUID] = true
@@ -393,10 +407,11 @@ func (a *App) geoPass(ctx context.Context) geoChanges {
 	for id := range reports {
 		if !known[id] {
 			a.geoWrite(func() error { return st.DeleteGeoReport(ctx, id) })
+			a.geoDropReports()
 		}
 	}
 	if len(due) == 0 {
-		return nil
+		return
 	}
 	a.geo.mu.Lock()
 	a.geo.total = len(due)
@@ -408,7 +423,6 @@ func (a *App) geoPass(ctx context.Context) geoChanges {
 		mu   sync.Mutex
 		// refused — отказ, общий для всех нод: старая панель или нет прав.
 		refused error
-		changed = geoChanges{}
 	)
 	for _, n := range due {
 		slot <- struct{}{}
@@ -433,18 +447,10 @@ func (a *App) geoPass(ctx context.Context) geoChanges {
 				refused = err
 				mu.Unlock()
 			}
-			if err == nil {
-				if diff := geoRemember(reports[n.UUID], report); len(diff) > 0 {
-					mu.Lock()
-					changed[n.UUID] = diff
-					mu.Unlock()
-				}
-			}
-			a.geoSave(ctx, st, n, report, err)
+			a.geoSave(ctx, st, n, reports[n.UUID], report, err)
 		}()
 	}
 	wg.Wait()
-	return changed
 }
 
 // geoCheckNode проверяет одну ноду и ждёт отчёта.
@@ -477,17 +483,19 @@ func (a *App) geoCheckNode(ctx context.Context, panel *remnawave.Client, n remna
 	}
 }
 
-// geoSave записывает итог проверки ноды.
-func (a *App) geoSave(ctx context.Context, st geoStore, n remnawave.Node, report *model.GeoReport, cause error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+// geoSave записывает итог проверки ноды; prev — её прошлый отчёт.
+func (a *App) geoSave(ctx context.Context, st geoStore, n remnawave.Node, prev model.GeoReport, report *model.GeoReport, cause error) {
+	now := geoNow().UTC().Format(time.RFC3339)
 	a.geoWrite(func() error {
 		if cause != nil {
 			a.log.Warn("геочек: нода не проверена", "node", n.Name, "err", cause)
 			return st.SaveGeoFailure(ctx, n.UUID, now, truncRunes(strings.TrimSpace(cause.Error()), geoErrMax))
 		}
 		report.NodeUUID, report.CheckedAt = n.UUID, now
-		return st.SaveGeoReport(ctx, report)
+		changes := geoRemember(prev, report)
+		return st.SaveGeoReport(ctx, report, geoPoints(prev, *report, changes)...)
 	})
+	a.geoDropReports()
 	a.geo.mu.Lock()
 	a.geo.done++
 	a.geo.mu.Unlock()
@@ -495,13 +503,14 @@ func (a *App) geoSave(ctx context.Context, st geoStore, n remnawave.Node, report
 
 // geoWrite — запись в базу, которая не пересекается с восстановлением: на
 // время ожидания ноды работа не держится, иначе восстановление ждало бы её.
-func (a *App) geoWrite(write func() error) {
+func (a *App) geoWrite(write func() error) (ok bool) {
 	if !a.enterWork() {
-		return
+		return false
 	}
 	defer a.leaveWork()
 	if err := write(); err != nil {
 		a.log.Warn("геочек: запись", "err", err)
+		return false
 	}
-	a.geoDropReports()
+	return true
 }

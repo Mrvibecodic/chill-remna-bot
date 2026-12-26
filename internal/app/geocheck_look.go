@@ -22,39 +22,20 @@ func geoGroupName(lang, group string) string {
 	return i18n.T(lang, "geoadm.group_country")
 }
 
-func geoModeName(lang, mode string) string {
-	if mode == model.GeoModeServers {
-		return i18n.T(lang, "geoadm.mode_servers")
-	}
-	return i18n.T(lang, "geoadm.mode_services")
-}
-
 func (a *App) showGeoLook(ctx context.Context, chatID int64) {
-	lang, cfg := a.lang(chatID), a.geoCfg()
-	v := cfg.View
-	var modes []models.InlineKeyboardButton
-	for _, m := range model.GeoModes {
-		modes = append(modes, btn(geoMark(slices.Contains(v.Modes, m))+geoModeName(lang, m), "gadm:mode:"+m))
-	}
-	rows := [][]models.InlineKeyboardButton{modes}
-	if len(v.Modes) > 1 {
-		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_first", geoModeName(lang, v.Modes[0])), "gadm:first")})
-	}
-	rows = append(rows,
-		[]models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_group", geoGroupName(lang, v.Group)), "gadm:group")},
-		[]models.InlineKeyboardButton{btn(geoMark(!v.HideNo)+i18n.T(lang, "geoadm.btn_no"), "gadm:hide:no")},
-		[]models.InlineKeyboardButton{btn(geoMark(!v.HideUnknown)+i18n.T(lang, "geoadm.btn_unknown"), "gadm:hide:unknown")},
-		[]models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_cols", v.Columns), "gadm:cols")},
-		[]models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_services"), "gadm:svcs:0"), btn(i18n.T(lang, "geoadm.btn_blocks_short"), "gadm:blocks")},
-		[]models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_sets"), "gadm:sets"), btn(i18n.T(lang, "geoadm.btn_hints"), "gadm:hints")},
-		[]models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_button"), "gadm:btn")},
-		[]models.InlineKeyboardButton{btn(i18n.T(lang, "geoadm.btn_texts"), "tx:geo:0")},
-		geoBack(lang, "menu:geo"))
-	text := i18n.T(lang, "geoadm.look_title")
-	if len(cfg.ShownModes()) < len(v.Modes) {
-		text += "\n\n" + i18n.T(lang, "geoadm.look_no_blocks")
-	}
-	a.sendIfaceKB(ctx, chatID, text, rows)
+	lang, v := a.lang(chatID), a.geoCfg().View
+	a.sendIfaceKB(ctx, chatID, i18n.T(lang, "geoadm.look_title"), [][]models.InlineKeyboardButton{
+		{btn(i18n.T(lang, "geoadm.btn_screens"), "gadm:scr")},
+		{btn(i18n.T(lang, "geoadm.btn_group", geoGroupName(lang, v.Group)), "gadm:group")},
+		{btn(geoMark(!v.HideNo)+i18n.T(lang, "geoadm.btn_no"), "gadm:hide:no")},
+		{btn(geoMark(!v.HideUnknown)+i18n.T(lang, "geoadm.btn_unknown"), "gadm:hide:unknown")},
+		{btn(i18n.T(lang, "geoadm.btn_cols", v.Columns), "gadm:cols")},
+		{btn(i18n.T(lang, "geoadm.btn_services"), "gadm:svcs:0"), btn(i18n.T(lang, "geoadm.btn_blocks_short"), "gadm:blocks")},
+		{btn(i18n.T(lang, "geoadm.btn_sets"), "gadm:sets"), btn(i18n.T(lang, "geoadm.btn_hints"), "gadm:hints")},
+		{btn(i18n.T(lang, "geoadm.btn_button"), "gadm:btn")},
+		{btn(i18n.T(lang, "geoadm.btn_texts"), "tx:geo:0")},
+		geoBack(lang, "menu:geo"),
+	})
 }
 
 // onGeoLook — действия раздела «Вид для пользователя».
@@ -66,17 +47,6 @@ func (a *App) onGeoLook(ctx context.Context, chatID int64, action, arg string) {
 	switch action {
 	case "look":
 		a.showGeoLook(ctx, chatID)
-	case "mode":
-		if slices.Contains(model.GeoModes, arg) {
-			look(func(v *model.GeoView) {
-				// Без единого вида раздела нет — для этого есть «Раздел выключен».
-				if next := geoFlip(v.Modes, arg); len(next) > 0 {
-					v.Modes = next
-				}
-			})
-		}
-	case "first":
-		look(func(v *model.GeoView) { slices.Reverse(v.Modes) })
 	case "group":
 		look(func(v *model.GeoView) {
 			if v.Group == model.GeoGroupState {
@@ -160,6 +130,8 @@ func (a *App) onGeoLook(ctx context.Context, chatID int64, action, arg string) {
 	case "icon":
 		ui.adminInput = "geo_icon"
 		a.askInput(ctx, chatID, i18n.T(a.lang(chatID), "geoadm.ask_icon"), "gadm:btn")
+	default:
+		a.onGeoScreens(ctx, chatID, action, arg)
 	}
 }
 
@@ -295,7 +267,15 @@ func (a *App) showGeoNames(ctx context.Context, chatID int64, block string) {
 func (a *App) askGeoName(ctx context.Context, chatID int64, target, back string) {
 	ui := a.getUI(chatID)
 	ui.adminInput, ui.geoName = "geo_name", target
-	a.askInput(ctx, chatID, i18n.T(a.lang(chatID), "geoadm.ask_name", model.GeoNameMax), back)
+	a.askInput(ctx, chatID, geoNameAsk(a.lang(chatID), target), back)
+}
+
+// geoNameAsk — вопрос о названии; у нового экрана или подборки стандартного нет.
+func geoNameAsk(lang, target string) string {
+	if strings.HasPrefix(target, "new") {
+		return i18n.T(lang, "geoadm.ask_new_name", model.GeoNameMax)
+	}
+	return i18n.T(lang, "geoadm.ask_name", model.GeoNameMax)
 }
 
 // setGeoName — ответ на вопрос о названии сервиса или строки; «-» возвращает
@@ -303,11 +283,12 @@ func (a *App) askGeoName(ctx context.Context, chatID int64, target, back string)
 func (a *App) setGeoName(ctx context.Context, chatID int64, ui *uiState, text string) {
 	kind, id, _ := strings.Cut(ui.geoName, ":")
 	name := strings.Join(strings.Fields(text), " ")
-	if name == "-" || name == "—" {
+	reset := name == "-" || name == "—"
+	if reset && !strings.HasPrefix(kind, "new") {
 		name = ""
-	} else if !model.GeoNameValid(name) {
+	} else if reset || !model.GeoNameValid(name) {
 		setTelegramAuditStatus(ctx, telegramAuditFailed)
-		a.askInput(ctx, chatID, i18n.T(a.lang(chatID), "geoadm.ask_name", model.GeoNameMax), ui.inputBack)
+		a.askInput(ctx, chatID, geoNameAsk(a.lang(chatID), ui.geoName), ui.inputBack)
 		return
 	}
 	ui.adminInput, ui.geoName = "", ""
@@ -317,6 +298,12 @@ func (a *App) setGeoName(ctx context.Context, chatID int64, ui *uiState, text st
 		return
 	case "set":
 		a.editGeoSet(ctx, chatID, id, func(s *model.GeoSet) { s.Name = name })
+		return
+	case "newscreen":
+		a.addGeoScreen(ctx, chatID, name)
+		return
+	case "screen":
+		a.editGeoScreen(ctx, chatID, id, func(s *model.GeoScreen) { s.Name = name }, func() { a.showGeoScreen(ctx, chatID, id) })
 		return
 	case "service":
 		a.editGeoServices(ctx, chatID, id, func(list []model.GeoServiceView, i int) { list[i].Name = name })

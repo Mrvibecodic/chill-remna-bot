@@ -49,11 +49,11 @@ func (a *App) showGeoSet(ctx context.Context, chatID int64, id string) {
 		a.showGeoSets(ctx, chatID)
 		return
 	}
-	set, checkable := cfg.View.Sets[at], geoCheckable(lang, cfg, reports)
+	set := cfg.View.Sets[at]
 	var buttons []models.InlineKeyboardButton
-	for _, it := range geoServiceCatalog(lang, cfg, reports) {
-		if data := "gadm:stt:" + id + ":" + it.ID; len(data) <= cbMaxLen && slices.Contains(checkable, it.ID) {
-			buttons = append(buttons, btn(geoMark(slices.Contains(set.Services, it.ID))+geoServiceTitle(cfg, it), data))
+	for _, src := range geoSources(lang, cfg, reports) {
+		if data := "gadm:stt:" + id + ":" + src.id; len(data) <= cbMaxLen && src.checks {
+			buttons = append(buttons, btn(geoMark(slices.Contains(set.Services, src.id))+src.title, data))
 		}
 	}
 	a.sendIfaceKB(ctx, chatID, i18n.T(lang, "geoadm.set_title", html.EscapeString(geoSetTitle(lang, set))), append(geoPairs(buttons),
@@ -78,9 +78,7 @@ func (a *App) editGeoSet(ctx context.Context, chatID int64, id string, edit func
 func (a *App) addGeoSet(ctx context.Context, chatID int64, name string) {
 	id := ""
 	a.geoEdited(ctx, chatID, func(g *model.GeoCheckConfig) {
-		for n := 1; id == "" || geoSetAt(g.View.Sets, id) >= 0; n++ {
-			id = "s" + strconv.Itoa(n)
-		}
+		id = geoNewID(func(id string) bool { return geoSetAt(g.View.Sets, id) >= 0 })
 		g.View.Sets = append(g.View.Sets, model.GeoSet{ID: id, Name: name, Services: []string{}})
 	}, func() { a.showGeoSet(ctx, chatID, id) })
 }

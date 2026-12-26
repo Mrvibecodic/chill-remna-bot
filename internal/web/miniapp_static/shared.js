@@ -71,20 +71,46 @@ function serverHTML(name){
     return flagHTML(code);
   });
 }
-// Экран «Сервисы и страны»: выбранный сервер или сервис, а без выбора —
-// единственный.
+// Раздел «Сервисы и страны»: ответ сервера, который сейчас на экране. find —
+// экраны конструктора по id: dto — показанный ответ, n — номер последнего
+// запроса, busy — он ещё идёт, error — почему показать нечего.
+var GEO=null;
+// Выбранный сервер или сервис, а без выбора — единственный.
 function geoServer(list,id){
   var s=null;(list||[]).forEach(function(x){if(x.id===id)s=x;});
   return s||((list||[]).length===1?list[0]:null);
 }
 // Вид раздела: названный, а если он выключен — первый из включённых.
-function geoMode(r,mode){var m=geoTabs(r);return m.indexOf(mode)>=0?mode:(m[0]||'servers');}
+function geoMode(mode){var m=geoTabs();return m.indexOf(mode)>=0?mode:(m[0]||'servers');}
 // Таблица — ещё один вид, только на широком экране.
-function geoTabs(r){var m=((r&&r.modes)||[]).slice();if(DESK&&r&&r.table)m.push('table');return m;}
-function geoTabName(m,x){return m==='services'?x.tab_services:m==='table'?x.tab_table:x.tab_servers;}
-function geoHint(r,x,mode){return mode==='services'?x.hint_services:mode==='table'?x.hint_table:[x.hint_servers,r.marks].filter(Boolean).join(' ');}
+function geoTabs(){var m=((GEO&&GEO.modes)||[]).slice();if(DESK&&GEO&&GEO.table)m.push('table');return m;}
+function geoScreen(mode){return ((GEO&&GEO.screens)||[]).filter(function(s){return s.id===mode;})[0];}
+function geoTabName(m,x){
+  var s=geoScreen(m);
+  if(s)return (s.icon?s.icon+' ':'')+s.name;
+  return m==='services'?x.tab_services:m==='table'?x.tab_table:x.tab_servers;
+}
+function geoTabsHTML(x,mode){
+  var tabs=geoTabs();
+  if(tabs.length<2)return '';
+  return '<div class="gtabs">'+tabs.map(function(m){return '<button class="gtab'+(m===mode?' on" aria-current="true':'')+'" onclick="geoSwitch(\''+jsq(m)+'\')">'+esc(geoTabName(m,x))+'</button>';}).join('')+'</div>';
+}
+// Экран встал на место: открытая вкладка видна в ряду, конструктор — с ответом.
+function geoReady(mode){
+  var t=document.querySelector('.gtab.on');
+  if(t)t.parentNode.scrollLeft=t.offsetLeft-(t.parentNode.clientWidth-t.offsetWidth)/2;
+  if(geoScreen(mode))geoFindShow(mode);
+}
+// Вкладки перерисованы вместе с экраном — фокус возвращается на открытую.
+function geoTabFocus(){var t=document.querySelector('.gtab.on');if(t)t.focus({preventScroll:true});}
+// У экрана конструктора подсказки нет: его название уже на вкладке, а без
+// вкладок оно стоит на месте подсказки.
+function geoHint(x,mode){
+  if(geoScreen(mode))return geoTabs().length>1?'':geoTabName(mode,x);
+  return mode==='services'?x.hint_services:mode==='table'?x.hint_table:[x.hint_servers,GEO.marks].filter(Boolean).join(' ');
+}
 // Выбранные сервис или подборка: списки у них разные, а экран один.
-function geoPicked(r,list,mode,id){return geoServer(mode==='services'?(r.sets||[]).concat(list):list,id);}
+function geoPicked(list,mode,id){return geoServer(mode==='services'?(GEO.sets||[]).concat(list):list,id);}
 function geoTableHTML(t){
   var h='<div class="geot"><table><thead><tr><th></th>'+t.servers.map(function(n){return '<th scope="col">'+serverHTML(n)+'</th>';}).join('')+'</tr></thead><tbody>';
   t.rows.forEach(function(r){
@@ -97,22 +123,124 @@ function geoTableHTML(t){
   });
   return h+'</tbody></table></div>';
 }
-// Кнопка «Сообщать об изменениях»: у подборок и сервисов без проверки её нет.
-function geoWatchHTML(s,x){
-  if(s.watch===undefined)return '';
-  return '<button class="btn sec" style="margin-top:14px" onclick="geoWatchFlip(\''+jsq(s.id)+'\',this)">'+esc(s.watch?x.watch_off:x.watch_on)+'</button>';
+// За чем человек следит, знает только GEO.watch: кнопка у сервиса, кнопка на
+// экране конструктора и «Мои сервисы» показывают его. Нет источника в списке —
+// следить за ним нельзя.
+function geoWatchOf(id){return ((GEO&&GEO.watch)||[]).filter(function(w){return w.id===id;})[0];}
+function geoWatchCount(){return ((GEO&&GEO.watch)||[]).filter(function(w){return w.on;}).length;}
+function geoWatchHTML(id,x){
+  var w=geoWatchOf(id);
+  return w?'<button class="btn sec" style="margin-top:14px" data-watch="'+esc(id)+'" onclick="geoWatchFlip(\''+jsq(id)+'\')">'+esc(w.on?x.watch_off:x.watch_on)+'</button>':'';
 }
-async function geoWatchSet(r,id){
-  var s=geoServer(r.services,id),a=await post('/api/miniapp/geocheck/watch',{service:id,on:!s.watch});
-  if(!a.ok)throw new Error(a.error||'');
-  s.watch=!s.watch;
+function geoWatchList(x){
+  if(!GEO.watch||!GEO.watch.length)return '';
+  return '<details class="gwatch"'+(GEO.watchOpen?' open':'')+' ontoggle="GEO.watchOpen=this.open"><summary><span>'+esc(x.watch_title)+'</span><b id="gwatched">'+geoWatchCount()+'</b></summary><div class="hint">'+esc(x.watch_hint)+'</div>'+
+    GEO.watch.map(function(w){return '<label><span>'+(w.icon?'<span class="gi">'+esc(w.icon)+'</span> ':'')+esc(w.name)+'</span><input type="checkbox" role="switch" class="switch" data-watch="'+esc(w.id)+'"'+(w.on?' checked':'')+' onchange="geoWatchFlip(\''+jsq(w.id)+'\')"></label>';}).join('')+'</details>';
+}
+function geoWatchDraw(){
+  Array.prototype.forEach.call(document.querySelectorAll('[data-watch]'),function(e){
+    var w=geoWatchOf(e.getAttribute('data-watch'));
+    if(!w)return;
+    if(e.type==='checkbox')e.checked=w.on;else e.textContent=w.on?GEO.texts.watch_off:GEO.texts.watch_on;
+  });
+  var n=document.getElementById('gwatched');if(n)n.textContent=geoWatchCount();
+}
+// Отметка меняется сразу, при ошибке возвращается. Нажатия во время запроса не
+// теряются: следом уходит последнее.
+async function geoWatchFlip(id){
+  var w=geoWatchOf(id);
+  haptic('tap');w.on=!w.on;geoWatchDraw();
+  if(w.busy)return;
+  w.busy=true;
+  var saved=!w.on;
+  while(w.on!==saved){
+    var on=w.on;
+    try{var a=await post('/api/miniapp/geocheck/watch',{service:id,on:on});if(!a.ok)throw new Error(a.error||'');saved=on;}
+    catch(e){w.on=saved;geoFail(e);}
+  }
+  w.busy=false;geoWatchDraw();
+}
+// Экран конструктора: выборы и под ними (на широком экране — рядом) ответ.
+// Выборы не перерисовываются, а обновляются на месте: иначе терялся бы фокус и
+// закрывался открытый список. Диктору читается только итог, а не все строки.
+function geoPicksHTML(reset){
+  return '<div class="gfind"><div id="gpicks"></div><div class="gfoot" hidden><span class="hint" id="gchecked"></span><button id="greset" hidden onclick="geoPickReset()">'+esc(reset)+'</button></div></div>';
+}
+function geoAnswerHTML(id){return '<div id="gans" tabindex="-1" data-screen="'+esc(id)+'"></div><div id="gsay" class="sr" role="status" aria-live="polite"></div>';}
+function geoAnswerBox(id){var e=document.getElementById('gans');return e&&e.getAttribute('data-screen')===id?e:null;}
+function geoFindShow(id){
+  GEO.find=GEO.find||{};
+  var f=GEO.find[id]=GEO.find[id]||{n:0};
+  if(f.dto||f.busy)geoFindDraw(id);else geoFindAsk(id,{});
+}
+async function geoFindAsk(id,sel){
+  var r=GEO,f=r.find[id],n=++f.n,failed=null,box=geoAnswerBox(id);
+  f.busy=true;
+  if(f.dto)box.setAttribute('aria-busy','true');else geoFindDraw(id);
+  try{
+    var d=await api('/api/miniapp/geocheck/find?'+new URLSearchParams(Object.assign({screen:id},sel)));
+    if(n===f.n)f.dto=d;
+  }catch(e){failed=e;}
+  // Ответ на прежний выбор не показывается.
+  if(n!==f.n)return;
+  f.busy=false;f.error=failed?geoErr(failed):'';
+  if(GEO!==r||!geoAnswerBox(id))return;
+  geoFindDraw(id);
+  if(failed&&f.dto)geoFail(failed);
+}
+function geoFindDraw(id){
+  var f=GEO.find[id],d=f.dto,box=geoAnswerBox(id);
+  box.setAttribute('aria-busy',String(!!f.busy));
+  if(!d){box.innerHTML=f.busy?'<div class="sk" style="height:180px;margin-top:14px"></div>':geoNote(f.error);return;}
+  var had=document.getElementById('gpicks').contains(document.activeElement);
+  geoPicksDraw(d.picks);
+  // Выбор, в котором стоял фокус, исчез: в нём остался один вариант.
+  if(had&&!document.getElementById('gpicks').contains(document.activeElement))box.focus({preventScroll:true});
+  document.getElementById('gchecked').textContent=d.checked||'';
+  var reset=document.getElementById('greset');
+  reset.hidden=!d.picks.some(function(p){return p.value;});
+  reset.parentNode.hidden=reset.hidden&&!d.checked;
+  box.innerHTML=geoTips(d)+geoGroups(d.groups,true)+(d.note?geoNote(d.note):'')+geoWatchHTML(d.source,GEO.texts);
+  document.getElementById('gsay').textContent=d.groups.slice(0,5).map(function(g){return (g.country?g.country.name:g.title)+' — '+g.rows.length;}).concat(d.note||[]).join(', ');
+}
+function geoPickSelects(){return Array.prototype.slice.call(document.querySelectorAll('#gpicks select'));}
+function geoPicksDraw(picks){
+  var box=document.getElementById('gpicks');
+  geoPickSelects().forEach(function(s){if(!picks.some(function(p){return p.dim===s.name;}))s.parentNode.remove();});
+  picks.forEach(function(p,i){
+    var id='gp-'+p.dim,s=document.getElementById(id);
+    if(!s){
+      var row=document.createElement('div');row.className='gpick';
+      row.innerHTML='<label for="'+esc(id)+'">'+esc(p.title)+'</label><select class="field" id="'+esc(id)+'" name="'+esc(p.dim)+'" onchange="geoPickSend()"></select>';
+      box.insertBefore(row,box.children[i]||null);s=row.lastChild;
+    }
+    var opts=[{key:'',name:p.any}].concat(p.options).map(function(o){return '<option value="'+esc(o.key)+'">'+esc(o.name)+'</option>';}).join('');
+    if(s.innerHTML!==opts)s.innerHTML=opts;
+    s.value=p.value;s.classList.toggle('on',!!p.value);
+  });
+}
+function geoPickSend(){
+  haptic('tap');
+  var sel={};
+  geoPickSelects().forEach(function(s){sel[s.name]=s.value;s.classList.toggle('on',!!s.value);});
+  geoFindAsk(document.getElementById('gans').getAttribute('data-screen'),sel);
+}
+function geoPickReset(){
+  geoPickSelects().forEach(function(s){s.value='';});
+  document.getElementById('gans').focus({preventScroll:true});
+  geoPickSend();
 }
 // Кнопка раздела: эмодзи из своей подписи встаёт на место стандартного значка.
 function geoMenuIcon(){var i=STATE.sub&&STATE.sub.geo_icon;return i?'<span class="gi">'+esc(i)+'</span>':IC.globe;}
 function geoLabel(){return (STATE.sub&&STATE.sub.geo_label)||'';}
-// Заголовок группы серверов у сервиса и страна строки там, где группа — не страна.
-function geoGroupHTML(g){return g.country?flagHTML(g.country.code)+esc(g.country.name):esc(g.title);}
-function geoRowCountry(r){return r.country?flagHTML(r.country.code)+esc(r.country.name)+(r.tone==='warn'?' · '+esc(r.text):''):'';}
+// Заголовок группы и страна строки там, где группа — не страна. Рядом со страной
+// ответ назван словом: цвета мало. У сервиса (full не задан) о нём уже говорит
+// заголовок группы, кроме ограничений.
+function geoGroupHTML(g){return g.country?flagHTML(g.country.code)+esc(g.country.name):serverHTML(g.title);}
+function geoRowCountry(r,full){
+  var word=full||r.tone==='warn'?r.text:'';
+  return r.country?flagHTML(r.country.code)+esc(r.country.name)+(word?' · '+esc(word):''):'';
+}
 function geoGrouped(b){return b.id==='services'||b.id==='geoip';}
 function isTgLink(u){return /^(https:\/\/t\.me\/|tg:\/\/)/i.test(String(u||''));}
 function planTitle(p){return (p.icon?p.icon+' ':'')+(p.name||p.code);}

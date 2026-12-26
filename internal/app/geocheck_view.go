@@ -25,10 +25,25 @@ import (
 // geoServer — серверы подписки с общим выходом: сервисы видят их одинаково.
 type geoServer struct {
 	exit   string
-	names  []string
+	hosts  []geoHost
 	report model.GeoReport
-	// off — серверы, которые сейчас не на связи: их не советуют.
-	off map[string]bool
+}
+
+// geoHost — сервер подписки. off — сейчас не на связи: такой не советуют.
+type geoHost struct {
+	id, name string
+	off      bool
+}
+
+// names — названия серверов без повторов.
+func (s geoServer) names() []string {
+	var out []string
+	for _, h := range s.hosts {
+		if !slices.Contains(out, h.name) {
+			out = append(out, h.name)
+		}
+	}
+	return out
 }
 
 // geoUserServers — серверы, доступные человеку прямо сейчас. ok=false —
@@ -88,12 +103,9 @@ func geoServers(cfg model.GeoCheckConfig, topo *geoTopo, reports map[string]mode
 			if !seen {
 				i = len(out)
 				at[exit] = i
-				out = append(out, geoServer{exit: exit, report: r, off: map[string]bool{}})
+				out = append(out, geoServer{exit: exit, report: r})
 			}
-			if !slices.Contains(out[i].names, name) {
-				out[i].names = append(out[i].names, name)
-			}
-			out[i].off[name] = out[i].off[name] || off
+			out[i].hosts = append(out[i].hosts, geoHost{id: h.UUID, name: name, off: off})
 		}
 	}
 	return out
@@ -182,13 +194,42 @@ func geoUnlinked(cfg model.GeoCheckConfig, topo *geoTopo) []string {
 	out := []string{}
 	for _, h := range topo.hosts {
 		name := geoHostName(h)
-		if h.Disabled || h.Hidden || name == "" || slices.Contains(out, name) {
+		if name == "" || slices.Contains(out, name) {
 			continue
 		}
 		if _, ok := geoHostExits(cfg, topo, h); !ok {
 			out = append(out, name)
 		}
 	}
+	return out
+}
+
+// geoHostItems — серверы, которые видят пользователи, для списков админки.
+func geoHostItems(topo *geoTopo) []model.AdminGeoItem {
+	out := []model.AdminGeoItem{}
+	for _, h := range topo.hosts {
+		if name := geoHostName(h); name != "" {
+			out = append(out, model.AdminGeoItem{ID: h.UUID, Name: name})
+		}
+	}
+	return out
+}
+
+// geoSeenCountries — страны, которые встретились в отчётах, по алфавиту.
+func geoSeenCountries(lang string, reports map[string]model.GeoReport) []model.AdminGeoItem {
+	seen := map[string]bool{}
+	out := []model.AdminGeoItem{}
+	for _, r := range reports {
+		for _, items := range r.Blocks {
+			for _, it := range items {
+				if c := geoCountry(lang, it.Country); c != nil && !seen[c.Code] {
+					seen[c.Code] = true
+					out = append(out, model.AdminGeoItem{ID: c.Code, Name: c.Flag + " " + c.Name})
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, func(x, y model.AdminGeoItem) int { return strings.Compare(x.Name, y.Name) })
 	return out
 }
 
@@ -199,7 +240,7 @@ var geoHostVar = regexp.MustCompile(`\{\{[^}]*\}\}`)
 // строки («Осталось дней: …»), а не серверы.
 func geoHostName(h remnawave.Host) string {
 	remark := strings.TrimSpace(h.Remark)
-	if !slices.ContainsFunc(geoHostAddrs(h), geoRealAddr) {
+	if h.Disabled || h.Hidden || !slices.ContainsFunc(geoHostAddrs(h), geoRealAddr) {
 		return ""
 	}
 	if !strings.Contains(remark, "{{") {
@@ -260,6 +301,15 @@ func geoItemName(lang, block string, it model.GeoItem) string {
 		return it.Name
 	}
 	return it.ID
+}
+
+// geoFlagWords — признаки репутации словами.
+func geoFlagWords(lang string, flags []string) []string {
+	out := make([]string, 0, len(flags))
+	for _, f := range flags {
+		out = append(out, geoValue(lang, f))
+	}
+	return out
 }
 
 func geoValue(lang, v string) string {
@@ -347,22 +397,11 @@ func geoRow(lang string, cfg model.GeoCheckConfig, block string, it model.GeoIte
 		switch it.ID {
 		case "risk":
 			row.Text = i18n.T(lang, "geo.risk", it.Percent)
-			switch {
-			case it.Percent < 34:
-				row.Tone = web.GeoToneOK
-			case it.Percent < 67:
-				row.Tone = web.GeoToneWarn
-			default:
-				row.Tone = web.GeoToneBad
-			}
+			row.Tone = []string{web.GeoToneOK, web.GeoToneWarn, web.GeoToneBad}[geoRiskStep(it.Percent)]
 		case "flags":
 			row.Text, row.Tone = i18n.T(lang, "geo.flags_none"), web.GeoToneOK
 			if it.Value != "" {
-				words := strings.Split(it.Value, ",")
-				for i, w := range words {
-					words[i] = geoValue(lang, w)
-				}
-				row.Text, row.Tone = strings.Join(words, ", "), web.GeoToneWarn
+				row.Text, row.Tone = strings.Join(geoFlagWords(lang, strings.Split(it.Value, ",")), ", "), web.GeoToneWarn
 			}
 		default:
 			row.Text = geoValue(lang, it.Value)
@@ -446,44 +485,64 @@ func (a *App) onGeo(ctx context.Context, chatID int64, val string) {
 		a.showGeoWatch(ctx, chatID)
 	case "wl":
 		a.showGeoWatch(ctx, chatID)
+	default:
+		a.onGeoFind(ctx, chatID, action, geoSelParse(arg))
 	}
+}
+
+// geoEnter — серверы человека для экрана раздела; ok=false — показывать нечего,
+// и человеку уже сказано почему.
+func (a *App) geoEnter(ctx context.Context, chatID int64) (servers []geoServer, ok bool) {
+	lang := a.lang(chatID)
+	toSub := [][]models.InlineKeyboardButton{navBack(lang, "menu:mysubs")}
+	if !a.geoShown(ctx) {
+		a.showMySubs(ctx, chatID)
+		return nil, false
+	}
+	servers, live, err := a.geoUserServers(ctx, chatID)
+	switch {
+	case err != nil:
+		a.log.Warn("геочек: экран пользователя", "err", err, "user", chatID)
+		a.sendKBSection(ctx, chatID, assets.SectionMySubscription, i18n.T(lang, "subs.unavailable"), toSub)
+	case !live:
+		a.showMySubs(ctx, chatID)
+	case len(servers) == 0:
+		a.sendKBSection(ctx, chatID, assets.SectionMySubscription, i18n.T(lang, "geo.none"), toSub)
+	default:
+		return servers, true
+	}
+	return nil, false
 }
 
 // showGeo — раздел в одном из видов: список серверов или сервисов либо один из
 // них (id). Вид не назван или выключен — открывается первый.
 func (a *App) showGeo(ctx context.Context, chatID int64, mode, id string) {
+	servers, ok := a.geoEnter(ctx, chatID)
+	if !ok {
+		return
+	}
 	lang := a.lang(chatID)
-	toSub := [][]models.InlineKeyboardButton{navBack(lang, "menu:mysubs")}
-	if !a.geoShown(ctx) {
-		a.showMySubs(ctx, chatID)
-		return
-	}
-	servers, live, err := a.geoUserServers(ctx, chatID)
-	if err != nil {
-		a.log.Warn("геочек: экран пользователя", "err", err, "user", chatID)
-		a.sendKBSection(ctx, chatID, assets.SectionMySubscription, i18n.T(lang, "subs.unavailable"), toSub)
-		return
-	}
-	if !live {
-		a.showMySubs(ctx, chatID)
-		return
-	}
-	if len(servers) == 0 {
-		a.sendKBSection(ctx, chatID, assets.SectionMySubscription, i18n.T(lang, "geo.none"), toSub)
-		return
-	}
 	modes := a.geoCfg().ShownModes()
 	if !slices.Contains(modes, mode) {
 		mode, id = modes[0], ""
 	}
-	foot := toSub
+	var tabs []models.InlineKeyboardButton
 	for _, m := range modes {
 		if m != mode {
-			foot = append([][]models.InlineKeyboardButton{{btn(geoModeTab(lang, m), cbGeo+":m:"+m)}}, foot...)
+			tabs = append(tabs, btn(geoModeTab(lang, a.geoCfg().View, m), cbGeo+":m:"+m))
 		}
 	}
-	if mode == model.GeoModeServices {
+	foot := append(geoPairs(tabs), navBack(lang, "menu:mysubs"))
+	if a.geoCanWatch(chatID) {
+		foot = slices.Insert(foot, 0, []models.InlineKeyboardButton{btn(i18n.T(lang, "geo.btn_watch"), cbGeo+":wl")})
+	}
+	switch mode {
+	case model.GeoModeServices:
 		a.showGeoServices(ctx, chatID, servers, id, foot)
+		return
+	case model.GeoModeServers:
+	default:
+		a.showGeoFind(ctx, chatID, servers, mode, foot)
 		return
 	}
 	// Сервер один — его отчёт открывается сразу.
@@ -508,7 +567,7 @@ func (a *App) showGeo(ctx context.Context, chatID int64, mode, id string) {
 		text += "\n\n" + legend
 	}
 	for i, s := range servers {
-		label := geoShortName(s.names)
+		label := geoShortName(s.names())
 		if marks[i] != "" {
 			label += " · " + marks[i]
 		}
@@ -544,7 +603,7 @@ func geoTitle(names []string, limit int) string {
 }
 
 func (a *App) geoServerText(lang string, s geoServer) string {
-	parts := []string{i18n.T(lang, "geo.server", html.EscapeString(geoTitle(s.names, geoTitleNames)), geoDate(s.report.CheckedAt))}
+	parts := []string{i18n.T(lang, "geo.server", html.EscapeString(geoTitle(s.names(), geoTitleNames)), geoDate(s.report.CheckedAt))}
 	if stale := geoStale(lang, s.report.CheckedAt); stale != "" {
 		parts[0] += "\n" + stale
 	}
@@ -570,7 +629,7 @@ func (a *App) MiniGeo(ctx context.Context, tgID int64) web.MiniGeoDTO {
 	}
 	servers, _, err := a.geoUserServers(ctx, tgID)
 	dto := miniGeoDTO(newGeoBoard(lang, cfg, a.geoReports(ctx), servers))
-	a.geoMarkWatched(ctx, tgID, dto.Services)
+	dto.Watch = a.geoWatchList(ctx, tgID, lang, servers)
 	if err != nil {
 		a.log.Warn("геочек: страница пользователя", "err", err, "user", tgID)
 		dto.Error = stripHTMLTags(i18n.T(a.lang(tgID), "subs.unavailable"))

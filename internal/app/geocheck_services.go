@@ -34,6 +34,15 @@ func geoServiceID(item string) string {
 	return strings.TrimSuffix(item, "_access")
 }
 
+// geoSourceID — источник, к которому относится строка отчёта: сервис или сама
+// строка, если это геобаза.
+func geoSourceID(block, item string) string {
+	if block == model.GeoBlockCountry || block == model.GeoBlockGeoIP {
+		return model.GeoItemKey(block, item)
+	}
+	return geoServiceID(item)
+}
+
 // geoServiceState — что строка говорит о сервисе. Reddit закрыт только для
 // гостя: после входа он работает.
 func geoServiceState(it model.GeoItem) string {
@@ -43,7 +52,7 @@ func geoServiceState(it model.GeoItem) string {
 	return it.State
 }
 
-// geoSvcCell — сервис на одном выходе. state пуст — известна только страна.
+// geoSvcCell — сервис или геобаза на одном выходе. state пуст — известна только страна.
 type geoSvcCell struct {
 	state, country string
 	// note — ключ текста: чем именно сервис ограничен.
@@ -76,6 +85,13 @@ func geoCells(cfg model.GeoCheckConfig, r model.GeoReport) map[string]geoSvcCell
 	out := map[string]geoSvcCell{}
 	for id, country := range countries {
 		out[id] = geoSvcCell{country: country}
+	}
+	for _, block := range []string{model.GeoBlockCountry, model.GeoBlockGeoIP} {
+		for _, it := range r.Blocks[block] {
+			if cfg.BlockOn(block) && cfg.ItemOn(block, it.ID) {
+				out[model.GeoItemKey(block, it.ID)] = geoSvcCell{country: it.Country}
+			}
+		}
 	}
 	for id, list := range states {
 		c := geoSvcCell{state: geoMergeState(list), country: countries[id]}
@@ -153,36 +169,80 @@ func geoServiceTitle(cfg model.GeoCheckConfig, it model.AdminGeoItem) string {
 	return it.Name
 }
 
-// geoBoard — сервисы на серверах человека: из него складываются все экраны.
+// geoSource — то, у чего можно спросить про сервер: сервис или геобаза (base).
+type geoSource struct {
+	id, title string
+	base      bool
+	// checks — доступ проверяется, а не только страна; hidden — админ скрыл
+	// сервис в «Сервисы»; shown — источник есть во включённом блоке.
+	checks, hidden, shown bool
+}
+
+// geoSources — сервисы, затем страна большинства и геобазы. Выключенных в «Что
+// показывать» нет.
+func geoSources(lang string, cfg model.GeoCheckConfig, reports map[string]model.GeoReport) []geoSource {
+	services := map[string]geoSource{}
+	var bases []geoSource
+	for _, block := range geoCatalog(lang, reports) {
+		for _, it := range block.Items {
+			if !cfg.ItemOn(block.ID, it.ID) {
+				continue
+			}
+			id, shown := geoSourceID(block.ID, it.ID), cfg.BlockOn(block.ID)
+			switch block.ID {
+			case model.GeoBlockAI, model.GeoBlockAccess, model.GeoBlockServices:
+				s := services[id]
+				services[id] = geoSource{id: id, checks: s.checks || block.ID != model.GeoBlockServices, shown: s.shown || shown}
+			case model.GeoBlockCountry, model.GeoBlockGeoIP:
+				bases = append(bases, geoSource{id: id, title: geoShownName(lang, cfg, block.ID, model.GeoItem{ID: it.ID, Name: it.Name}), base: true, shown: shown})
+			}
+		}
+	}
+	var out []geoSource
+	for _, it := range geoServiceCatalog(lang, cfg, reports) {
+		if s, ok := services[it.ID]; ok {
+			s.title, s.hidden = geoServiceTitle(cfg, it), geoServiceView(cfg, it.ID).Hidden
+			out = append(out, s)
+		}
+	}
+	return append(out, bases...)
+}
+
+// geoBoard — сервисы и геобазы на серверах человека: из него складываются все
+// экраны.
 type geoBoard struct {
 	lang    string
 	cfg     model.GeoCheckConfig
 	servers []geoServer
-	// cells — сервисы каждого из servers.
-	cells []map[string]geoSvcCell
-	// titles — названия всех сервисов, order — те, что показываются.
-	titles map[string]string
-	order  []string
+	// cells — ответы источников о каждом из servers.
+	cells   []map[string]geoSvcCell
+	sources []geoSource
 }
 
 func newGeoBoard(lang string, cfg model.GeoCheckConfig, reports map[string]model.GeoReport, servers []geoServer) geoBoard {
-	b := geoBoard{lang: lang, cfg: cfg, servers: servers, titles: map[string]string{}}
+	b := geoBoard{lang: lang, cfg: cfg, servers: servers, sources: geoSources(lang, cfg, reports)}
 	for _, s := range servers {
 		b.cells = append(b.cells, geoCells(cfg, s.report))
-	}
-	for _, it := range geoServiceCatalog(lang, cfg, reports) {
-		b.titles[it.ID] = geoServiceTitle(cfg, it)
-		if !geoServiceView(cfg, it.ID).Hidden {
-			b.order = append(b.order, it.ID)
-		}
 	}
 	return b
 }
 
-// name — название сервиса без эмодзи.
+// newGeoWideBoard — то же без оглядки на блоки из «Что показывать»: экраны
+// конструктора и уведомления сами знают, о чём спрашивать.
+func newGeoWideBoard(lang string, cfg model.GeoCheckConfig, reports map[string]model.GeoReport, servers []geoServer) geoBoard {
+	cfg.Blocks = model.GeoBlocks
+	return newGeoBoard(lang, cfg, reports, servers)
+}
+
+// name — название источника без эмодзи.
 func (b geoBoard) name(id string) string {
-	_, name := splitIcon(b.titles[id])
-	return name
+	for _, s := range b.sources {
+		if s.id == id {
+			_, name := splitIcon(s.title)
+			return name
+		}
+	}
+	return id
 }
 
 func (b geoBoard) cell(i int, id string) geoSvcCell {
@@ -218,14 +278,14 @@ func (b geoBoard) byName(state func(i int) (state, note string)) []geoNamed {
 			state = model.GeoStateUnknown
 		}
 		risk := geoRisk(s.report)
-		for _, name := range s.names {
-			at := slices.IndexFunc(out, func(n geoNamed) bool { return n.name == name })
+		for _, h := range s.hosts {
+			at := slices.IndexFunc(out, func(n geoNamed) bool { return n.name == h.name })
 			if at < 0 {
-				out = append(out, geoNamed{name: name, state: state, note: note, risk: risk, off: s.off[name]})
+				out = append(out, geoNamed{name: h.name, state: state, note: note, risk: risk, off: h.off})
 				continue
 			}
 			n := &out[at]
-			n.risk, n.off = max(n.risk, risk), n.off || s.off[name]
+			n.risk, n.off = max(n.risk, risk), n.off || h.off
 			merged := geoMergeState([]string{n.state, state})
 			switch merged {
 			case n.state:
@@ -249,6 +309,11 @@ func (b geoBoard) service(id string) []geoNamed {
 	})
 }
 
+// geoOldest — самая давняя проверка среди серверов.
+func geoOldest(servers []geoServer) string {
+	return slices.MinFunc(servers, func(x, y geoServer) int { return strings.Compare(x.report.CheckedAt, y.report.CheckedAt) }).report.CheckedAt
+}
+
 // page — заголовок сервиса или подборки и итог по серверам; works — какие
 // состояния считать рабочими.
 func (b geoBoard) page(id, title string, list []geoNamed, works ...string) web.MiniGeoServiceDTO {
@@ -259,7 +324,7 @@ func (b geoBoard) page(id, title string, list []geoNamed, works ...string) web.M
 			dto.Works++
 		}
 	}
-	oldest := slices.MinFunc(b.servers, func(x, y geoServer) int { return strings.Compare(x.report.CheckedAt, y.report.CheckedAt) }).report.CheckedAt
+	oldest := geoOldest(b.servers)
 	dto.Checked, dto.Stale = geoDate(oldest), geoStale(b.lang, oldest)
 	return dto
 }
@@ -276,16 +341,19 @@ func (b geoBoard) serviceList() []web.MiniGeoServiceDTO {
 	if len(b.servers) == 0 {
 		return out
 	}
-	for _, id := range b.order {
-		groups, known, checks := b.serviceGroups(id)
+	for _, src := range b.sources {
+		if src.base || src.hidden {
+			continue
+		}
+		groups, known, checks := b.serviceGroups(src.id)
 		if !known {
 			continue
 		}
-		list := b.service(id)
-		dto := b.page(id, b.titles[id], list, model.GeoStateYes, model.GeoStatePartial)
+		list := b.service(src.id)
+		dto := b.page(src.id, src.title, list, model.GeoStateYes, model.GeoStatePartial)
 		dto.Groups, dto.Checks = groups, checks
 		if checks {
-			dto.Advice = b.advice(list)
+			dto.Advice = b.advice(list, true)
 		}
 		out = append(out, dto)
 	}
@@ -296,8 +364,8 @@ func (b geoBoard) serviceList() []web.MiniGeoServiceDTO {
 // серверов больше), «доступно» без страны, «недоступно», «не проверено».
 // checks — доступ к сервису проверяется, а не только страна.
 func (b geoBoard) serviceGroups(id string) (groups []web.MiniGeoGroupDTO, known, checks bool) {
-	open := web.MiniGeoGroupDTO{Title: i18n.T(b.lang, "geo.svc_yes"), Tone: web.GeoToneOK}
-	closed := web.MiniGeoGroupDTO{Title: i18n.T(b.lang, "geo.svc_no"), Tone: web.GeoToneBad}
+	open := web.MiniGeoGroupDTO{Title: i18n.T(b.lang, "geo.svc_yes")}
+	closed := web.MiniGeoGroupDTO{Title: i18n.T(b.lang, "geo.svc_no")}
 	unknown := web.MiniGeoGroupDTO{Title: i18n.T(b.lang, "geo.svc_unknown")}
 	var countries []web.MiniGeoGroupDTO
 	for i, s := range b.servers {
@@ -320,7 +388,7 @@ func (b geoBoard) serviceGroups(id string) (groups []web.MiniGeoGroupDTO, known,
 			}
 			group = &countries[at]
 		}
-		for _, name := range s.names {
+		for _, name := range s.names() {
 			row := web.MiniGeoRowDTO{Name: name}
 			row.Text, row.Tone = b.word(c)
 			if group.Country == nil {
@@ -377,38 +445,47 @@ func geoIcon(lang, tone string) string {
 	return i18n.T(lang, "geo.i_unknown")
 }
 
-// geoServiceText — сервис сообщением бота. Серверов у подписки бывает сколько
-// угодно, поэтому строки сверх предела сообщения заменяются их числом.
+// geoServiceText — сервис сообщением бота.
 func geoServiceText(lang string, s web.MiniGeoServiceDTO) string {
-	const limit = 3500
-	visible := func(t string) int { return utf8.RuneCountInString(stripHTMLTags(t)) }
-	text := i18n.T(lang, "geo.svc", html.EscapeString(s.Title), s.Checked)
-	if s.Stale != "" {
-		text += "\n" + s.Stale
-	}
-	if s.Advice != "" {
-		text += "\n\n" + s.Advice
-	}
+	text := geoJoin(geoJoin(i18n.T(lang, "geo.svc", html.EscapeString(s.Title), s.Checked), "\n", s.Stale), "\n\n", s.Advice)
 	if len(s.Groups) == 0 {
 		return text + "\n\n" + i18n.T(lang, "geo.svc_empty")
 	}
-	used := visible(text)
-	left := 0
-	for _, g := range s.Groups {
+	return geoGroupsText(lang, text, s.Groups, func(r web.MiniGeoRowDTO) string { return geoNamedRow(lang, r, geoFlag(r.Country)) })
+}
+
+// geoJoin дописывает к тексту часть, если она есть.
+func geoJoin(text, sep, part string) string {
+	if part == "" {
+		return text
+	}
+	return text + sep + part
+}
+
+// geoTextMax — предел сообщения с запасом: у Telegram их 4096 знаков.
+const geoTextMax = 3500
+
+func geoTextLen(text string) int { return utf8.RuneCountInString(stripHTMLTags(text)) }
+
+// geoGroupsText — группы строк под заголовком text. Серверов у подписки бывает
+// сколько угодно, а у сообщения Telegram есть предел: не вошедшие считаются.
+func geoGroupsText(lang, text string, groups []web.MiniGeoGroupDTO, row func(r web.MiniGeoRowDTO) string) string {
+	used, left := geoTextLen(text), 0
+	for _, g := range groups {
 		head := g.Title
 		if g.Country != nil {
 			head = geoTidy(i18n.T(lang, "geo.svc_country", g.Country.Flag, html.EscapeString(g.Country.Name)))
 		}
 		for i, r := range g.Rows {
-			line := geoTidy(geoServiceRow(lang, s, r))
+			line := geoTidy(row(r))
 			if i == 0 {
 				line = "\n" + head + "\n" + line
 			}
-			if left > 0 || used+visible(line) > limit {
+			if left > 0 || used+geoTextLen(line) > geoTextMax {
 				left++
 				continue
 			}
-			used += visible(line) + 1
+			used += geoTextLen(line) + 1
 			text += "\n" + line
 		}
 	}
@@ -418,15 +495,16 @@ func geoServiceText(lang string, s web.MiniGeoServiceDTO) string {
 	return text
 }
 
-func geoServiceRow(lang string, s web.MiniGeoServiceDTO, r web.MiniGeoRowDTO) string {
-	name, flag := html.EscapeString(r.Name), geoFlag(r.Country)
+// geoNamedRow — строка группы; country — что сказать о её стране.
+func geoNamedRow(lang string, r web.MiniGeoRowDTO, country string) string {
+	name := html.EscapeString(r.Name)
 	switch {
 	case r.Tone == "" && r.Text == "":
-		return i18n.T(lang, "geo.svc_row", i18n.T(lang, "geo.i_country"), name, flag)
+		return i18n.T(lang, "geo.svc_row", i18n.T(lang, "geo.i_country"), name, country)
 	case r.Tone == web.GeoToneWarn:
-		return i18n.T(lang, "geo.svc_row_note", geoIcon(lang, r.Tone), name, flag, html.EscapeString(r.Text))
+		return i18n.T(lang, "geo.svc_row_note", geoIcon(lang, r.Tone), name, country, html.EscapeString(r.Text))
 	}
-	return i18n.T(lang, "geo.svc_row", geoIcon(lang, r.Tone), name, flag)
+	return i18n.T(lang, "geo.svc_row", geoIcon(lang, r.Tone), name, country)
 }
 
 // geoServiceLabel — кнопка сервиса. Сколько серверов его пускают, известно,
@@ -438,11 +516,16 @@ func geoServiceLabel(lang string, s web.MiniGeoServiceDTO) string {
 	return i18n.T(lang, "geo.svc_btn", truncRunes(s.Title, model.GeoNameMax), s.Works, s.Total)
 }
 
-func geoModeTab(lang, mode string) string {
-	if mode == model.GeoModeServices {
+// geoModeTab — название вида для пользователя.
+func geoModeTab(lang string, v model.GeoView, mode string) string {
+	switch mode {
+	case model.GeoModeServices:
 		return i18n.T(lang, "geo.tab_services")
+	case model.GeoModeServers:
+		return i18n.T(lang, "geo.tab_servers")
 	}
-	return i18n.T(lang, "geo.tab_servers")
+	s, _ := v.Screen(mode)
+	return geoScreenTitle(lang, s)
 }
 
 // showGeoServices — список подборок и сервисов или один из них (id).
@@ -450,18 +533,13 @@ func (a *App) showGeoServices(ctx context.Context, chatID int64, servers []geoSe
 	lang, cfg := a.lang(chatID), a.geoCfg()
 	b := newGeoBoard(lang, cfg, a.geoReports(ctx), servers)
 	services, sets := b.serviceList(), b.setList()
-	a.geoMarkWatched(ctx, chatID, services)
 	for _, s := range slices.Concat(sets, services) {
 		if s.ID != id {
 			continue
 		}
 		rows := [][]models.InlineKeyboardButton{navBack(lang, cbGeo+":m:"+model.GeoModeServices)}
-		if s.Watch != nil {
-			label := "geo.watch_on"
-			if *s.Watch {
-				label = "geo.watch_off"
-			}
-			rows = slices.Insert(rows, 0, []models.InlineKeyboardButton{btn(i18n.T(lang, label), cbGeo+":w:"+s.ID)})
+		if watch := a.geoWatchButton(ctx, chatID, s.ID, cbGeo+":w:"+s.ID); watch != nil {
+			rows = slices.Insert(rows, 0, watch)
 		}
 		a.sendKBSection(ctx, chatID, assets.SectionMySubscription, geoServiceText(lang, s), rows)
 		return
@@ -481,9 +559,6 @@ func (a *App) showGeoServices(ctx context.Context, chatID int64, servers []geoSe
 		}
 	}
 	rows = slices.AppendSeq(rows, slices.Chunk(buttons, cfg.View.Columns))
-	if a.geoCanWatch(chatID) {
-		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "geo.btn_watch"), cbGeo+":wl")})
-	}
 	a.sendKBSection(ctx, chatID, assets.SectionMySubscription, i18n.T(lang, "geo.svc_list"), append(rows, foot...))
 }
 
@@ -525,6 +600,7 @@ func geoWebTexts(lang string) web.MiniGeoTextsDTO {
 		ServiceEmpty: stripHTMLTags(i18n.T(lang, "geo.svc_empty")),
 		TabTable:     i18n.T(lang, "geo.tab_table"), HintTable: i18n.T(lang, "geo.web_table_hint"), PickSet: i18n.T(lang, "geo.web_sets"),
 		WatchOn: i18n.T(lang, "geo.watch_on"), WatchOff: i18n.T(lang, "geo.watch_off"),
+		WatchTitle: i18n.T(lang, "geo.btn_watch"), WatchHint: i18n.T(lang, "geo.web_watch_hint"),
 	}
 }
 
@@ -536,8 +612,13 @@ func miniGeoDTO(b geoBoard) web.MiniGeoDTO {
 		marks, legend := b.marks()
 		dto.Marks = geoPlain(legend)
 		for i, s := range b.servers {
-			dto.Servers = append(dto.Servers, web.MiniGeoServerDTO{ID: s.exit, Names: s.names, Marks: marks[i],
+			dto.Servers = append(dto.Servers, web.MiniGeoServerDTO{ID: s.exit, Names: s.names(), Marks: marks[i],
 				Checked: i18n.T(lang, "geo.web_checked", geoDate(s.report.CheckedAt)), Stale: geoPlain(geoStale(lang, s.report.CheckedAt)), Blocks: geoBlocks(lang, b.cfg, s.report)})
+		}
+	}
+	for _, m := range dto.Modes {
+		if s, ok := b.cfg.View.Screen(m); ok {
+			dto.Screens = append(dto.Screens, geoScreenTab(lang, s))
 		}
 	}
 	services := b.serviceList()
@@ -565,19 +646,27 @@ func miniGeoDTO(b geoBoard) web.MiniGeoDTO {
 // geoPlain — строка сообщения для страницы: без разметки.
 func geoPlain(s string) string { return html.UnescapeString(stripHTMLTags(s)) }
 
-// AdminWebGeoPreview — страница пользователя, у которого есть все серверы
-// панели, с сохранёнными настройками.
-func (a *App) AdminWebGeoPreview(ctx context.Context) (web.AdminGeoPreview, error) {
+// geoAllServers — серверы человека, у которого есть все сквады панели.
+func (a *App) geoAllServers(ctx context.Context) ([]geoServer, error) {
 	topo, err := a.geoTopology(ctx, false)
 	if topo == nil {
-		return web.AdminGeoPreview{}, err
+		return nil, err
 	}
-	lang, cfg, reports := a.botLang(), a.geoCfg(), a.geoReports(ctx)
 	squads := make([]string, 0, len(topo.squads))
 	for _, s := range topo.squads {
 		squads = append(squads, s.UUID)
 	}
-	out := web.AdminGeoPreview{Button: i18n.T(lang, "btn.geocheck"), Style: menuStyleValue(cfg.View.ButtonStyle)}
-	out.Page = miniGeoDTO(newGeoBoard(lang, cfg, reports, geoServers(cfg, topo, reports, squads)))
-	return out, nil
+	return geoServers(a.geoCfg(), topo, a.geoReports(ctx), squads), nil
+}
+
+// AdminWebGeoPreview — страница пользователя, у которого есть все серверы
+// панели, с сохранёнными настройками.
+func (a *App) AdminWebGeoPreview(ctx context.Context) (web.AdminGeoPreview, error) {
+	servers, err := a.geoAllServers(ctx)
+	if err != nil {
+		return web.AdminGeoPreview{}, err
+	}
+	lang, cfg := a.botLang(), a.geoCfg()
+	return web.AdminGeoPreview{Button: i18n.T(lang, "btn.geocheck"), Style: menuStyleValue(cfg.View.ButtonStyle),
+		Page: miniGeoDTO(newGeoBoard(lang, cfg, a.geoReports(ctx), servers))}, nil
 }
