@@ -268,6 +268,47 @@ details.group[open] { padding-bottom: 12px; }
 .geo-move .btn { min-width: 38px; }
 .geo-block + .geo-block { border-top: 1px solid var(--stroke); }
 .geo-mode { font-weight: 600; margin: 16px 0 4px; }
+.geo-screens > .geo-line { gap: 6px 8px; padding: 10px 0; }
+.geo-screens > .geo-line + .geo-line { border-top: 1px solid var(--stroke); }
+.geo-screens > .geo-line > small { flex: 1 0 100%; margin: -6px 0 0; padding-left: 50px; }
+.geo-screens .btn { min-width: 38px; padding: 0 10px; }
+.geo-screens.off .geo-order, .geo-screens.off .geo-first, .geo-screens > :not(:first-child) .geo-first { display: none; }
+dialog.plan-dlg.geo-edit { width: min(1120px, calc(100vw - 32px)); height: min(880px, calc(100vh - 40px)); }
+dialog.plan-dlg.geo-edit > .tabs { display: none; }
+.geo-edit .plan-dlg-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.geo-form > h3 { margin: 22px 0 4px; }
+.geo-form > h3 + .muted { margin-top: 0; font-size: 13.5px; }
+.geo-form .actions { margin: 0; }
+.geo-form .notice p { margin: 0; }
+.geo-form .notice p + p { margin-top: 8px; }
+.geo-side { position: sticky; top: 0; min-width: 0; }
+.geo-screen-view { background: var(--surface-2); border-radius: 14px; padding: 4px 16px 14px; overflow-wrap: anywhere; }
+.geo-screen-view .pill { background: var(--surface); }
+details.geo-list { margin: 8px 0; }
+details.geo-list > .muted { margin-top: 0; font-size: 13.5px; }
+.geo-list .toolbar { margin-bottom: 8px; }
+.geo-options { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; padding: 4px; margin: 0 -4px; }
+.geo-options h4 { margin-top: 6px; }
+/* Репутация адресов нод. */
+.good-text { color: var(--good); }
+.geo-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.geo-trend { font-weight: 650; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.geo-levels { margin-bottom: 14px; }
+.geo-reputation p { margin: 4px 0; font-size: 14px; }
+.geo-changes { margin: 4px 0; padding-left: 20px; font-size: 14px; }
+.geo-checks { list-style: none; margin: 14px 0 10px; padding: 0; font-size: 14px; }
+.geo-checks > li { border-top: 1px solid var(--stroke); padding: 10px 0; }
+.geo-checks p { margin: 4px 0; }
+.geo-risk { height: 140px; margin-right: 8px; }
+.geo-risk-area { position: absolute; inset: 0 0 0 34px; }
+.geo-risk svg { width: 100%; height: 100%; overflow: visible; display: block; }
+.geo-risk line { stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
+.geo-risk circle { fill: var(--muted); stroke: var(--surface); stroke-width: 2; }
+.geo-risk circle.good { fill: var(--good); }
+.geo-risk circle.warn { fill: var(--warn); }
+.geo-risk circle.bad { fill: var(--bad); }
+.geo-risk circle.on { stroke: var(--text); }
+.geo-risk-dates { display: flex; justify-content: space-between; margin: 8px 8px 0 34px; font-size: 12px; color: var(--muted); }
 .tg-btn.geo-primary { background: #2f6bff; color: #fff; }
 .tg-btn.geo-success { background: #1f8f4e; color: #fff; }
 .tg-btn.geo-danger { background: #c93636; color: #fff; }
@@ -650,6 +691,16 @@ dialog.dlg::backdrop { background: var(--scrim); }
   .plan-chips { padding: 0 16px 10px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .plan-chip { flex: none; }
   dialog.plan-dlg > .tabs { padding: 0 8px; }
+  dialog.plan-dlg.geo-edit { width: 100%; height: 94vh; height: 94dvh; }
+  dialog.plan-dlg.geo-edit > .tabs { display: flex; }
+  .geo-edit .plan-dlg-body { display: block; }
+  .geo-edit .plan-dlg-body[data-pane=form] > .geo-side, .geo-edit .plan-dlg-body[data-pane=side] > .geo-form { display: none; }
+  /* Строка экрана: название, о чём он, под ними кнопки. */
+  .geo-screens-card > .card-head > h2 { flex-basis: 100%; }
+  .geo-screens > .geo-line > .check { flex-basis: 150px; }
+  .geo-screens > .geo-line > small { order: 1; margin-top: -10px; }
+  .geo-screens > .geo-line > .geo-move { order: 2; }
+  .geo-screens > .geo-line > .geo-order { margin: 0; }
   .plan-dlg-body { padding: 14px 16px; }
   .plan-dlg-foot { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
   .plan-dlg-foot > .btn { flex: 0 0 auto; min-width: 140px; }
