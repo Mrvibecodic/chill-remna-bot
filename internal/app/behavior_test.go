@@ -1218,6 +1218,7 @@ func (s *fakeStore) ResetTrialForRepeat(_ context.Context, id int64, expectExpir
 		s.trialResets = map[int64]int{}
 	}
 	s.trialResets[id]++
+	u.TrialResets = s.trialResets[id]
 	return true, nil
 }
 
