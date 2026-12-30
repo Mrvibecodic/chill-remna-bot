@@ -115,6 +115,7 @@ type AdminCabinet interface {
 	adminWebhookProvider
 	adminWelcomeProvider
 	adminWhitelistProvider
+	adminBlocklistProvider
 	adminYooMoneyActions
 	adminYooMoneyProvider
 	adminTorrentTestProvider

@@ -30,6 +30,8 @@ const AUDIT_ACTIONS = [
   ['Режим доступа', 'изменены настройки', 'access-mode access-mode/ref acc:mode acc:close acc:ref'],
   ['Белый список', 'изменён список', 'users/{id}/whitelist whitelist/add whitelist/{id}/remove usr:wlon usr:wloff usr:wldel input:wl_add'],
   ['Белый список', 'список очищен', 'whitelist/clear usr:wlclearok'],
+  ['Список блокировок', 'загружен файл', 'blocklist/import input:blocklist'],
+  ['Список блокировок', 'список очищен', 'blocklist/clear acc:blclearok'],
   ['Приглашения', 'создано', 'invites input:inv_days input:inv_uses'],
   ['Приглашения', 'отозвано или удалено', 'invites/{code}/revoke invites/{code}/delete acc:revoke acc:del'],
 

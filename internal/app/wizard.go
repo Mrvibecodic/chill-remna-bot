@@ -179,6 +179,11 @@ func (a *App) handleCallback(ctx context.Context, cq *models.CallbackQuery) {
 	if isAdmin && key != cbTexts && key != cbClose && a.getUI(chatID).txtKey != "" {
 		a.clearTextInput(ctx, chatID)
 	}
+	// И ожидание файла списка блокировок: посторонний txt, присланный позже,
+	// не должен никого заблокировать. Сам экран списка взводит его заново.
+	if isAdmin && key != cbClose {
+		a.getUI(chatID).awaitBlocklist = false
+	}
 	// Правка суммы заявки — тоже: брошенный ввод не должен через час
 	// превратить случайное число в сумму пополнения.
 	if isAdmin && key != "inp" {

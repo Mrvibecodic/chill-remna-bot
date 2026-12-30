@@ -313,6 +313,9 @@ func (a *App) redeemRefAccess(ctx context.Context, chatID int64, payload string)
 	if !strings.HasPrefix(payload, "ref_") || a.accessGranted(ctx, chatID) {
 		return "", false
 	}
+	if a.userBlocked(ctx, chatID) {
+		return "", false
+	}
 	if u, _ := a.store.GetUser(ctx, chatID); u != nil {
 		return "", false
 	}
@@ -410,6 +413,7 @@ func (a *App) showAccess(ctx context.Context, chatID int64) {
 		btn(i18n.T(lang, "btn.wl_add_id"), "usr:wladd"),
 		btn(i18n.T(lang, "btn.wl_list"), "usr:wllist"),
 	})
+	rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "bl.btn_open"), "acc:bl")})
 	rows = append(rows, []models.InlineKeyboardButton{
 		btn(i18n.T(lang, "btn.back"), "menu:users"), btn(i18n.T(lang, "btn.home"), "menu:home"),
 	})
@@ -652,6 +656,12 @@ func (a *App) onAccess(ctx context.Context, chatID int64, val string) {
 			a.notify(ctx, chatID, i18n.T(lang, "err.storage"))
 		}
 		a.showAccess(ctx, chatID)
+	case "bl":
+		a.showBlocklist(ctx, chatID)
+	case "blclear":
+		a.askClearBlocklist(ctx, chatID)
+	case "blclearok":
+		a.clearBlocklist(ctx, chatID)
 	case "new":
 		a.getUI(chatID).adminInput = "inv_days"
 		a.askInput(ctx, chatID, i18n.T(lang, "inv.ask_days"), "menu:access")

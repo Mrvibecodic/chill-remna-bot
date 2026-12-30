@@ -623,6 +623,7 @@ func resetPendingInputs(ui *uiState) {
 	ui.awaitRSDump = false
 	ui.awaitPlanImport = false
 	ui.awaitBackup = false
+	ui.awaitBlocklist = false
 }
 
 // clearTextInput снимает ожидание текста и убирает сообщение-шаблон.

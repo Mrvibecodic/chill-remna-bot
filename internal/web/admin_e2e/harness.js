@@ -76,6 +76,7 @@ const DEFAULTS = {
   'GET /api/admin/backup': {json: {hours: 0, password_set: true, chat_id: '0', bot_set: false, last_at: ''}},
   'GET /api/admin/broadcast': {json: {running: false, finished: false}},
   'GET /api/admin/whitelist': {json: {users: [], ids: [], total: 0}},
+  'GET /api/admin/blocklist': {json: {count: 0}},
   'GET /api/admin/payments': {json: {items: [], total: 0}},
   'GET /api/admin/access-mode': {json: {mode: 'invite', ref_access: false, referral_enabled: true}},
   'GET /api/admin/panel-log': {json: {available: true, items: []}},

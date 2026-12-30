@@ -71,6 +71,7 @@ var backupTables = []string{
 	"promo_codes",
 	"promo_redemptions",
 	"whitelist",
+	"blocklist",
 	"invites",
 	"invite_uses",
 	"media_cache",

@@ -77,7 +77,7 @@ func (a *App) CabinetBindTelegram(ctx context.Context, tgID, newTgID int64) (int
 	if a.MiniAccessDenied(ctx, newTgID) {
 		return 0, errBindDenied
 	}
-	if u, _ := a.store.GetUser(ctx, newTgID); u != nil && u.Blocked {
+	if a.userBlocked(ctx, newTgID) {
 		return 0, errBindDenied
 	}
 

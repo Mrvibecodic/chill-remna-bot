@@ -1,5 +1,5 @@
 'use strict';
-// Доступ к боту: режим, приглашения, белый список.
+// Доступ к боту: режим, приглашения, белый список, список блокировок.
 
 // Итог частичного изменения белого списка (раздел и карточка пользователя).
 const whitelistPartialMessage = 'Изменения применены частично. Проверьте текущий белый список.';
@@ -191,4 +191,59 @@ const whitelistPartialMessage = 'Изменения применены част�
     }
   };
   section({id: 'whitelist', group: 'users', title: 'Белый список', icon: 'shield', cards: [whiteCard], load: reloadWhitelist});
+}
+
+{
+  // Список блокировок.
+  const blockFile = h('input', {type: 'file', accept: '.txt,text/plain'});
+  const blockUpload = button(t('Загрузить'), null, 'btn');
+  const blockCount = statusLine();
+  const blockResult = h('div');
+  const blockClear = button(t('Очистить список'), null, 'btn sec danger-text');
+  const blockCard = group(t('Список блокировок'), t('Кого не пускать в бота, мини-апп и кабинет, даже если человек ещё ни разу не заходил. Клиента с действующей подпиской бот пустит и сообщит вам.'),
+    blockCount,
+    field(t('Файл .txt'), blockFile, t('На каждой строке Telegram ID, после # — причина, её можно не писать. Новый файл дополняет список.')),
+    blockResult,
+    h('div', {class: 'actions'}, blockUpload, h('div', {class: 'sp'}), blockClear));
+  async function loadBlocklist() {
+    const d = await request('/api/admin/blocklist');
+    blockCount.textContent = t('В списке ID: ') + d.count;
+    blockClear.disabled = !d.count;
+  }
+  const reloadBlocklist = () => loadBlocklist().catch(() => { blockCount.textContent = t('Не удалось загрузить список блокировок.'); });
+  blockFile.onchange = () => blockResult.replaceChildren();
+  blockUpload.onclick = async () => {
+    const file = blockFile.files[0];
+    if (!file || file.size > 5 << 20) {
+      uiAlert(t('Выберите txt-файл размером до 5 МБ.'));
+      return;
+    }
+    blockUpload.disabled = true;
+    blockResult.replaceChildren();
+    try {
+      const d = await upload('/api/admin/blocklist/import', file, 'text/plain');
+      blockFile.value = '';
+      blockResult.append(text('p', t('Добавлено: ') + d.added + t('. Уже были в списке или заблокированы: ') + d.known + t('. Строк без ID пропущено: ') + d.skipped + '.'));
+      if (d.registered.length) {
+        blockResult.append(text('p', t('Уже пользуются ботом: ') + d.registered.length + t('. Их загрузка не заблокировала — решите по каждому в карточке.')),
+          h('div', {class: 'list'}, ...d.registered.map(u => h('div', {class: 'row'}, personLink(u), muted(u.id)))));
+      }
+    } catch (e) {
+      blockResult.append(text('p', e.status === 400 ? t('В файле нет ни одного Telegram ID.') : t('Не удалось загрузить файл.')));
+    } finally {
+      blockUpload.disabled = false;
+    }
+    await reloadBlocklist();
+  };
+  blockClear.onclick = async () => {
+    if (!await uiConfirm(t('Очистить список блокировок? Кто уже пытался зайти и заблокирован, останется заблокированным.'), {ok: t('Очистить'), danger: true})) return;
+    try {
+      await request('/api/admin/blocklist/clear', {confirm: true});
+      blockResult.replaceChildren();
+    } catch (e) {
+      uiAlert(t('Операция не выполнена.'));
+    }
+    await reloadBlocklist();
+  };
+  section({id: 'blocklist', group: 'users', title: 'Список блокировок', icon: 'block', cards: [blockCard], load: reloadBlocklist});
 }

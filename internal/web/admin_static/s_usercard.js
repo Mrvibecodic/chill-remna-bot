@@ -32,6 +32,7 @@ userCardPart('sub', 0, (id, area, data) => {
   if (data.referrals) add(t('Пригласил сам'), String(data.referrals));
   if (data.ref_earned !== undefined) add(t('Заработано на рефералах'), rub(data.ref_earned));
   add(t('Доступ к боту'), user.blocked ? t('заблокирован') : t('разрешён'));
+  if (data.block_reason) add(t('Причина из списка блокировок'), data.block_reason);
   add(t('В боте с'), dateTime(data.created_at));
   if (data.terms_accepted_at) add(t('Условия приняты'), dateTime(data.terms_accepted_at));
   if (data.trial_used_at) add(t('Пробный период взят'), dateTime(data.trial_used_at));

@@ -138,7 +138,7 @@ window.addEventListener('hashchange', () => {
   openSection(id, false, param);
 });
 
-const SECTION_ORDER = ['overview', 'users', 'requests', 'access', 'invites', 'whitelist',
+const SECTION_ORDER = ['overview', 'users', 'requests', 'access', 'invites', 'whitelist', 'blocklist',
   'payments', 'p2p', 'analytics', 'plans', 'trial', 'grace', 'addsub', 'gateways', 'pay-access', 'wallet', 'tax',
   'promos', 'broadcast', 'referral', 'reminders',
   'web-style', 'texts', 'welcome', 'menu-buttons', 'banners', 'emoji', 'contacts', 'devices', 'geocheck', 'legal', 'preview',

@@ -103,6 +103,9 @@ type uiState struct {
 	// Восстановление базы: ждём файл бэкапа.
 	awaitBackup bool
 
+	// Список блокировок: ждём txt-файл.
+	awaitBlocklist bool
+
 	// Импорт тарифа: ждём JSON-файл; разобранный тариф держится здесь до
 	// подтверждения (pln:impok).
 	awaitPlanImport bool

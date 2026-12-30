@@ -131,10 +131,8 @@ func (a *App) handlePreCheckout(ctx context.Context, q *models.PreCheckoutQuery)
 // пройдя модерацию.
 func (a *App) starsForeignPayerRefusal(ctx context.Context, payerID int64) string {
 	lang := a.lang(payerID)
-	if a.store != nil {
-		if u, err := a.store.GetUser(ctx, payerID); err == nil && u != nil && u.Blocked {
-			return i18n.T(lang, "stars.payer_blocked")
-		}
+	if a.userBlocked(ctx, payerID) {
+		return i18n.T(lang, "stars.payer_blocked")
 	}
 	if a.legalRequired(ctx, payerID) {
 		return i18n.T(lang, "stars.payer_legal")

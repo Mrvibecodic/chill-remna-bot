@@ -44,7 +44,7 @@ var telegramAuditedActions = map[string]bool{
 	"wui:design": true, "wui:theme": true, "wui:best": true, "wui:logodel": true, "wui:logoddel": true, "wui:logoreset": true,
 	"devadm:list": true, "devadm:platform": true, "devadm:model": true, "devadm:ua": true, "devadm:hwid": true, "devadm:dates": true,
 	"addsub:toggle": true, "addsub:int": true, "addsub:sync": true,
-	"acc:mode": true, "acc:close": true, "acc:ref": true, "acc:revoke": true, "acc:del": true,
+	"acc:mode": true, "acc:close": true, "acc:ref": true, "acc:revoke": true, "acc:del": true, "acc:blclearok": true,
 	"wal:topup": true, "wal:forecast": true, "leg:menu": true, "leg:buy": true, "leg:start": true, "leg:pay": true, "leg:resetok": true,
 	"pr:del": true, "pr:off": true, "pr:on": true, "menu:miniapptoggle": true, "menu:mailtoggle": true, "menu:mailmode": true, "menu:mailtls": true, "menu:cablogout": true,
 	"sec:reset": true, "menu:adminwebtoggle": true, "menu:adminwebtg": true, "menu:adminwebpwd": true, "menu:adminweblogout": true,

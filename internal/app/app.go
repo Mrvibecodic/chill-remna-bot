@@ -2449,6 +2449,7 @@ func (a *App) enterHome(ctx context.Context, chatID int64, isAdmin bool, firstNa
 	if isAdmin {
 		// Брошенный файл бэкапа не должен ждать пароль после ухода в меню.
 		a.bkPendTake(chatID)
+		a.getUI(chatID).awaitBlocklist = false
 		a.showMenu(ctx, chatID, true, name)
 		return
 	}

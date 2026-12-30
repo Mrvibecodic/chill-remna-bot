@@ -99,6 +99,7 @@ func (a *App) AdminWebUserDetail(ctx context.Context, uid int64) (model.AdminWeb
 	result.Plan = a.payPlanName(ctx, i18n.ContextLanguage(ctx, a.botLang()), u.Snapshot, map[string]string{})
 	result.Traffic = u.Snapshot.IsTraffic()
 	result.TrafficBonus = u.TrafficBonus != nil
+	result.BlockReason = a.blockReason(ctx, u)
 	result.CreatedAt = u.CreatedAt
 	result.P2PApproved = u.P2PApproved
 	result.WebApproved = u.WebApproved

@@ -513,6 +513,7 @@ type AdminWebP2PRequest struct {
 
 type AdminWebUserDetail struct {
 	User                AdminWebUser `json:"user"`
+	BlockReason         string       `json:"block_reason,omitempty"`
 	CreatedAt           string       `json:"created_at"`
 	Whitelisted         bool         `json:"whitelisted"`
 	P2PApproved         bool         `json:"p2p_approved"`

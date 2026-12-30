@@ -33,7 +33,7 @@ func TestAdminAuditLabelsComplete(t *testing.T) {
 	// Итоги фоновых операций и виды ввода, которых нет в списках ниже.
 	actions := []string{"rsimp:result", "wh:apply_result", "wh:port_result", "bk:send_result", "bk:destination_result", "bk:restore_result",
 		"reconfigure:result", "bc:result", "addsub:sync_result", "input:text", "input:welcome", "input:emoji", "input:logo", "input:banner",
-		"input:torrent_unblock_text", "input:p2p_reject"}
+		"input:torrent_unblock_text", "input:p2p_reject", "input:blocklist"}
 	for action := range telegramAuditedActions {
 		actions = append(actions, action)
 	}
