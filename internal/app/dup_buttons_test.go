@@ -59,7 +59,7 @@ func TestOutdatedButtonSingleHome(t *testing.T) {
 	}
 }
 
-// На экране правил триала три переключателя — подписи у них разные.
+// На экране правил триала четыре переключателя — подписи у них разные.
 func TestTrialTogglesDistinct(t *testing.T) {
 	a, fm, _ := newTextsApp(t)
 	a.handleCallback(context.Background(), cb(100, "trial:rules"))
@@ -73,7 +73,7 @@ func TestTrialTogglesDistinct(t *testing.T) {
 			seen[b.Text] = true
 		}
 	}
-	for _, d := range []string{"trial:allowbuy", "trial:email", "trial:resettoggle", "trial:resetmax", "trial:resetpct"} {
+	for _, d := range []string{"trial:allowbuy", "trial:email", "trial:addsub", "trial:resettoggle", "trial:resetmax", "trial:resetpct"} {
 		if countCB(fm.lastKB, d) != 1 {
 			t.Fatalf("на экране правил нет %s: %v", d, kbLabels(fm.lastKB))
 		}

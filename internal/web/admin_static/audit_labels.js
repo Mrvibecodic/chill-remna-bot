@@ -53,7 +53,7 @@ const AUDIT_ACTIONS = [
   ['Тарифы', 'изменён доступ', 'plans/{code}/access plans/{code}/access/link pln:avm pln:avmc pln:avlx pln:avrkc input:plan_access'],
   ['Тарифы', 'изменены сквады', 'plans/{code}/squads pln:sqc sqd:int sqd:ext'],
   ['Тарифы', 'изменена доп-подписка', 'plans/{code}/addsub pln:asm pln:asqc pln:asrs input:plan_addsub_name input:plan_addsub_desc input:plan_addsub_gb'],
-  ['Пробный период', 'изменены настройки', 'trial trial/quick trial/squads trial:toggle trial:allowbuy trial:email trial:resettoggle trial:hwidset trial:setstrat trial:intsq trial:extsq ' +
+  ['Пробный период', 'изменены настройки', 'trial trial/quick trial/squads trial:toggle trial:allowbuy trial:email trial:addsub trial:resettoggle trial:hwidset trial:setstrat trial:intsq trial:extsq ' +
     'input:trial_days input:trial_gb input:trial_hwid input:trial_reset_pct input:trial_reset_max input:trial_q_days input:trial_q_gb input:trial_q_hwid'],
   ['Грейс', 'изменены настройки', 'grace grace:toggle grace:exit grace:hwidset grace:setstrat grace:intsq grace:extsq input:grace_days input:grace_gb input:grace_hwid'],
   ['Допподписка', 'изменены настройки', 'addsub addsub:toggle addsub:int input:addsub_gb input:addsub_name input:addsub_desc'],

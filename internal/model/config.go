@@ -818,6 +818,10 @@ type TrialConfig struct {
 	// конфиге-блобе: старый образ его выбрасывает, и триал по почте
 	// выключается.
 	Email bool `json:"email,omitempty"`
+	// AddSub — выдавать доп-подписку вместе с триалом (при включённой общей
+	// настройке). По умолчанию выключено. ⚠ Поле живёт в конфиге-блобе, старый
+	// образ его выбрасывает.
+	AddSub bool `json:"addsub,omitempty"`
 }
 
 type SubscriptionPlan struct {

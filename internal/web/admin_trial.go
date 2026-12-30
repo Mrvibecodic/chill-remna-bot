@@ -68,6 +68,7 @@ type adminTrialInput struct {
 	Strategy       *string `json:"strategy"`
 	AllowBuy       *bool   `json:"allow_buy"`
 	Email          *bool   `json:"email"`
+	AddSub         *bool   `json:"addsub"`
 	ResetUnused    *bool   `json:"reset_unused"`
 	ResetUnusedPct *int    `json:"reset_unused_pct"`
 	ResetUnusedMax *int    `json:"reset_unused_max"`
@@ -94,7 +95,7 @@ func (s *Server) handleAdminTrialSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var q adminTrialInput
-	if decodeAdminJSON(data, &q) != nil || q.Enabled == nil || q.Days == nil || q.TrafficGB == nil || q.DeviceLimit == nil || q.Strategy == nil || q.AllowBuy == nil || q.Email == nil || q.ResetUnused == nil || q.ResetUnusedPct == nil || q.ResetUnusedMax == nil {
+	if decodeAdminJSON(data, &q) != nil || q.Enabled == nil || q.Days == nil || q.TrafficGB == nil || q.DeviceLimit == nil || q.Strategy == nil || q.AllowBuy == nil || q.Email == nil || q.AddSub == nil || q.ResetUnused == nil || q.ResetUnusedPct == nil || q.ResetUnusedMax == nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -102,7 +103,7 @@ func (s *Server) handleAdminTrialSave(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	t := model.TrialConfig{Enabled: *q.Enabled, Days: *q.Days, TrafficGB: *q.TrafficGB, DeviceLimit: *q.DeviceLimit, Strategy: *q.Strategy, AllowBuy: *q.AllowBuy, Email: *q.Email, ResetUnused: *q.ResetUnused, ResetUnusedPct: *q.ResetUnusedPct, ResetUnusedMax: *q.ResetUnusedMax}
+	t := model.TrialConfig{Enabled: *q.Enabled, Days: *q.Days, TrafficGB: *q.TrafficGB, DeviceLimit: *q.DeviceLimit, Strategy: *q.Strategy, AllowBuy: *q.AllowBuy, Email: *q.Email, AddSub: *q.AddSub, ResetUnused: *q.ResetUnused, ResetUnusedPct: *q.ResetUnusedPct, ResetUnusedMax: *q.ResetUnusedMax}
 	if p.AdminWebSetTrial(r.Context(), t) != nil {
 		http.Error(w, "invalid trial", http.StatusBadRequest)
 		return

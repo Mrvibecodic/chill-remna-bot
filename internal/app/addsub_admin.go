@@ -378,6 +378,9 @@ func (a *App) addSubBackfillUser(ctx context.Context, panel *remnawave.Client, o
 	// Трафик и сквады — те, что проданы сделкой пользователя, иначе общие.
 	// Сделка без опции получает её, если у тарифа она не выключена.
 	snap, trial := a.addSubDeal(ctx, u.TelegramID)
+	if trial && !a.trialAddSubOn() {
+		return
+	}
 	granted := false
 	if !snap.AddSubSold() {
 		if opt.OnlyExisting {

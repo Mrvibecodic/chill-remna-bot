@@ -4,7 +4,7 @@
 {
   const trialFields = {};
   const trialSwitches = switches();
-  for (const [k, label] of [['enabled', 'Включён'], ['allow_buy', 'Разрешить покупку во время триала'], ['email', 'Разрешить для почтовых аккаунтов']]) {
+  for (const [k, label] of [['enabled', 'Включён'], ['allow_buy', 'Разрешить покупку во время триала'], ['email', 'Разрешить для почтовых аккаунтов'], ['addsub', 'Выдавать доп-подписку']]) {
     const c = checkbox(t(label));
     trialSwitches.append(c.wrap);
     trialFields[k] = c.input;

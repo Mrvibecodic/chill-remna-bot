@@ -26,7 +26,7 @@ var telegramAuditedActions = map[string]bool{
 	"pln:toggle":   true, "pln:up": true, "pln:down": true, "pln:newk": true, "pln:dup": true, "pln:delyes": true, "pln:impok": true, "pln:avmc": true, "pln:avlx": true, "pln:asrs": true, "pln:pkxy": true,
 	"pln:sts": true, "pln:sqc": true, "pln:asm": true, "pln:asqc": true, "pln:rft": true,
 	"pln:avm": true, "pln:avrkc": true, "pln:tcl": true, "plq:i": true, "plq:e": true, "plq:a": true,
-	"trial:toggle": true, "trial:allowbuy": true, "trial:email": true, "trial:resettoggle": true, "trial:hwidset": true, "trial:setstrat": true,
+	"trial:toggle": true, "trial:allowbuy": true, "trial:email": true, "trial:addsub": true, "trial:resettoggle": true, "trial:hwidset": true, "trial:setstrat": true,
 	"trial:intsq": true, "trial:extsq": true, "sqd:int": true, "sqd:ext": true,
 	"grace:toggle": true, "grace:exit": true, "grace:hwidset": true, "grace:setstrat": true, "grace:intsq": true, "grace:extsq": true,
 	"gadm:toggle": true, "gadm:run": true, "gadm:b": true, "gadm:i": true, "gadm:set": true,
