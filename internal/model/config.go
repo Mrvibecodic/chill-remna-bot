@@ -188,6 +188,8 @@ type BotConfig struct {
 
 	// Grace — грейс после окончания оплаченного срока.
 	Grace GraceConfig `json:"grace"`
+	// GeoCheck — что видят сервисы на нодах: раздел для пользователя.
+	GeoCheck GeoCheckConfig `json:"geocheck"`
 
 	UpdateCheck UpdateCheckConfig `json:"update_check"`
 
@@ -511,6 +513,7 @@ type AdminWebP2PRequest struct {
 
 type AdminWebUserDetail struct {
 	User                AdminWebUser `json:"user"`
+	BlockReason         string       `json:"block_reason,omitempty"`
 	CreatedAt           string       `json:"created_at"`
 	Whitelisted         bool         `json:"whitelisted"`
 	P2PApproved         bool         `json:"p2p_approved"`
@@ -816,6 +819,10 @@ type TrialConfig struct {
 	// конфиге-блобе: старый образ его выбрасывает, и триал по почте
 	// выключается.
 	Email bool `json:"email,omitempty"`
+	// AddSub — выдавать доп-подписку вместе с триалом (при включённой общей
+	// настройке). По умолчанию выключено. ⚠ Поле живёт в конфиге-блобе, старый
+	// образ его выбрасывает.
+	AddSub bool `json:"addsub,omitempty"`
 }
 
 type SubscriptionPlan struct {

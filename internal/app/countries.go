@@ -4,6 +4,7 @@ import (
 	"context"
 	"html"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -123,52 +124,13 @@ func (a *App) squadGeo(ctx context.Context, squadIDs []string) (g planGeo) {
 		return g
 	}
 	squads, hosts := a.infra(ctx)
-	squadSet := map[string]bool{}
-	for _, id := range squadIDs {
-		squadSet[id] = true
-	}
-	// Инбаунды считаются ПО КАЖДОМУ скваду отдельно: панель отдаёт хост
-	// подписке, только если один и тот же сквад и содержит инбаунд хоста, и
-	// имеет к этому хосту доступ. Общий набор инбаундов всех сквадов тарифа
-	// давал бы страну, которой у человека на деле нет: инбаунд от одного
-	// сквада, разрешение — от другого.
-	inboundsBySquad := map[string]map[string]bool{}
 	for _, s := range squads {
-		if !squadSet[s.UUID] {
-			continue
+		if slices.Contains(squadIDs, s.UUID) {
+			g.inbounds += s.InboundsCount
 		}
-		g.inbounds += s.InboundsCount
-		set := make(map[string]bool, len(s.InboundUUIDs))
-		for _, ib := range s.InboundUUIDs {
-			set[ib] = true
-		}
-		inboundsBySquad[s.UUID] = set
-	}
-	if len(inboundsBySquad) == 0 {
-		return g
-	}
-	served := func(h remnawave.Host) bool {
-		one := map[string]bool{}
-		for uuid, set := range inboundsBySquad {
-			if !set[h.InboundUUID] {
-				continue
-			}
-			one[uuid] = true
-			if h.ServesAny(one) {
-				return true
-			}
-			delete(one, uuid)
-		}
-		return false
 	}
 	seen := map[string]bool{}
-	for _, h := range hosts {
-		if h.Disabled || h.Hidden {
-			continue
-		}
-		if !served(h) {
-			continue
-		}
+	for _, h := range servedHosts(squads, hosts, squadIDs) {
 		g.hosts++
 		flag, name := splitFlag(h.Remark)
 		if flag == "" || seen[flag] {
@@ -178,6 +140,30 @@ func (a *App) squadGeo(ctx context.Context, squadIDs []string) (g planGeo) {
 		g.countries = append(g.countries, country{Flag: flag, Code: flagToISO(flag), Name: name})
 	}
 	return g
+}
+
+// servedHosts — включённые и не скрытые хосты, которые получит подписка с
+// этими сквадами.
+//
+// Инбаунды считаются ПО КАЖДОМУ скваду отдельно: панель отдаёт хост подписке,
+// только если один и тот же сквад и содержит инбаунд хоста, и имеет к этому
+// хосту доступ. Общий набор инбаундов всех сквадов тарифа давал бы страну,
+// которой у человека на деле нет: инбаунд от одного сквада, разрешение — от
+// другого.
+func servedHosts(squads []remnawave.SquadFull, hosts []remnawave.Host, squadIDs []string) []remnawave.Host {
+	var out []remnawave.Host
+	for _, h := range hosts {
+		if h.Disabled || h.Hidden {
+			continue
+		}
+		for _, s := range squads {
+			if slices.Contains(squadIDs, s.UUID) && slices.Contains(s.InboundUUIDs, h.InboundUUID) && h.ServesAny(map[string]bool{s.UUID: true}) {
+				out = append(out, h)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // flagToISO converts a flag emoji (two regional-indicator runes) to its
@@ -232,11 +218,12 @@ func geoText(lang string, cs []country, hosts int) string {
 	if hosts > 0 {
 		servers = strconv.Itoa(hosts)
 	}
-	return geoLines(lang, cs, servers)
+	return geoLines(lang, cs, servers, "")
 }
 
-// geoLines — то же с готовым значением строки серверов ("" — строки нет).
-func geoLines(lang string, cs []country, servers string) string {
+// geoLines — то же с готовым значением строки серверов и строкой о сервисах
+// ("" — строки нет).
+func geoLines(lang string, cs []country, servers, works string) string {
 	var lines []string
 	if line := countriesText(lang, cs); line != "" {
 		lines = append(lines, line)
@@ -245,6 +232,9 @@ func geoLines(lang string, cs []country, servers string) string {
 		if line := i18n.T(lang, "buy.servers", servers); line != "" {
 			lines = append(lines, line)
 		}
+	}
+	if works != "" {
+		lines = append(lines, works)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -257,6 +247,7 @@ func geoLines(lang string, cs []country, servers string) string {
 func (a *App) planGeoText(ctx context.Context, lang string, p *model.Plan) string {
 	type term struct {
 		months int
+		squads []string
 		g      planGeo
 	}
 	var terms []term
@@ -265,14 +256,17 @@ func (a *App) planGeoText(ctx context.Context, lang string, p *model.Plan) strin
 		if d.Months <= 0 || d.Base == "" {
 			continue
 		}
-		terms = append(terms, term{d.Months, a.squadGeo(ctx, p.IntSquadsFor(d))})
+		squads := p.IntSquadsFor(d)
+		terms = append(terms, term{d.Months, squads, a.squadGeo(ctx, squads)})
 	}
 	if len(terms) == 0 {
 		return ""
 	}
+	squads := make([][]string, 0, len(terms))
 	first := terms[0].g
 	sameCountries, sameHosts, anyHosts := true, true, false
 	for _, t := range terms {
+		squads = append(squads, t.squads)
 		if !sameFlags(t.g.countries, first.countries) {
 			sameCountries = false
 		}
@@ -299,7 +293,7 @@ func (a *App) planGeoText(ctx context.Context, lang string, p *model.Plan) strin
 		}
 		servers = strings.Join(parts, " · ")
 	}
-	return geoLines(lang, cs, servers)
+	return geoLines(lang, cs, servers, a.geoPlanLine(ctx, lang, squads...))
 }
 
 func sameFlags(a, b []country) bool {

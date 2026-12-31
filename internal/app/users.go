@@ -53,7 +53,10 @@ func (a *App) userBlocked(ctx context.Context, chatID int64) bool {
 		return false
 	}
 	u, err := a.store.GetUser(ctx, chatID)
-	return err == nil && u != nil && u.Blocked
+	if err == nil && u != nil && u.Blocked {
+		return true
+	}
+	return a.blocklisted(ctx, chatID)
 }
 
 func (a *App) denyAccess(ctx context.Context, chatID int64, isAdmin bool) bool {
@@ -457,7 +460,7 @@ func (a *App) showUser(ctx context.Context, chatID, uid int64) {
 	botBlocked := u.Blocked
 	status := i18n.T(lang, "user.active")
 	if botBlocked {
-		status = i18n.T(lang, "user.blocked")
+		status = i18n.T(lang, "user.blocked") + a.userBlockReasonLine(ctx, lang, u)
 	}
 	whitelisted := u.Whitelisted
 	if !whitelisted && a.store != nil {
@@ -1260,6 +1263,9 @@ func (a *App) showMySubs(ctx context.Context, chatID int64) {
 	devLine, devList := a.devicesLine(ctx, chatID, panel)
 	if devList {
 		rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "dev.btn_list"), "dev:list")})
+	}
+	if a.geoShown(ctx) {
+		rows = append(rows, []models.InlineKeyboardButton{a.geoButton(lang)})
 	}
 	rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "dev.btn_reset"), "dev:reset")})
 	if row := a.autoPayRow(ctx, chatID, lang); row != nil {

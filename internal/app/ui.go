@@ -356,6 +356,7 @@ func (a *App) showIface(ctx context.Context, chatID int64) {
 		{btn(i18n.T(lang, "btn.texts"), "tx:home"), btn(i18n.T(lang, "btn.devices_admin"), "menu:devices")},
 		{btn(i18n.T(lang, "btn.pay_names"), "tx:pm")},
 		{btn(i18n.T(lang, "btn.contacts"), "menu:contacts")},
+		{btn(i18n.T(lang, "btn.geo_admin"), "menu:geo")},
 		{btn(i18n.T(lang, "btn.menu_buttons"), cbMenuButtons+":open")},
 		{btn(i18n.T(lang, "btn.webui"), "menu:webui")},
 		{btn(i18n.T(lang, "btn.bot_lang")+": "+i18n.T(lang, "lang.name_"+lang), "menu:botlang")},
@@ -954,6 +955,10 @@ func (a *App) onMenu(ctx context.Context, chatID int64, val string, isAdmin bool
 	case "grace":
 		if isAdmin {
 			a.showGraceAdmin(ctx, chatID)
+		}
+	case "geo":
+		if isAdmin {
+			a.showGeoAdmin(ctx, chatID)
 		}
 	case "contacts":
 		if isAdmin {

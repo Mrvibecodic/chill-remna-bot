@@ -222,7 +222,13 @@ func (a *App) addSubSoldTo(ctx context.Context, telegramID int64) bool {
 // (финализация — свежий снимок ещё не записан в базу), иначе снимок
 // пользователя из базы. Тариф без опции при продлении ВЫКЛЮЧАЕТ доп-подписку
 // в панели: она больше не продана, но данные B не удаляются.
+//
+// На триале без доп-подписки не делает ничего: выданная до выключения
+// дорабатывает свой срок.
 func (a *App) syncAddSub(ctx context.Context, telegramID int64, resetTraffic bool) {
+	if a.addSubTrialOff(ctx, telegramID) {
+		return
+	}
 	a.syncAddSubSnap(ctx, telegramID, resetTraffic, nil)
 }
 
@@ -259,10 +265,29 @@ func (a *App) syncAddSubSnap(ctx context.Context, telegramID int64, resetTraffic
 	}
 }
 
+// trialAddSubOn — выдаётся ли доп-подписка вместе с триалом.
+func (a *App) trialAddSubOn() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.botCfg != nil && a.botCfg.Trial.AddSub
+}
+
+// addSubTrialOff — у человека идёт триал, а доп-подписка с ним не выдаётся.
+func (a *App) addSubTrialOff(ctx context.Context, telegramID int64) bool {
+	if a.trialAddSubOn() {
+		return false
+	}
+	_, trial := a.addSubDeal(ctx, telegramID)
+	return trial
+}
+
 // syncAddSubTrial — доп-подписка на триале: общие трафик и сквады, даже если
 // у человека осталась прошлая сделка со своими условиями тарифа. Продана ли
 // опция, по-прежнему решает эта сделка.
 func (a *App) syncAddSubTrial(ctx context.Context, telegramID int64) {
+	if !a.trialAddSubOn() {
+		return
+	}
 	snap := &model.PlanSnapshot{}
 	if cur := a.userSnapshot(ctx, telegramID); cur != nil {
 		cp := *cur
@@ -327,7 +352,12 @@ func (a *App) addSubStatus(ctx context.Context, telegramID int64) (remnawave.Add
 	if !a.addSubSoldTo(ctx, telegramID) {
 		return remnawave.AddSubInfo{}, false
 	}
-	return panel.AddSubStatus(ctx, telegramID, suffix)
+	info, ok := panel.AddSubStatus(ctx, telegramID, suffix)
+	// Возвращённый триал: истёкшая доп-подписка прошлого раза — не его.
+	if ok && !panelSubAlive(info.ExpireAt) && a.addSubTrialOff(ctx, telegramID) {
+		return remnawave.AddSubInfo{}, false
+	}
+	return info, ok
 }
 
 // resetAddSubDevices extends the "reset devices" action onto B. The middleware

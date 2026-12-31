@@ -81,6 +81,13 @@ type Storage interface {
 	WhitelistAllUsers(ctx context.Context) (int64, error)
 	ClearWhitelistAll(ctx context.Context) (int64, error)
 	ClearWhitelistIDs(ctx context.Context) (int64, error)
+	ImportBlocklist(ctx context.Context, entries []model.BlocklistEntry) (model.BlocklistImport, error)
+	BlocklistReason(ctx context.Context, telegramID int64) (reason string, listed bool, err error)
+	ApplyBlocklist(ctx context.Context, telegramID int64) error
+	// RemoveBlocklistID убирает ID из списка; false — его там уже не было.
+	RemoveBlocklistID(ctx context.Context, telegramID int64) (bool, error)
+	CountBlocklist(ctx context.Context) (int, error)
+	ClearBlocklist(ctx context.Context) (int64, error)
 	BalanceHeld(ctx context.Context) (int64, int, error)
 	CountWhitelisted(ctx context.Context) (int, error)
 	ListWhitelistedUsers(ctx context.Context, limit, offset int) ([]model.User, int, error)
@@ -714,7 +721,14 @@ func (b *base) SearchUsers(ctx context.Context, q string, limit, offset int) ([]
 	return out, total, rows.Err()
 }
 
+// SetBlocked меняет блокировку в боте. Разблокировка убирает человека и из
+// списка блокировок: иначе первый же вход заблокировал бы его снова.
 func (b *base) SetBlocked(ctx context.Context, telegramID int64, blocked bool) error {
+	if !blocked {
+		if _, err := b.RemoveBlocklistID(ctx, telegramID); err != nil {
+			return err
+		}
+	}
 	_, err := b.db.ExecContext(ctx,
 		"INSERT INTO users (telegram_id, p2p_approved, blocked, created_at) VALUES ("+b.ph(1)+", 0, "+b.ph(2)+", "+b.ph(3)+") "+
 			"ON CONFLICT (telegram_id) DO UPDATE SET blocked = excluded.blocked",
@@ -731,6 +745,8 @@ func (b *base) DeleteUser(ctx context.Context, telegramID int64) error {
 	_, _ = b.db.ExecContext(ctx, "DELETE FROM purchase_intents WHERE telegram_id = "+b.ph(1), telegramID)
 	// #nosec G202 -- b.ph выдаёт только placeholder драйвера ($1/?), значения передаются биндовыми параметрами
 	_, _ = b.db.ExecContext(ctx, "DELETE FROM invoice_snapshots WHERE telegram_id = "+b.ph(1), telegramID)
+	// #nosec G202 -- b.ph выдаёт только placeholder драйвера ($1/?), значения передаются биндовыми параметрами
+	_, _ = b.db.ExecContext(ctx, "DELETE FROM geo_watch WHERE telegram_id = "+b.ph(1), telegramID)
 	// Записи списков допущенных: удалённый аккаунт не должен молча сохранять
 	// допуск к тарифам «по списку». У e-mail-аккаунта кабинета чистится и
 	// запись по почте.

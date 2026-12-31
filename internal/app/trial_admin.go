@@ -66,8 +66,12 @@ func (a *App) showTrialAdmin(ctx context.Context, chatID int64) {
 	if reset.Email {
 		emailStr = i18n.T(lang, "trial.email_on")
 	}
+	addSubStr := i18n.T(lang, "trial.addsub_off")
+	if reset.AddSub {
+		addSubStr = i18n.T(lang, "trial.addsub_on")
+	}
 	body := i18n.T(lang, "trial.title",
-		i18n.T(lang, statusKey), days, gbStr, hwidStr, stratStr, i18n.T(lang, buyKey), resetStr, emailStr, internalCSV, externalName)
+		i18n.T(lang, statusKey), days, gbStr, hwidStr, stratStr, i18n.T(lang, buyKey), resetStr, emailStr, addSubStr, internalCSV, externalName)
 
 	// Переключатель называет, что включает: на экране правил свои тумблеры.
 	onKey := "trial.btn_off"
@@ -86,7 +90,7 @@ func (a *App) showTrialAdmin(ctx context.Context, chatID int64) {
 }
 
 // showTrialRules — «Триал → Правила»: покупка во время триала, триал
-// аккаунтам по почте и возврат неиспользованного.
+// аккаунтам по почте, доп-подписка и возврат неиспользованного.
 func (a *App) showTrialRules(ctx context.Context, chatID int64) {
 	lang := a.lang(chatID)
 	a.mu.Lock()
@@ -103,6 +107,10 @@ func (a *App) showTrialRules(ctx context.Context, chatID int64) {
 	if tr.Email {
 		emailStr, emailBtn = i18n.T(lang, "trial.email_short_on"), "trial.btn_email_on"
 	}
+	addSubStr, addSubBtn := i18n.T(lang, "trial.addsub_off"), "trial.btn_addsub_off"
+	if tr.AddSub {
+		addSubStr, addSubBtn = i18n.T(lang, "trial.addsub_on"), "trial.btn_addsub_on"
+	}
 	resetStr, resetBtn := i18n.T(lang, "trial.reset_off"), "trial.btn_reset_off"
 	if tr.ResetUnused {
 		resetBtn = "trial.btn_reset_on"
@@ -113,6 +121,7 @@ func (a *App) showTrialRules(ctx context.Context, chatID int64) {
 	rows := [][]models.InlineKeyboardButton{
 		{btn(i18n.T(lang, buyBtn), "trial:allowbuy")},
 		{btn(i18n.T(lang, emailBtn), "trial:email")},
+		{btn(i18n.T(lang, addSubBtn), "trial:addsub")},
 		{btn(i18n.T(lang, resetBtn), "trial:resettoggle")},
 	}
 	// Сколько раз и порог нужны только включённому возврату.
@@ -123,7 +132,7 @@ func (a *App) showTrialRules(ctx context.Context, chatID int64) {
 		})
 	}
 	rows = append(rows, []models.InlineKeyboardButton{btn(i18n.T(lang, "btn.back"), "menu:trial"), btn(i18n.T(lang, "btn.home"), "menu:home")})
-	a.sendPayKB(ctx, chatID, i18n.T(lang, "trial.rules_title", buyStr, emailStr, resetStr), rows)
+	a.sendPayKB(ctx, chatID, i18n.T(lang, "trial.rules_title", buyStr, emailStr, addSubStr, resetStr), rows)
 }
 
 func (a *App) onTrialAdmin(ctx context.Context, chatID int64, val string) {
@@ -152,6 +161,14 @@ func (a *App) onTrialAdmin(ctx context.Context, chatID int64, val string) {
 		a.mu.Lock()
 		if a.botCfg != nil {
 			a.botCfg.Trial.Email = !a.botCfg.Trial.Email
+		}
+		a.mu.Unlock()
+		_ = a.saveBotConfig(ctx)
+		a.showTrialRules(ctx, chatID)
+	case "addsub":
+		a.mu.Lock()
+		if a.botCfg != nil {
+			a.botCfg.Trial.AddSub = !a.botCfg.Trial.AddSub
 		}
 		a.mu.Unlock()
 		_ = a.saveBotConfig(ctx)

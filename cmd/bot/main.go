@@ -76,7 +76,7 @@ func main() {
 	webSrv.SetAdminSessionFile(filepath.Join(cfg.DataDir, "admin-sessions.json"))
 
 	var wg sync.WaitGroup
-	wg.Add(12)
+	wg.Add(13)
 	var botErr, webErr error
 
 	go func() {
@@ -123,6 +123,10 @@ func main() {
 	go func() {
 		defer wg.Done()
 		a.RunGrace(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		a.RunGeoCheck(ctx)
 	}()
 
 	go func() {

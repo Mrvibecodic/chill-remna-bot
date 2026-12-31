@@ -290,6 +290,9 @@ func (f *fakeMsg) SendPhoto(_ context.Context, _ int64, _, caption string, rows 
 	return f.add(caption)
 }
 func (f *fakeMsg) SendPhotoCacheable(ctx context.Context, _ int64, cached string, _ []byte, caption string, rows [][]models.InlineKeyboardButton) (int, string) {
+	if f.failIcons && rowsHaveIcon(rows) {
+		return 0, ""
+	}
 	f.mu.Lock()
 	f.photoIDs = append(f.photoIDs, cached)
 	f.mu.Unlock()
@@ -488,6 +491,7 @@ type fakeStore struct {
 	strikes    map[int64]string
 	graces     map[int64]model.GraceState
 	wlIDs      map[int64]bool
+	blocklist  map[int64]string
 	invites    map[string]*model.Invite
 	inviteUses []model.InviteUse
 	autopays   map[int64]*model.AutoPay
@@ -1215,6 +1219,7 @@ func (s *fakeStore) ResetTrialForRepeat(_ context.Context, id int64, expectExpir
 		s.trialResets = map[int64]int{}
 	}
 	s.trialResets[id]++
+	u.TrialResets = s.trialResets[id]
 	return true, nil
 }
 
@@ -1509,7 +1514,52 @@ func (s *fakeStore) SetBlocked(_ context.Context, id int64, blocked bool) error 
 		s.users[id] = &model.User{TelegramID: id}
 	}
 	s.users[id].Blocked = blocked
+	if !blocked {
+		delete(s.blocklist, id)
+	}
 	return nil
+}
+func (s *fakeStore) ImportBlocklist(_ context.Context, entries []model.BlocklistEntry) (model.BlocklistImport, error) {
+	var res model.BlocklistImport
+	if s.blocklist == nil {
+		s.blocklist = map[int64]string{}
+	}
+	for _, e := range entries {
+		_, listed := s.blocklist[e.TelegramID]
+		u := s.users[e.TelegramID]
+		switch {
+		case listed, u != nil && u.Blocked:
+			res.Known++
+		case u != nil:
+			res.Registered = append(res.Registered, e.TelegramID)
+			continue
+		default:
+			res.Added++
+		}
+		s.blocklist[e.TelegramID] = e.Reason
+	}
+	return res, nil
+}
+func (s *fakeStore) BlocklistReason(_ context.Context, id int64) (string, bool, error) {
+	reason, ok := s.blocklist[id]
+	return reason, ok, nil
+}
+func (s *fakeStore) ApplyBlocklist(ctx context.Context, id int64) error {
+	if _, ok := s.blocklist[id]; !ok {
+		return nil
+	}
+	return s.SetBlocked(ctx, id, true)
+}
+func (s *fakeStore) RemoveBlocklistID(_ context.Context, id int64) (bool, error) {
+	_, ok := s.blocklist[id]
+	delete(s.blocklist, id)
+	return ok, nil
+}
+func (s *fakeStore) CountBlocklist(context.Context) (int, error) { return len(s.blocklist), nil }
+func (s *fakeStore) ClearBlocklist(context.Context) (int64, error) {
+	n := int64(len(s.blocklist))
+	s.blocklist = nil
+	return n, nil
 }
 func (s *fakeStore) DeleteUser(_ context.Context, id int64) error {
 	delete(s.users, id)

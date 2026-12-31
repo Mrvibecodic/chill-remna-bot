@@ -61,9 +61,37 @@ func (a *App) plClient() *platega.Client {
 }
 
 func (a *App) plMethod() int {
-	m := a.plConfig().Method
-	if m == platega.MethodCards || m == platega.MethodCardsLegacy {
+	return plMethodOf(a.plConfig().Method)
+}
+
+// plMethodOf приводит сохранённое значение к действующему: прежний код карт —
+// к новому, пустое и незнакомое — к СБП.
+func plMethodOf(m int) int {
+	switch m {
+	case platega.MethodCards, platega.MethodCardsLegacy:
 		return platega.MethodCards
+	case platega.MethodChoice:
+		return platega.MethodChoice
+	}
+	return platega.MethodSBP
+}
+
+// plMethodLog — метод для журнала платежей: код Platega либо choice.
+func plMethodLog(m int) string {
+	if m == platega.MethodChoice {
+		return "choice"
+	}
+	return strconv.Itoa(m)
+}
+
+// plMethodNext — порядок переключения кнопкой: СБП → карты → выбор на
+// странице Platega → СБП.
+func plMethodNext(m int) int {
+	switch plMethodOf(m) {
+	case platega.MethodSBP:
+		return platega.MethodCards
+	case platega.MethodCards:
+		return platega.MethodChoice
 	}
 	return platega.MethodSBP
 }
@@ -272,8 +300,11 @@ func (a *App) showPlategaAdmin(ctx context.Context, chatID int64) {
 		ret = i18n.T(lang, "admin.none")
 	}
 	method := i18n.T(lang, "pl.method_sbp")
-	if cfg.Method == platega.MethodCards || cfg.Method == platega.MethodCardsLegacy {
+	switch plMethodOf(cfg.Method) {
+	case platega.MethodCards:
 		method = i18n.T(lang, "pl.method_cards")
+	case platega.MethodChoice:
+		method = i18n.T(lang, "pl.method_choice")
 	}
 	text := i18n.T(lang, "pl.title", status, merchant, secret, ret, method)
 	a.sendPayKB(ctx, chatID, text, [][]models.InlineKeyboardButton{
@@ -296,11 +327,7 @@ func (a *App) onPlategaAdmin(ctx context.Context, chatID int64, val string) {
 		}
 	case "method":
 		err := a.editGatewayConfig(ctx, model.PayMethodPlatega, func(cfg *model.BotConfig) {
-			if cfg.Platega.Method == platega.MethodCards || cfg.Platega.Method == platega.MethodCardsLegacy {
-				cfg.Platega.Method = platega.MethodSBP
-			} else {
-				cfg.Platega.Method = platega.MethodCards
-			}
+			cfg.Platega.Method = plMethodNext(cfg.Platega.Method)
 		})
 		if a.telegramGatewaySaved(ctx, chatID, err) {
 			a.showPlategaAdmin(ctx, chatID)
@@ -385,12 +412,13 @@ func (a *App) plCreateTransactionSnap(ctx context.Context, chatID int64, months 
 		payload = plPayload(chatID, 0) + "&kind=" + trafficPurpose(snap)
 		what = trafficPurpose(snap) + " " + snap.Code
 	}
-	tx, err := client.CreateTransaction(ctx, a.plMethod(), amount, "RUB", desc, returnURL, payload, a.plBuyer(ctx, chatID))
+	method := a.plMethod()
+	tx, err := client.CreateTransaction(ctx, method, amount, "RUB", desc, returnURL, payload, a.plBuyer(ctx, chatID))
 	if err != nil {
 		a.payLog(ctx, model.PayMethodPlatega, "", chatID, "invoice_error", "%s: %v", what, err)
 		return "", "", err
 	}
-	a.payLog(ctx, model.PayMethodPlatega, tx.ID, chatID, "invoice_created", "%s amount=%.2f RUB method=%d", what, amount, a.plMethod())
+	a.payLog(ctx, model.PayMethodPlatega, tx.ID, chatID, "invoice_created", "%s amount=%.2f RUB method=%s", what, amount, plMethodLog(method))
 	if snap.IsTraffic() {
 		if err := a.addTrafficInvoice(ctx, model.PayMethodPlatega, tx.ID, chatID, 0, snap); err != nil {
 			return "", "", err
@@ -417,12 +445,13 @@ func (a *App) plCreateTopUp(ctx context.Context, chatID, kopecks int64, desc, re
 		return "", "", fmt.Errorf("platega: сумма пополнения %d коп", kopecks)
 	}
 	amount := float64(kopecks) / 100
-	tx, err := client.CreateTransaction(ctx, a.plMethod(), amount, "RUB", desc, returnURL, plTopUpPayload(chatID, kopecks), a.plBuyer(ctx, chatID))
+	method := a.plMethod()
+	tx, err := client.CreateTransaction(ctx, method, amount, "RUB", desc, returnURL, plTopUpPayload(chatID, kopecks), a.plBuyer(ctx, chatID))
 	if err != nil {
 		a.payLog(ctx, model.PayMethodPlatega, "", chatID, "invoice_error", "topup kopecks=%d: %v", kopecks, err)
 		return "", "", err
 	}
-	a.payLog(ctx, model.PayMethodPlatega, tx.ID, chatID, "invoice_created", "topup kopecks=%d amount=%.2f RUB method=%d", kopecks, amount, a.plMethod())
+	a.payLog(ctx, model.PayMethodPlatega, tx.ID, chatID, "invoice_created", "topup kopecks=%d amount=%.2f RUB method=%s", kopecks, amount, plMethodLog(method))
 	if err := a.savePendingInvoice(ctx, &model.PendingInvoice{Method: model.PayMethodPlatega, ExtID: tx.ID, TelegramID: chatID, Purpose: purposeTopUp, Kopecks: kopecks}); err != nil {
 		return "", "", err
 	}

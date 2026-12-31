@@ -144,6 +144,7 @@ func (a *App) askPlanImport(ctx context.Context, chatID int64) {
 	// файла — это чей-то файл не в том разборе.
 	ui.awaitRSDump = false
 	ui.awaitBackup = false
+	ui.awaitBlocklist = false
 	lang := a.lang(chatID)
 	a.sendPayKB(ctx, chatID, i18n.T(lang, "plans.import_ask"),
 		[][]models.InlineKeyboardButton{navBack(lang, "pln:list")})

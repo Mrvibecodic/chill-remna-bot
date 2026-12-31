@@ -26,6 +26,11 @@ func plTopUpStub(t *testing.T, enabled bool) (*App, *fakeMsg, *fakeStore, *map[s
 			b, _ := io.ReadAll(r.Body)
 			_ = json.Unmarshal(b, &created)
 			_, _ = w.Write([]byte(`{"transactionId":"tx-t1","redirect":"https://pay.example.test/x","status":"PENDING"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v2/transaction/process":
+			b, _ := io.ReadAll(r.Body)
+			created = nil
+			_ = json.Unmarshal(b, &created)
+			_, _ = w.Write([]byte(`{"transactionId":"tx-t1","url":"https://pay.example.test/choice","status":"PENDING"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/transaction/tx-t1":
 			payload, _ := created["payload"].(string)
 			resp, _ := json.Marshal(map[string]any{
@@ -95,6 +100,29 @@ func TestPlategaTopUp_InvoiceAndWebhookCredit(t *testing.T) {
 	}
 	if got, _ := fs.GetUser(ctx, u); got == nil || got.Balance != 12345 {
 		t.Fatalf("баланс после двух доставок: %+v", got)
+	}
+}
+
+// Способ не задан: ссылка ведёт на страницу выбора, оплата зачисляется так же.
+func TestPlategaTopUp_MethodChoice(t *testing.T) {
+	a, _, fs, created := plTopUpStub(t, true)
+	a.botCfg.Platega.Method = platega.MethodChoice
+	ctx := context.Background()
+	const u int64 = 555
+	_ = fs.UpsertUser(ctx, u)
+
+	payURL, txID, err := a.topUpCreate(ctx, u, 12345, "pl", false)
+	if err != nil || payURL != "https://pay.example.test/choice" || txID != "tx-t1" {
+		t.Fatalf("счёт не создан: url=%q tx=%q err=%v", payURL, txID, err)
+	}
+	if _, ok := (*created)["paymentMethod"]; ok {
+		t.Fatalf("в запросе остался способ: %v", *created)
+	}
+	if ok, err := a.HandlePlategaWebhook(ctx, "m-1", "s-1", []byte(`{"id":"tx-t1","status":"CONFIRMED"}`)); err != nil || !ok {
+		t.Fatalf("вебхук: ok=%v err=%v", ok, err)
+	}
+	if got, _ := fs.GetUser(ctx, u); got == nil || got.Balance != 12345 {
+		t.Fatalf("баланс: %+v", got)
 	}
 }
 

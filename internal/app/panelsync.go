@@ -81,27 +81,41 @@ func (a *App) syncPanelAccount(ctx context.Context, chatID int64) bool {
 }
 
 func (a *App) findPanelAccount(ctx context.Context, panel *remnawave.Client, chatID int64) *remnawave.PanelUser {
-	if pu, err := panel.FindByTelegramID(ctx, chatID); err == nil && pu != nil {
-		return pu
+	pu, _ := a.lookupPanelAccount(ctx, panel, chatID)
+	return pu
+}
+
+// lookupPanelAccount — как findPanelAccount, но «не нашли» отличается от
+// «панель не ответила»: при nil с ошибкой учётка могла остаться незамеченной.
+func (a *App) lookupPanelAccount(ctx context.Context, panel *remnawave.Client, chatID int64) (*remnawave.PanelUser, error) {
+	pu, failed := panel.FindByTelegramID(ctx, chatID)
+	if failed == nil && pu != nil {
+		return pu, nil
 	}
 	// Аккаунт кабинета: его учётку находят только своё имя и почта, а их уже
 	// проверил поиск выше. Перебор панели по цифрам синтетического id ловил бы
 	// чужие учётки.
 	if chatID < 0 {
-		return nil
+		return nil, failed
 	}
 	// tg_<id> — наша схема имён, rs_<id> — схема remnashop: после переезда
 	// аккаунты в панели остаются с его именами, и находить их по прямому
 	// запросу дешевле, чем сканировать весь список.
 	for _, prefix := range []string{"tg_", "rs_"} {
-		if pu, err := panel.FindByUsername(ctx, fmt.Sprintf("%s%d", prefix, chatID)); err == nil && pu != nil {
-			return pu
+		pu, err := panel.FindByUsername(ctx, fmt.Sprintf("%s%d", prefix, chatID))
+		if err == nil && pu != nil {
+			return pu, nil
 		}
+		failed = errors.Join(failed, err)
 	}
-	return a.scanPanelByID(ctx, panel, chatID)
+	pu, err := a.scanPanelByID(ctx, panel, chatID)
+	if pu != nil {
+		return pu, nil
+	}
+	return nil, errors.Join(failed, err)
 }
 
-func (a *App) scanPanelByID(ctx context.Context, panel *remnawave.Client, chatID int64) *remnawave.PanelUser {
+func (a *App) scanPanelByID(ctx context.Context, panel *remnawave.Client, chatID int64) (*remnawave.PanelUser, error) {
 	idStr := strconv.FormatInt(chatID, 10)
 	var found *remnawave.PanelUser
 	matches := 0
@@ -109,7 +123,7 @@ func (a *App) scanPanelByID(ctx context.Context, panel *remnawave.Client, chatID
 		users, total, err := panel.ListUsersPage(ctx, start, panelScanPageSize)
 		if err != nil {
 			a.log.Warn("panel sync: scan", "err", err)
-			return nil
+			return nil, err
 		}
 		for i := range users {
 			if usernameHasID(users[i].Username, idStr) {
@@ -125,12 +139,12 @@ func (a *App) scanPanelByID(ctx context.Context, panel *remnawave.Client, chatID
 		}
 	}
 	if matches == 1 {
-		return found
+		return found, nil
 	}
 	if matches > 1 {
 		a.log.Warn("panel sync: ambiguous username match, manual link required", "tg_id", chatID, "matches", matches)
 	}
-	return nil
+	return nil, nil
 }
 
 func usernameHasID(username, id string) bool {

@@ -192,7 +192,7 @@ func TestAddSubTerms_BackfillUsesUserSnapshot(t *testing.T) {
 func TestAddSubTerms_TrialUsesCommon(t *testing.T) {
 	ctx := context.Background()
 	a, _, fs, panel := addSubTermsApp(t)
-	a.botCfg.Trial = model.TrialConfig{Enabled: true, Days: 3}
+	a.botCfg.Trial = model.TrialConfig{Enabled: true, Days: 3, AddSub: true}
 	yes := true
 	_ = fs.SetUserSnapshot(ctx, 555, &model.PlanSnapshot{Months: 1, AddSub: &yes, AddSubTrafficGB: intp(25), AddSubSquads: []string{"s2"}})
 
@@ -201,6 +201,89 @@ func TestAddSubTerms_TrialUsesCommon(t *testing.T) {
 	}
 	if bytes, squads := panel.last(t); bytes != 10*gb || squads != "g1" {
 		t.Fatalf("триал получил условия тарифа: %d %q", bytes, squads)
+	}
+}
+
+// По умолчанию триал идёт без доп-подписки: её не создают ни выдача, ни
+// бонусные дни, ни «Выдать всем». Покупка тарифа создаёт как обычно.
+func TestAddSubTrial_OffByDefault(t *testing.T) {
+	ctx := context.Background()
+	a, _, fs, panel := addSubTermsApp(t)
+	a.botCfg.Trial = model.TrialConfig{Enabled: true, Days: 3}
+
+	if _, _, err := a.trialProvision(ctx, 555); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := fs.GetUser(ctx, 555); u == nil || u.NotifyKind != "trial" {
+		t.Fatalf("триал не записан: %+v", u)
+	}
+	if ok, _ := a.addReferralDays(ctx, 555, 5); !ok {
+		t.Fatal("бонусные дни не начислены")
+	}
+	cli, _, opt := a.addSubOptions(false)
+	if st := a.addSubBackfill(ctx, cli, opt); st.err != nil || st.ok != 0 || st.failed != 0 {
+		t.Fatalf("синхронизация: %+v", st)
+	}
+	if n := panel.writesCount(); n != 0 {
+		t.Fatalf("доп-подписка на триале записана %d раз", n)
+	}
+
+	a.syncAddSubSnap(ctx, 555, true, &model.PlanSnapshot{Months: 1})
+	if n := panel.writesCount(); n != 1 {
+		t.Fatalf("покупка не создала доп-подписку: записей %d", n)
+	}
+}
+
+// Возвращённый триал: бонусные дни записывают подписку оплаченной, но
+// доп-подписка появляется только с покупкой.
+func TestAddSubTrial_ReturnedWaitsForPurchase(t *testing.T) {
+	ctx := context.Background()
+	a, _, fs, panel := addSubTermsApp(t)
+	const expired = "2020-01-01T00:00:00Z"
+	_ = fs.SetTrialUsed(ctx, 555, expired)
+	_ = fs.SetSubExpiry(ctx, 555, expired, "trial")
+	if ok, err := fs.ResetTrialForRepeat(ctx, 555, expired); err != nil || !ok {
+		t.Fatalf("триал не возвращён: %v, %v", ok, err)
+	}
+
+	backfill := func() {
+		t.Helper()
+		cli, _, opt := a.addSubOptions(false)
+		if st := a.addSubBackfill(ctx, cli, opt); st.err != nil || st.failed != 0 {
+			t.Fatalf("синхронизация: %+v", st)
+		}
+	}
+	for range 2 {
+		if ok, _ := a.addReferralDays(ctx, 555, 5); !ok {
+			t.Fatal("бонусные дни не начислены")
+		}
+	}
+	if u, _ := fs.GetUser(ctx, 555); u == nil || u.NotifyKind != "paid" || u.TrialResets != 1 {
+		t.Fatalf("после бонусных дней: %+v", u)
+	}
+	backfill()
+	if n := panel.writesCount(); n != 0 {
+		t.Fatalf("доп-подписка без покупки записана %d раз", n)
+	}
+
+	_ = fs.SetUserSnapshot(ctx, 555, &model.PlanSnapshot{Months: 1})
+	backfill()
+	if ok, _ := a.addReferralDays(ctx, 555, 5); !ok {
+		t.Fatal("бонусные дни не начислены")
+	}
+	if n := panel.writesCount(); n != 2 {
+		t.Fatalf("после покупки записей доп-подписки %d, ждали 2", n)
+	}
+}
+
+// Кнопка в правилах триала включает и выключает доп-подписку.
+func TestTrialRules_AddSubToggle(t *testing.T) {
+	a, fm, _, _ := addSubTermsApp(t)
+	for _, want := range []bool{true, false} {
+		planTap(t, a, "trial:addsub")
+		if a.AdminWebTrial().AddSub != want || countCB(fm.lastKB, "trial:addsub") != 1 {
+			t.Fatalf("после нажатия AddSub=%v, ждали %v", a.AdminWebTrial().AddSub, want)
+		}
 	}
 }
 
@@ -691,6 +774,7 @@ func TestAddSubSync_UpdateSkipsUnsoldDeal(t *testing.T) {
 func TestAddSubBackfill_TrialUsesCommon(t *testing.T) {
 	ctx := context.Background()
 	a, _, fs, panel := addSubTermsApp(t)
+	a.botCfg.Trial.AddSub = true
 	_ = fs.SetUserSnapshot(ctx, 555, &model.PlanSnapshot{Months: 1, AddSubTrafficGB: intp(25), AddSubSquads: []string{"s2"}})
 	_ = fs.SetSubExpiry(ctx, 555, "2030-01-01T00:00:00Z", "trial")
 

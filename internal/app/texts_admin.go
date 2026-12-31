@@ -156,6 +156,9 @@ func (a *App) onTexts(ctx context.Context, chatID int64, val string) {
 		a.showTextsHomeNote(ctx, chatID, note)
 	case "pm":
 		a.showPayMethodTexts(ctx, chatID, arg)
+	case "geo":
+		page, _ := strconv.Atoi(arg)
+		a.showGeoTexts(ctx, chatID, page)
 	case "noop":
 	default:
 		a.showTextsHome(ctx, chatID)
@@ -620,6 +623,7 @@ func resetPendingInputs(ui *uiState) {
 	ui.awaitRSDump = false
 	ui.awaitPlanImport = false
 	ui.awaitBackup = false
+	ui.awaitBlocklist = false
 }
 
 // clearTextInput снимает ожидание текста и убирает сообщение-шаблон.

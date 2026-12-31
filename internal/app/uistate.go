@@ -83,6 +83,13 @@ type uiState struct {
 	mbtID    string
 	mbtDraft *model.MenuButton
 
+	// Геочек: geoNode — открытая нода, geoInbound — её инбаунд, которому
+	// выбирают выход. Два UUID в callback-данные не влезают.
+	geoNode    string
+	geoInbound string
+	// geoName — чему вводят название: «service:код» или «item:блок:строка».
+	geoName string
+
 	broadcastText string
 	// bcastSegs — кому уйдёт рассылка; пусто — всем.
 	bcastSegs bcastSegs
@@ -95,6 +102,9 @@ type uiState struct {
 
 	// Восстановление базы: ждём файл бэкапа.
 	awaitBackup bool
+
+	// Список блокировок: ждём txt-файл.
+	awaitBlocklist bool
 
 	// Импорт тарифа: ждём JSON-файл; разобранный тариф держится здесь до
 	// подтверждения (pln:impok).

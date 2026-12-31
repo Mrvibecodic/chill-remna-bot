@@ -283,6 +283,8 @@ type App struct {
 	// который там ещё не истёк (tg id → time.Time), и о ручной правке срока
 	// у идущего грейса (graceCheckKey → time.Time).
 	graceNext sync.Map
+	// geo — геочек нод (geocheck.go).
+	geo geoState
 	// recentBuy — когда по этому ключу только что прошла покупка. Замок
 	// защищает от одновременности, а это — от двойного тапа с паузой:
 	// после выдачи конец срока уже другой, и ключ сделки не совпадёт.
@@ -508,6 +510,7 @@ func (a *App) loadConfigIfStore(ctx context.Context) error {
 		cfg.NormalizePricing()
 		cfg.NormalizeReminders()
 		cfg.NormalizeGrace()
+		cfg.NormalizeGeoCheck()
 		cfg.NormalizeTorrent()
 		cfg.NormalizeReferral()
 		cfg.NormalizeUpdateCheck()
@@ -1273,6 +1276,10 @@ func (a *App) handleMessage(ctx context.Context, m *models.Message) {
 		a.setEmojiFor(ctx, chatID, m)
 		return
 	}
+	if ui.adminInput == "geo_icon" {
+		a.setGeoIcon(ctx, chatID, m)
+		return
+	}
 	if ui.adminInput == "mbt_icon" {
 		// Иконка — это id премиум-эмодзи из entities, а не текст.
 		a.setMenuButtonIcon(ctx, chatID, m)
@@ -1911,6 +1918,9 @@ func (a *App) sendKBText(ctx context.Context, chatID int64, text string, rows []
 	pctx := withProtect(ctx, prot)
 	a.emit(ctx, chatID, func() int {
 		id := a.msg.SendKB(pctx, chatID, t, rows)
+		if bare, had := bareIconRows(rows); id == 0 && had {
+			id = a.msg.SendKB(pctx, chatID, t, bare)
+		}
 		if id != 0 {
 			a.noteScreen(ctx, chatID, prot)
 		}
@@ -2189,6 +2199,9 @@ func (a *App) sendKBSection(ctx context.Context, chatID int64, section, caption 
 	pctx := withProtect(ctx, prot)
 	a.emit(ctx, chatID, func() int {
 		id, nf := a.msg.SendPhotoCacheable(pctx, chatID, cached, embed, t, rows)
+		if bare, had := bareIconRows(rows); id == 0 && had {
+			id, nf = a.msg.SendPhotoCacheable(pctx, chatID, cached, embed, t, bare)
+		}
 		newFileID = nf
 		if id != 0 {
 			a.noteScreen(ctx, chatID, prot)
@@ -2436,6 +2449,7 @@ func (a *App) enterHome(ctx context.Context, chatID int64, isAdmin bool, firstNa
 	if isAdmin {
 		// Брошенный файл бэкапа не должен ждать пароль после ухода в меню.
 		a.bkPendTake(chatID)
+		a.getUI(chatID).awaitBlocklist = false
 		a.showMenu(ctx, chatID, true, name)
 		return
 	}

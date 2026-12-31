@@ -38,7 +38,8 @@ func (w *adminAuditWriter) Write(b []byte) (int, error) {
 }
 
 func (s *Server) auditAdmin(next http.Handler, w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, "/api/admin/") || strings.HasPrefix(r.URL.Path, "/api/admin/auth/") || !s.getAdminSession(r) {
+	if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, "/api/admin/") || strings.HasPrefix(r.URL.Path, "/api/admin/auth/") ||
+		r.URL.Path == adminGeoFindPath || !s.getAdminSession(r) {
 		next.ServeHTTP(w, r)
 		return
 	}

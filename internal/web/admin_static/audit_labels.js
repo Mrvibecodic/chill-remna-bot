@@ -30,6 +30,8 @@ const AUDIT_ACTIONS = [
   ['Режим доступа', 'изменены настройки', 'access-mode access-mode/ref acc:mode acc:close acc:ref'],
   ['Белый список', 'изменён список', 'users/{id}/whitelist whitelist/add whitelist/{id}/remove usr:wlon usr:wloff usr:wldel input:wl_add'],
   ['Белый список', 'список очищен', 'whitelist/clear usr:wlclearok'],
+  ['Список блокировок', 'загружен файл', 'blocklist/import input:blocklist'],
+  ['Список блокировок', 'список очищен', 'blocklist/clear acc:blclearok'],
   ['Приглашения', 'создано', 'invites input:inv_days input:inv_uses'],
   ['Приглашения', 'отозвано или удалено', 'invites/{code}/revoke invites/{code}/delete acc:revoke acc:del'],
 
@@ -53,7 +55,7 @@ const AUDIT_ACTIONS = [
   ['Тарифы', 'изменён доступ', 'plans/{code}/access plans/{code}/access/link pln:avm pln:avmc pln:avlx pln:avrkc input:plan_access'],
   ['Тарифы', 'изменены сквады', 'plans/{code}/squads pln:sqc sqd:int sqd:ext'],
   ['Тарифы', 'изменена доп-подписка', 'plans/{code}/addsub pln:asm pln:asqc pln:asrs input:plan_addsub_name input:plan_addsub_desc input:plan_addsub_gb'],
-  ['Пробный период', 'изменены настройки', 'trial trial/quick trial/squads trial:toggle trial:allowbuy trial:email trial:resettoggle trial:hwidset trial:setstrat trial:intsq trial:extsq ' +
+  ['Пробный период', 'изменены настройки', 'trial trial/quick trial/squads trial:toggle trial:allowbuy trial:email trial:addsub trial:resettoggle trial:hwidset trial:setstrat trial:intsq trial:extsq ' +
     'input:trial_days input:trial_gb input:trial_hwid input:trial_reset_pct input:trial_reset_max input:trial_q_days input:trial_q_gb input:trial_q_hwid'],
   ['Грейс', 'изменены настройки', 'grace grace:toggle grace:exit grace:hwidset grace:setstrat grace:intsq grace:extsq input:grace_days input:grace_gb input:grace_hwid'],
   ['Допподписка', 'изменены настройки', 'addsub addsub:toggle addsub:int input:addsub_gb input:addsub_name input:addsub_desc'],
@@ -85,6 +87,9 @@ const AUDIT_ACTIONS = [
   ['Баннеры', 'изменены', 'banners/{key}/image banners/{key}/reset sec:reset input:banner'],
   ['Emoji', 'изменены', 'emojis input:emoji'],
   ['Контакты', 'изменены', 'contacts ctc:clear input:ctc_group input:ctc_support'],
+  ['Геочек', 'изменены настройки', 'geocheck gadm:toggle gadm:b gadm:i gadm:set gadm:group gadm:cols gadm:hide gadm:style gadm:bu gadm:bd ' +
+    'gadm:svh gadm:svt gadm:svu gadm:svd gadm:svr gadm:stt gadm:stx gadm:strst gadm:scf gadm:scu gadm:scd gadm:scs gadm:sca gadm:scg gadm:scp gadm:sck gadm:sct gadm:scc gadm:scx gadm:scrst input:geo_days input:geo_name input:geo_icon'],
+  ['Геочек', 'запущена проверка нод', 'geocheck/run gadm:run'],
   ['Устройства', 'изменены настройки', 'devices devadm:list devadm:platform devadm:model devadm:ua devadm:hwid devadm:dates'],
   ['Правовые тексты', 'изменены', 'legal leg:menu leg:buy leg:start leg:pay input:leg_terms_text input:leg_terms_url input:leg_privacy_text input:leg_privacy_url'],
   ['Правовые тексты', 'сброшены согласия', 'legal/reset-consent leg:resetok'],

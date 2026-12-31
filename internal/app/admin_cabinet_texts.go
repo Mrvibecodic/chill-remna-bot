@@ -14,7 +14,6 @@ func (a *App) AdminWebTexts(query string, page int) ([]model.AdminWebTextItem, i
 	if page < 0 || page > 100000 || len(query) > 512 {
 		return nil, 0, "", errors.New("invalid query")
 	}
-	lang := a.botLang()
 	var keys []string
 	if strings.TrimSpace(query) != "" {
 		keys = a.searchTexts(query)
@@ -23,6 +22,13 @@ func (a *App) AdminWebTexts(query string, page int) ([]model.AdminWebTextItem, i
 			keys = append(keys, e.Key)
 		}
 	}
+	items, total, lang := a.adminTextItems(keys, page)
+	return items, total, lang, nil
+}
+
+// adminTextItems — страница текстов keys для редактора веб-админки.
+func (a *App) adminTextItems(keys []string, page int) ([]model.AdminWebTextItem, int, string) {
+	lang := a.botLang()
 	total := len(keys)
 	start := page * 20
 	if start > total {
@@ -51,7 +57,7 @@ func (a *App) AdminWebTexts(query string, page int) ([]model.AdminWebTextItem, i
 			Broken: exists && a.textRejected(lang, key) != nil, Vars: vars,
 		})
 	}
-	return items, total, lang, nil
+	return items, total, lang
 }
 
 func (a *App) AdminWebResetTexts(ctx context.Context, expectedLanguage string) error {

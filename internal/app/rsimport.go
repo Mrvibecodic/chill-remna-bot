@@ -70,6 +70,7 @@ func (a *App) onRSImport(ctx context.Context, chatID int64, val string) {
 		ui.awaitPlanImport = false
 		ui.planImport = nil
 		ui.awaitBackup = false
+		ui.awaitBlocklist = false
 		a.sendSysKB(ctx, chatID, i18n.T(lang, "rsimp.await"), [][]models.InlineKeyboardButton{
 			{btn(i18n.T(lang, "btn.back"), "menu:rsimp")},
 		})
@@ -120,7 +121,7 @@ func (a *App) onRSImport(ctx context.Context, chatID int64, val string) {
 }
 
 // handleDocument принимает чек об оплате переводом, файл дампа remnashop,
-// файл тарифа или файл бэкапа базы. Другие документы боту не нужны.
+// файл тарифа, список блокировок или файл бэкапа базы. Другие документы боту не нужны.
 func (a *App) handleDocument(ctx context.Context, m *models.Message) {
 	chatID := m.Chat.ID
 	// Чек об оплате присылает обычный пользователь — эта ветка идёт до
@@ -158,6 +159,13 @@ func (a *App) handleDocument(ctx context.Context, m *models.Message) {
 	if ui.awaitBackup {
 		ui.awaitBackup = false
 		a.handleBackupDoc(ctx, m)
+		return
+	}
+	if ui.awaitBlocklist {
+		ui.awaitBlocklist = false
+		ctx, finish := a.beginInterfaceMediaAudit(ctx, m, "input:blocklist")
+		defer finish()
+		a.handleBlocklistDoc(ctx, m)
 		return
 	}
 	if ui.awaitPlanImport {

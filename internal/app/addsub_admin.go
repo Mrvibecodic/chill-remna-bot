@@ -378,6 +378,9 @@ func (a *App) addSubBackfillUser(ctx context.Context, panel *remnawave.Client, o
 	// Трафик и сквады — те, что проданы сделкой пользователя, иначе общие.
 	// Сделка без опции получает её, если у тарифа она не выключена.
 	snap, trial := a.addSubDeal(ctx, u.TelegramID)
+	if trial && !a.trialAddSubOn() {
+		return
+	}
 	granted := false
 	if !snap.AddSubSold() {
 		if opt.OnlyExisting {
@@ -497,6 +500,8 @@ func (a *App) grantAddSub(ctx context.Context, tgID int64, granted *model.PlanSn
 }
 
 // addSubDeal — снимок последней сделки пользователя и идёт ли у него триал.
+// Возвращённый триал без единой сделки — тоже триал, хотя бонусные дни и
+// записывают такую подписку оплаченной.
 func (a *App) addSubDeal(ctx context.Context, tgID int64) (*model.PlanSnapshot, bool) {
 	st := a.storeRef()
 	if st == nil {
@@ -506,7 +511,7 @@ func (a *App) addSubDeal(ctx context.Context, tgID int64) (*model.PlanSnapshot, 
 	if err != nil || u == nil {
 		return nil, false
 	}
-	return u.Snapshot, u.NotifyKind == "trial"
+	return u.Snapshot, u.NotifyKind == "trial" || (u.TrialResets > 0 && u.Snapshot == nil)
 }
 
 func (a *App) showAddSubSquads(ctx context.Context, chatID int64) {

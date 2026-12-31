@@ -21,6 +21,10 @@ const (
 	// MethodCardsLegacy — старое значение из конфигов, сохранённых до перехода
 	// на 11. При чтении конфига трактуется как MethodCards.
 	MethodCardsLegacy = 10
+	// MethodChoice — способ выбирает плательщик на странице Platega. Это не код
+	// из enum провайдера: такой счёт создаётся отдельным адресом API и поля
+	// paymentMethod не несёт.
+	MethodChoice = -1
 )
 
 type Client struct {
@@ -59,7 +63,7 @@ type metadata struct {
 }
 
 type createRequest struct {
-	PaymentMethod  int            `json:"paymentMethod"`
+	PaymentMethod  int            `json:"paymentMethod,omitempty"`
 	PaymentDetails paymentDetails `json:"paymentDetails"`
 	Description    string         `json:"description"`
 	Return         string         `json:"return"`
@@ -71,7 +75,9 @@ type createRequest struct {
 type createResponse struct {
 	TransactionID string `json:"transactionId"`
 	Redirect      string `json:"redirect"`
-	Status        string `json:"status"`
+	// URL — ссылка на форму в ответе на счёт без заданного способа.
+	URL    string `json:"url"`
+	Status string `json:"status"`
 }
 
 type statusResponse struct {
@@ -97,6 +103,8 @@ func (c *Client) headers(req *http.Request) {
 	req.Header.Set("X-Secret", c.secret)
 }
 
+// CreateTransaction выставляет счёт. method — код способа Platega либо
+// MethodChoice: тогда способ выбирает плательщик на платёжной форме.
 func (c *Client) CreateTransaction(ctx context.Context, method int, amount float64, currency, desc, returnURL, payload string, buyer Buyer) (*Transaction, error) {
 	body := createRequest{
 		PaymentMethod:  method,
@@ -109,8 +117,13 @@ func (c *Client) CreateTransaction(ctx context.Context, method int, amount float
 	if buyer.Email != "" || buyer.UserID != "" {
 		body.Metadata = &metadata{UserEmail: buyer.Email, UserID: buyer.UserID}
 	}
+	path := "/transaction/process"
+	if method == MethodChoice {
+		path = "/v2/transaction/process"
+		body.PaymentMethod = 0
+	}
 	raw, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, BaseURL+"/transaction/process", bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, BaseURL+path, bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +140,9 @@ func (c *Client) CreateTransaction(ctx context.Context, method int, amount float
 	var cr createResponse
 	if err := json.NewDecoder(resp.Body).Decode(&cr); err != nil {
 		return nil, err
+	}
+	if cr.Redirect == "" {
+		cr.Redirect = cr.URL
 	}
 	if cr.Redirect == "" || cr.TransactionID == "" {
 		return nil, fmt.Errorf("platega create: empty redirect/transactionId")

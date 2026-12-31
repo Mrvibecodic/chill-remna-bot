@@ -71,6 +71,7 @@ var backupTables = []string{
 	"promo_codes",
 	"promo_redemptions",
 	"whitelist",
+	"blocklist",
 	"invites",
 	"invite_uses",
 	"media_cache",
@@ -79,6 +80,9 @@ var backupTables = []string{
 	"screen_state",
 	"grace_users",
 	"grace_log",
+	"geo_reports",
+	"geo_history",
+	"geo_watch",
 	"admin_audit",
 }
 

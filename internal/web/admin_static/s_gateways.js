@@ -62,7 +62,7 @@
     for (const [key, input] of Object.entries(g.form.fields)) {
       if (key === 'secret') continue;
       if (input.type === 'checkbox') input.checked = !!d[key];
-      else if (key === 'method') input.value = String(d.method === 11 || d.method === 10 ? 11 : 2);
+      else if (key === 'method') input.value = String(d.method === 10 ? 11 : [11, -1].includes(d.method) ? d.method : 2);
       else input.value = String(d[key] ?? '');
     }
   });
@@ -76,7 +76,7 @@
       if (mark === 'changed') changedOnly.add(key);
     }
     if (f.autopay_days) Object.assign(f.autopay_days, {min: '0', max: '14'});
-    if (f.method) f.method.append(option('2', t('СБП')), option('11', t('Карты')));
+    if (f.method) f.method.append(option('2', t('СБП')), option('11', t('Карты')), option('-1', t('Выбор на странице Platega')));
     form.add(t('Новый секрет (пусто — не менять)'), 'secret', 'password').autocomplete = 'new-password';
     const secretState = muted('');
     const clear = checkbox(t('Удалить сохранённый секрет'));

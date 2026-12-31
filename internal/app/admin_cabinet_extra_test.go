@@ -128,7 +128,7 @@ func TestAdminWebTrialQuickPreservesOtherSettings(t *testing.T) {
 	ctx := context.Background()
 	trial := model.TrialConfig{
 		InternalSquads: []string{"internal"}, ExternalSquadUUID: "external", Strategy: "WEEK",
-		AllowBuy: true, Email: true, ResetUnused: true, ResetUnusedPct: 20, ResetUnusedMax: 3,
+		AllowBuy: true, Email: true, AddSub: true, ResetUnused: true, ResetUnusedPct: 20, ResetUnusedMax: 3,
 	}
 	a.botCfg.Trial = trial
 	for _, args := range [][3]int{{0, 0, 0}, {31, 0, 0}, {1, -1, 0}, {1, 0, -1}} {

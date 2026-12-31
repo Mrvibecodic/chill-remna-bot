@@ -107,6 +107,8 @@ const (
 	cbContacts  = "ctc"
 	cbTrial     = "trial"
 	cbGrace     = "grace"
+	cbGeo       = "geo"
+	cbGeoAdmin  = "gadm"
 	cbSquads    = "sqd"
 	cbTerms     = "terms"
 	cbLegal     = "leg"
@@ -176,6 +178,11 @@ func (a *App) handleCallback(ctx context.Context, cq *models.CallbackQuery) {
 	// иначе ответ на вопрос другого раздела ушёл бы в текст бота.
 	if isAdmin && key != cbTexts && key != cbClose && a.getUI(chatID).txtKey != "" {
 		a.clearTextInput(ctx, chatID)
+	}
+	// И ожидание файла списка блокировок: посторонний txt, присланный позже,
+	// не должен никого заблокировать. Сам экран списка взводит его заново.
+	if isAdmin && key != cbClose {
+		a.getUI(chatID).awaitBlocklist = false
 	}
 	// Правка суммы заявки — тоже: брошенный ввод не должен через час
 	// превратить случайное число в сумму пополнения.
@@ -393,6 +400,12 @@ func (a *App) handleCallback(ctx context.Context, cq *models.CallbackQuery) {
 		}
 	case cbDevices:
 		a.onDevices(ctx, chatID, val)
+	case cbGeo:
+		a.onGeo(ctx, chatID, val)
+	case cbGeoAdmin:
+		if isAdmin {
+			a.onGeoAdmin(ctx, chatID, val)
+		}
 	case cbDevAdmin:
 		if isAdmin {
 			a.onDevicesAdmin(ctx, chatID, val)
@@ -796,6 +809,7 @@ func (a *App) verify(ctx context.Context, chatID int64, w *wizard) {
 	cfg.NormalizePricing()
 	cfg.NormalizeReminders()
 	cfg.NormalizeGrace()
+	cfg.NormalizeGeoCheck()
 	// Обзор устройств включён по умолчанию, и свежая установка обязана
 	// получить его сразу, а не после первого перезапуска.
 	cfg.NormalizeDevices()

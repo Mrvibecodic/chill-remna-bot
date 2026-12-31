@@ -86,6 +86,7 @@ type AdminCabinet interface {
 	adminTorrentProvider
 	adminTrafficProvider
 	adminTrialProvider
+	adminGeoCheckProvider
 	adminGraceProvider
 	adminTrialQuickProvider
 	adminTrialSquadsProvider
@@ -114,6 +115,7 @@ type AdminCabinet interface {
 	adminWebhookProvider
 	adminWelcomeProvider
 	adminWhitelistProvider
+	adminBlocklistProvider
 	adminYooMoneyActions
 	adminYooMoneyProvider
 	adminTorrentTestProvider

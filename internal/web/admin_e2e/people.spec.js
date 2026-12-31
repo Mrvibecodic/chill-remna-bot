@@ -419,3 +419,32 @@ test('аудит: действия словами, номер пользоват
   await expect(page.locator('.user-detail h2')).toHaveText('Анна');
   expect(api.errors).toEqual([]);
 });
+
+test('список блокировок: загрузка файла, уже зарегистрированные и очистка', async ({page}) => {
+  let count = 0;
+  const api = await start(page, {routes: {
+    'GET /api/admin/blocklist': () => ({json: {count}}),
+    'POST /api/admin/blocklist/import': () => {
+      count = 2;
+      return {json: {added: 2, known: 1, skipped: 3, registered: [ANNA]}};
+    },
+    'POST /api/admin/blocklist/clear': () => {
+      count = 0;
+      return {json: {count: 2}};
+    },
+  }});
+  const pane = await open(page, 'blocklist');
+  await expect(pane.getByText('В списке ID: 0')).toBeVisible();
+  await expect(button(pane, 'Очистить список')).toBeDisabled();
+  await pane.getByLabel('Файл .txt').setInputFiles({name: 'list.txt', mimeType: 'text/plain', buffer: Buffer.from('1 # Скам\n2\n')});
+  await button(pane, 'Загрузить').click();
+  await expect(pane.getByText('В списке ID: 2')).toBeVisible();
+  await expect(pane.getByText('Добавлено: 2. Уже были в списке или заблокированы: 1. Строк без ID пропущено: 3.')).toBeVisible();
+  await expect(pane.getByText('Уже пользуются ботом: 1')).toBeVisible();
+  await expect(button(pane, 'Анна')).toBeVisible();
+  if (process.env.SHOT) await page.screenshot({path: process.env.SHOT});
+  await button(pane, 'Очистить список').click();
+  await expect(pane.getByText('В списке ID: 0')).toBeVisible();
+  expect(api.posts('/api/admin/blocklist/clear')[0].body).toEqual({confirm: true});
+  expect(api.errors).toEqual([]);
+});
